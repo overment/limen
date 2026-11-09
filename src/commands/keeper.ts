@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { readRun } from "../job/group-cabinet.ts";
 import { resolveJob } from "../job/lookup.ts";
 import { branchCommit, branchExists, commitHasFile, limenRoot, workspaceRepository } from "../project/git.ts";
+import { refuseOmp } from "../runtime/engine.ts";
 import { ownerAlive } from "../runtime/reap.ts";
 import { parseFlags } from "./flags.ts";
 import { landTicketCheck, TICKET_PATH } from "./land.ts";
@@ -135,6 +136,7 @@ function parseKeeperArgs(args: readonly string[]): KeeperOptions {
 	if (jobs.length === 0 && !values.group) {
 		throw new Error("keeper requires --job ID or --group GROUP-ID");
 	}
+	refuseOmp(values.engine);
 	const route: string[] = [];
 	for (const name of ROUTE) {
 		const value = values[name];

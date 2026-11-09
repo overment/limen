@@ -2,7 +2,7 @@
 // engine environment without the caller's Herdr pane or Pi session; reading a running job leaves its index alone;
 // a workspace job works in one child repository; each refusal leaves no job, worktree or branch behind.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -11,6 +11,7 @@ import {
 	jobDir,
 	jobFile,
 	limen,
+	OMP_REFUSED,
 	type Plant,
 	plant,
 	release,
@@ -27,35 +28,44 @@ before(async () => {
 after(() => p.cleanup());
 
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
-// What a half-made job would leave: a job dir, a worktree, a branch.
+// What a half-made job would leave: a job dir, a worktree, a branch. A group leaves a cabinet, a picture watch a Git hook.
 const traces = () => [
 	readdirSync(join(p.root, ".limen/jobs")),
 	git(p.root, "worktree", "list", "--porcelain"),
 	git(p.root, "branch", "--list"),
+	[".limen/groups", ".git/hooks/reference-transaction"].filter((path) => existsSync(join(p.root, path))),
 ];
 
-test("each spawn refusal exits 1, names its cause and leaves no job, worktree or branch", async (context) => {
+test("each refusal exits 1, names its cause and leaves no job, worktree or branch; every way to OMP is one", async (context) => {
 	const draft = "spec/features/active/F002-draft/ticket.md";
 	await mkdir(join(p.root, "spec/features/active/F002-draft"));
 	context.after(() => rm(join(p.root, "spec/features/active/F002-draft"), { recursive: true }));
 	await writeFile(join(p.root, draft), "# F002 · Not committed yet\n");
 	const clean = traces();
+	const omp = ["--engine", "omp", "--provider", "p", "--model", "m", "--thinking", "high"];
 	const refusals: ReadonlyArray<readonly [readonly string[], string, Record<string, string>?]> = [
-		[[`Implement F002. Ticket: ${draft}`], draft],
-		[["--role", "coordinator", "work"], "coordinator"],
-		[["--engine", "claude", "work"], "--engine"],
-		[["--engine", "pi", "work"], "PATH", { PATH: "/usr/bin:/bin" }],
-		[["--engine", "pi", "--extension", "missing.ts", "work"], "missing.ts"],
-		[["--engine", "omp", "--extension", "README.md", "work"], "--extension"],
-		[["--provider", "pi-claude", "--model", "anthropic/opus", "work"], "pi-claude/opus", { LIMEN_ENGINE: "omp" }],
-		[["--provider", "pi-claude", "--model", "claude-opus-5-5", "work"], "pi install"],
-		[["--engine", "devin", "--tab", "work"], "detached only"],
-		[["--engine", "devin", "--thinking", "high", "work"], "--thinking"],
-		[["--engine", "devin", "--provider", "windows", "work"], "macos or linux"],
-		[["--engine", "devin", "work"], "DEVIN_API_KEY"],
+		[["spawn", `Implement F002. Ticket: ${draft}`], draft],
+		[["spawn", "--role", "coordinator", "work"], "coordinator"],
+		[["spawn", "--engine", "claude", "work"], "--engine"],
+		[["spawn", "--engine", "pi", "work"], "PATH", { PATH: "/usr/bin:/bin" }],
+		[["spawn", "--engine", "pi", "--extension", "missing.ts", "work"], "missing.ts"],
+		[["spawn", "--provider", "pi-claude", "--model", "claude-fable-5-2", "work"], "pi install", { HOME: p.bin }],
+		[["spawn", "--engine", "devin", "--tab", "work"], "detached only"],
+		[["spawn", "--engine", "devin", "--thinking", "high", "work"], "--thinking"],
+		[["spawn", "--engine", "devin", "--provider", "windows", "work"], "macos or linux"],
+		[["spawn", "--engine", "devin", "work"], "DEVIN_API_KEY"],
+		[["spawn", "--engine", "omp", "work"], OMP_REFUSED],
+		[["spawn", "work"], OMP_REFUSED, { LIMEN_ENGINE: "omp" }],
+		[["continue", "any", "work", "--engine", "omp"], OMP_REFUSED],
+		[["group", "start", "any", "--team", "pi:p/m:high", "--team", "omp:p/m:high"], OMP_REFUSED],
+		[["keeper", TICKET, "--job", "any", ...omp], OMP_REFUSED],
+		[["github", "review", p.root, "1", ...omp], OMP_REFUSED],
+		[["github", "work", p.root, "1", ...omp, "--task", "work"], OMP_REFUSED],
+		[["picture", "tick", ...omp], OMP_REFUSED],
+		[["picture", "watch", "on", ...omp], OMP_REFUSED],
 	];
 	for (const [args, cause, env] of refusals) {
-		const run = limen(p, ["spawn", ...args], env ? { env } : {});
+		const run = limen(p, args, env ? { env } : {});
 		assert.equal(run.status, 1, args.join(" "));
 		assert.ok(run.stderr.includes(cause), `${args.join(" ")}: ${run.stderr}`);
 	}
@@ -93,6 +103,9 @@ test("a detached job runs in its own worktree from the base with the exact task 
 	assert.equal(readFileSync(join(dir, "fake-task.txt"), "utf8"), task);
 	const argv: string[] = json(join(dir, "fake-argv.json"));
 	assert.ok(!argv.some((value) => value.includes("say all done")), "the task stays out of argv");
+	// No engine, model or reasoning level was named: the package fallback is Pi with Fable 5.2 over the Claude bridge at high.
+	const route = /^pi .* --extension \S+\/pi-claude-bridge --model pi-claude\/claude-fable-5-2 --thinking high @/s;
+	assert.match(`${jobFile(p, id, "engine")} ${argv.join(" ")}`, route);
 	const leak = /^(HERDR_|PI_SESSION_|LIMEN_HOSTED$)/; // A hosted caller's flag would turn off the detached note check.
 	const leaked = json(join(dir, "fake-env.json")).filter((name: string) => leak.test(name));
 	assert.deepEqual(leaked, []);
@@ -112,7 +125,7 @@ test("a detached job runs in its own worktree from the base with the exact task 
 	const turns = [turn("2020-01-01T00:00:00.000Z", "parent"), turn(now, "other"), turn(now, "other")];
 	await writeFile(join(dir, "session", "turns.jsonl"), `${turns.join("\n")}\n`);
 	const detail = limen(p, ["jobs", id]).stdout;
-	assert.ok(detail.includes(`model served p/other · requested ${jobFile(p, id, "model")}`), detail);
+	assert.ok(detail.includes("model served p/other · requested pi-claude/claude-fable-5-2"), detail);
 	assert.ok(detail.includes("tokens 2 turns · input 2 · output 20 · cache read 200 · cache write 2,000"), detail);
 });
 

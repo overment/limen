@@ -39,6 +39,7 @@ import {
 	type EngineProfile,
 	engineProfile,
 	preflightEngine,
+	refuseOmp,
 	resolveSpawnEngine,
 } from "../runtime/engine.ts";
 import { jobPriority, parsePriority, queuedLine } from "../runtime/start-queue.ts";
@@ -191,6 +192,7 @@ function chooseHostedContinue(options: ContinueOptions, grouped: boolean): boole
 }
 async function continueJob(args: readonly string[], cwd: string, locked = false, round?: number): Promise<void> {
 	const options = parseContinueArgs(args);
+	refuseOmp(options.engine);
 	const { review, label, model, provider, thinking } = options;
 	const chosenModel = model ?? defaultModel(review);
 
@@ -350,6 +352,11 @@ async function readParentJob(
 	if (parentEngine === "devin") {
 		throw new Error(
 			`limen continue cannot resume a devin job; spawn a new --engine devin job with --branch ${branch} instead`,
+		);
+	}
+	if (parentEngine === "omp") {
+		throw new Error(
+			`limen continue cannot resume an OMP job: Limen starts jobs on Pi only; start a new Pi job on its branch with limen spawn --branch ${branch} instead`,
 		);
 	}
 	const sessions = (await readdir(`${parentDir}/session`).catch(() => [])).filter((name) => name.endsWith(".jsonl"));

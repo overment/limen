@@ -8,6 +8,7 @@ import { servePicture } from "../picture/picture-serve.ts";
 import { gitCommonDir, headCommit, repoRoot } from "../project/git.ts";
 import { firstPictureHint, pictureTick } from "../project/picture-tick.ts";
 import { pictureWatch } from "../project/picture-watch.ts";
+import { refuseOmp } from "../runtime/engine.ts";
 import { parseFlags } from "./flags.ts";
 
 const HELP =
@@ -55,6 +56,9 @@ export async function pictureCommand(args: readonly string[], cwd: string): Prom
 	const strict = parsed.values.strict === true;
 	const dryRun = parsed.values["dry-run"] === true;
 	const dir = values.get("--dir");
+	if (mode === "tick" || watch === "on") {
+		refuseOmp(values.get("--engine"));
+	}
 	if (watch) {
 		if (watch === "on" && MODEL_FLAGS.some((flag) => !values.has(flag))) {
 			throw new Error(`picture watch on needs --engine --provider --model --thinking\n${HELP}`);

@@ -25,6 +25,7 @@ import {
 } from "../integrations/github-review.ts";
 import { herdrBinary } from "../integrations/herdr.ts";
 import { repoRoot } from "../project/git.ts";
+import { refuseOmp } from "../runtime/engine.ts";
 import { githubDoctor } from "./github-doctor.ts";
 import { spawnCommand } from "./spawn.ts";
 
@@ -191,6 +192,9 @@ async function handOffClaim(mode: "deliver" | "review" | "work", rest: readonly 
 	}
 	const flags = rest.slice(2);
 	const job = mode === "deliver" ? undefined : jobFlags(mode, flags);
+	if (job) {
+		refuseOmp(job.model.engine);
+	}
 	if (mode === "deliver" ? flags.length !== 1 || !HANDOFF_NONCE.test(flags[0] ?? "") : !job) {
 		throw new Error(
 			"github review/work requires --engine <engine> --provider <provider> --model <model> --thinking <level>; github work also requires --task <coordinator instruction>; github deliver takes no flags",
