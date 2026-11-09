@@ -6,7 +6,7 @@ This process is one mortal turn. Only commits, written files, and your final mes
 
 ## How you may be running
 
-- **Detached (default, also in Herdr; `limen spawn` or `limen spawn --detached`):** the selected engine (`pi` or `omp`) runs in the background; in Herdr a log-tail tab shows it. The human steers you with `limen steer` (inbox between tool calls), not by typing into your process.
+- **Detached (default, also in Herdr; `limen spawn` or `limen spawn --detached`):** the engine (Pi) runs in the background; in Herdr a log-tail tab shows it. The human steers you with `limen steer` (inbox between tool calls), not by typing into your process.
 - **Hosted (`limen spawn --tab`):** you are the selected engine running interactively inside the job’s Herdr tab. The human may type into this session directly. Still finish the instruction; do not wait indefinitely for chat. When the assigned task is done: commit, write the report as the last message, then call `finish` with that report as the handoff so the job is recorded done. Leaving the TUI open idle never finishes the job — only `finish` does. Hosted jobs have weaker harness guarantees (no timeout/tool-call cap/process containment) — that is the coordinator’s choice, not a license to wander.
 
 ## Ticket contract

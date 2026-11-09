@@ -6,17 +6,17 @@ Ordinary jobs keep their existing spawn, wake, steering and pruning behavior. A 
 
 ## Start
 
-From the lead's tool, with the repository as its working directory. A Sol and two Opus, drafting, critiquing, and one final result:
+From the lead's tool, with the repository as its working directory. Three teams on Fable 5.2, drafting, critiquing, and one final result:
 
 ```sh
 limen group start spec/features/active/FNNN-name \
-  --team pi:openai-codex/gpt-6.1-sol:high \
-  --team pi:pi-claude/claude-opus-5-5:high \
-  --team pi:pi-claude/claude-opus-5-5:high \
+  --team pi:pi-claude/claude-fable-5-2:high \
+  --team pi:pi-claude/claude-fable-5-2:high \
+  --team pi:pi-claude/claude-fable-5-2:high \
   --rounds draft,critique,final
 ```
 
-- `--team ENGINE:PROVIDER/MODEL:THINKING`, once per team. Teams are `team-1`, `team-2`, and so on, in flag order. The model may contain `/` and `:`; the reasoning level (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`) comes last. Each team's jobs and workers run on its route; Limen checks every route before it records the run.
+- `--team ENGINE:PROVIDER/MODEL:THINKING`, once per team. `ENGINE` is `pi`; Limen refuses an `omp:…` team before it records the run (see [package fallbacks](setup.md#package-fallbacks)). A mixed group gives one team another provider's model, `--team pi:<provider>/<model>:<level>`; that is an example of a mixed group, not a default. Teams are `team-1`, `team-2`, and so on, in flag order. The model may contain `/` and `:`; the reasoning level (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`) comes last. Each team's jobs and workers run on its route; Limen checks every route before it records the run.
 - `--rounds` (default `draft`): a comma list of the rounds in `templates/group-member.md`. `draft`: each team works alone. `critique`: each team reads every other team's result and checks it against the code. `revise`: each team fixes its own work after the critiques. `final`: the first team reads every round and writes the group's one result; it must be the last round. Put the team you want as the final writer first.
 - `--workers N` (default 0): each team may launch N jobs of its own (workers, worker continuations, reviews) with `limen spawn` and its route. With 0, a team does the work itself.
 - `--timeout D` (default 90m): one wall-clock deadline for the whole group, with a 60-second wrap-up reserve.
@@ -26,11 +26,11 @@ Each feature holds one open group; several features run groups at the same time 
 
 The packet is the feature's `ticket.md`, committed. A shared `group/brief.md` and a per-team approach note `group/teams/team-N.md` are optional; when they exist, they must be committed too. Markdown is not executable configuration.
 
-**The lead is this plant's Herdr coordinator pane, not a limen job.** Open (or reload) the interactive OMP/Pi coordinator with `LIMEN_COORDINATOR=1` and the package hooks loaded; `templates/limen-extension.ts` and the loaders `limen init` writes load `hook/group-peer.ts`. The hook registers the lead's session and process under `.limen/group-leads` and refreshes that registration about once a second; `group start` refuses a registration older than 30 seconds, with a reload hint. Do not write that file by hand. Pi passes `PI_SESSION_ID` to the lead's commands; OMP does not, so a command is recognized as the lead when that registered process is its ancestor. That ancestor check grants group authority only. Hosted jobs set `LIMEN_JOB=1`, so they cannot register as lead, and `group start` refuses them; do not `limen spawn` a substitute lead.
+**The lead is this plant's Herdr coordinator pane, not a limen job.** Open (or reload) the interactive Pi coordinator with `LIMEN_COORDINATOR=1` and the package hooks loaded; `templates/limen-extension.ts` and the loaders `limen init` writes load `hook/group-peer.ts`. The hook registers the lead's session and process under `.limen/group-leads` and refreshes that registration about once a second; `group start` refuses a registration older than 30 seconds, with a reload hint. Do not write that file by hand. Pi passes `PI_SESSION_ID` to the lead's commands. A lead session that still runs OMP passes none, so its command is recognized as the lead when that registered process is its ancestor. That ancestor check grants group authority only. Hosted jobs set `LIMEN_JOB=1`, so they cannot register as lead, and `group start` refuses them; do not `limen spawn` a substitute lead.
 
 To keep group planning private, run `limen planning private` in the project root before activation. `limen planning` shows the setting stored in `.limen/planning-source`. `limen planning committed` restores the default for new runs. Each private packet file must be a readable file inside that root, also after symlinks resolve. A path that contains `..` or escapes the root fails before activation. Members receive absolute paths to the ticket, the brief, and their team note. They do not receive copies, and their task does not embed the private approach note. Jobs, their descendants, and their continuations keep the planning source recorded at spawn, even when the project setting changes. They read the vision and board in the canonical project root. Never copy, link, stage or commit private planning. Product-code Git checks, lead authority, and group limits do not change.
 
-For Pi groups, repeat `--extension PATH` for trusted local extensions shared by every team, or `--team-extension team-N=PATH` for team-only additions. Common paths come first. Paths use the lead command's directory/home, resolve symlinks and deduplicate in first-seen order. Quote the whole `team-N=PATH` argument when it contains spaces; paths may contain `=`. All selections are checked before activation. OMP refuses these options. See [path rules and trust limits](commands.md#start-and-continue-jobs).
+For Pi groups, repeat `--extension PATH` for trusted local extensions shared by every team, or `--team-extension team-N=PATH` for team-only additions. Common paths come first. Paths use the lead command's directory/home, resolve symlinks and deduplicate in first-seen order. Quote the whole `team-N=PATH` argument when it contains spaces; paths may contain `=`. All selections are checked before activation. See [path rules and trust limits](commands.md#start-and-continue-jobs).
 
 The run records complete effective `teamExtensions` lists, including empty lists. Team jobs, workers, authorized reviews and worker continuations inherit their team's list through the ordinary job record and loaders. Omit member `--extension` flags, or repeat the identical canonical list; a different list fails before consuming a launch slot. Continuation also checks the parent's list. Route flags remain explicit. Malformed maps are errors. A repeated start does not change the extensions or recheck old targets; each actual launch checks its targets again. A partial launch failure retains the cabinet, started jobs and an `activation-error.json`; stop that run before starting a new one.
 

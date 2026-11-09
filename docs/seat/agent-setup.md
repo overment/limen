@@ -32,7 +32,7 @@ WORKER_KEY=       # a third laptop private key, for WORKER, e.g. ~/.ssh/shop-sea
 PROJECT_REPO=     # OWNER/REPO on github.com
 PROJECT_BRANCH=   # an existing work branch, not only the default branch
 LIMEN_REV=        # 40-hex Limen commit on main that contains this file; the human picks it
-MODEL_FLAGS=      # --provider P --model M --thinking T (omp flags; omp has no --engine)
+BRIDGE_PKG=       # Pi package that holds pi-claude-bridge, e.g. npm:@vanillagreen/pi-claude-bridge; the human picks it
 BELL=moshi        # moshi, or ntfy if the phone does not use Moshi
 # The agent writes these during the run.
 SEAT_HOST=        # phase 2: the full MagicDNS name
@@ -43,6 +43,8 @@ ADMIN_SSH=$SEAT_NAME-root            # laptop alias: root over Tailscale
 BREAK_GLASS_SSH=$SEAT_NAME-public    # laptop alias: root over PUBLIC_IP
 LIMEN_REPO=https://github.com/overment/limen.git
 PEM_SOURCE=/root/limen-app.pem       # root-only file; never in a worker home
+# The package route. `pi` and `limen spawn` read the same three flags. Use another route only when the human names it.
+MODEL_FLAGS="--provider pi-claude --model claude-fable-5-2 --thinking high"
 ```
 
 ## Who runs a step, and where
@@ -106,7 +108,7 @@ PEM_SOURCE=/root/limen-app.pem       # root-only file; never in a worker home
 ## 4 · Tools and logins
 
 - root$ one root-owned Limen release, for the worker now and the poller later. Never `npm link` a worker clone. `git clone $LIMEN_REPO /opt/limen && git -C /opt/limen checkout --detach $LIMEN_REV && chown -R root:root /opt/limen && chmod -R go-w /opt/limen && ln -sfnT /opt/limen/bin/limen /usr/local/bin/limen`
-- root$ stage and install root-owned Node 24.21.0 and Herdr 0.9.3. The `case` picks the file and checksum for this CPU. Each checksum is checked before the file runs. Do not install omp as root.
+- root$ stage and install root-owned Node 24.21.0 and Herdr 0.9.3. The `case` picks the file and checksum for this CPU. Each checksum is checked before the file runs. Do not install Pi as root.
 ```sh
 case $(uname -m) in
   x86_64)  node_arch=x64 herdr_arch=x86_64
@@ -130,25 +132,17 @@ install -o root -g root -m 0755 /root/install/node /usr/local/bin/node
 install -o root -g root -m 0755 /root/install/herdr /usr/local/bin/herdr
 ```
 - Checksum sources: Node [SHASUMS256.txt](https://nodejs.org/dist/v24.21.0/SHASUMS256.txt); Herdr, the `sha256:` digest of each asset on the [Herdr v0.9.3](https://github.com/herdrdev/herdr/releases/tag/v0.9.3) release page. **STOP** if a `sha256sum -c` line does not end in `OK`.
-- worker$ install worker-owned omp 18.6.1 into `~/.local/bin` (no sudo). Checksum before it runs. Never install a root-owned `/usr/local/bin/omp`.
+- worker$ install worker-owned Pi (no sudo), with Pi's own installer. Never install a root-owned `/usr/local/bin/pi`. **Not proven on a seat yet:** this guide pins no Pi version and has no checksum for it, and nobody has run this installer as a worker without sudo on a seat that holds only the root-owned `node` binary. Show the HUMAN what the installer printed, and where `pi` landed, before you go on.
 ```sh
-case $(uname -m) in
-  x86_64)  omp_arch=x64   omp_sha=c92a6846d02984e84f07c6362d18add3783f528f494ffcf1e0f26e594f327463 ;;
-  aarch64) omp_arch=arm64 omp_sha=cb7815330bb117877e4e133562ea82e3001ee470e47393552507b5a7f0407f4a ;;
-  *) echo "unsupported CPU $(uname -m)" >&2; exit 1 ;;
-esac
-mkdir -p ~/.local/bin
-curl -fsSL https://github.com/can1357/oh-my-pi/releases/download/v18.6.1/omp-linux-$omp_arch -o ~/.local/bin/omp.new
-echo "$omp_sha  $HOME/.local/bin/omp.new" | sha256sum -c -
-chmod 0755 ~/.local/bin/omp.new && mv ~/.local/bin/omp.new ~/.local/bin/omp
-grep -qF '.local/bin' ~/.bashrc 2>/dev/null || printf '\n[ -d "$HOME/.local/bin" ] && PATH="$HOME/.local/bin:$PATH"\n' >> ~/.bashrc
-# This seat runs OMP only; without an engine named, Limen starts new jobs on Pi.
-grep -qF 'LIMEN_ENGINE' ~/.bashrc 2>/dev/null || printf '\nexport LIMEN_ENGINE=omp\n' >> ~/.bashrc
+curl -fsSL https://pi.dev/install.sh | sh
 ```
-- Checksum source: omp [SHA256SUMS.txt](https://github.com/can1357/oh-my-pi/releases/download/v18.6.1/SHA256SUMS.txt) (same digests as the [v18.6.1](https://github.com/can1357/oh-my-pi/releases/tag/v18.6.1) asset list). **STOP** if a `sha256sum -c` line does not end in `OK`.
-- **HUMAN · laptop** (not from another server): `ssh -t $SEAT_HOST`. In that seat shell, run `gh auth login --hostname github.com --git-protocol https --web`, then `gh auth setup-git`, then `omp` and log in to the model provider.
+- Source: the README of the Pi package (`@earendil-works/pi-coding-agent`) names this installer and says that it pins Pi's dependencies. If `command -v pi` prints nothing in a new login shell, **STOP** and show the installer output; do not move the binary and do not edit `~/.bashrc` by guess.
+- worker$ `pi install $BRIDGE_PKG`. The package route `pi-claude/claude-fable-5-2` runs through this bridge, and Limen refuses a `pi-claude` model while no `pi-claude-bridge` folder exists under `~/.pi/agent/npm/node_modules`. **Not proven on a seat yet** (proven on a Mac with pi 1.5.0). **STOP** if it exits non-zero.
+- worker$ install Claude Code for the worker (no sudo), by Anthropic's current setup instructions; the bridge runs Claude Code and uses its login. **Not proven on a seat yet:** this guide names no command, version or checksum for it. The HUMAN gives the install command.
+- Do not install OMP, and do not set `LIMEN_ENGINE`. Limen starts jobs on Pi only and refuses `LIMEN_ENGINE=omp`. On a seat that an older copy of this guide set up, remove the `export LIMEN_ENGINE=omp` line from the worker's `~/.bashrc`; the `omp` binary can stay, unused.
+- **HUMAN · laptop** (not from another server): `ssh -t $SEAT_HOST`. In that seat shell, run `gh auth login --hostname github.com --git-protocol https --web`, then `gh auth setup-git`, then `claude` and sign in to the Claude account. Signing in over SSH is **not proven on a seat yet**.
 - **Why HTTPS:** Git over SSH on the seat needs a seat key. A key with a passphrase blocks every batch `git` call, and a key without one is a new secret on the seat. HTTPS with the `gh` credential helper needs neither.
-- **Check:** worker$ `node -v` is `v24.21.0`; `command -v limen` is `/usr/local/bin/limen`; `git -C /opt/limen -c safe.directory=/opt/limen rev-parse HEAD` is `LIMEN_REV`; `test -f /opt/limen/docs/seat/agent-setup.md` exits 0; `herdr --version` is `herdr 0.9.3`; `command -v omp` is `$HOME/.local/bin/omp`; `omp --version` is `omp/18.6.1`; `test ! -e /usr/local/bin/omp` exits 0; `gh auth status` exits 0; `gh config get git_protocol -h github.com` is `https`. **STOP** on any mismatch.
+- **Check:** worker$ `node -v` is `v24.21.0`; `command -v limen` is `/usr/local/bin/limen`; `git -C /opt/limen -c safe.directory=/opt/limen rev-parse HEAD` is `LIMEN_REV`; `test -f /opt/limen/docs/seat/agent-setup.md` exits 0; `herdr --version` is `herdr 0.9.3`; `command -v pi` prints a path under `/home/$WORKER`; `pi --version` prints a version (write it in your report); `test ! -e /usr/local/bin/pi` exits 0; `ls -d ~/.pi/agent/npm/node_modules/pi-claude-bridge ~/.pi/agent/npm/node_modules/@*/pi-claude-bridge 2>/dev/null` prints one path; `command -v claude` prints a path; `printenv LIMEN_ENGINE` prints nothing; `gh auth status` exits 0; `gh config get git_protocol -h github.com` is `https`. **STOP** on any mismatch.
 
 ## 5 · Project and `limen init`
 
@@ -178,7 +172,7 @@ echo "$moshi_sha  /root/install/moshi.tgz" | sha256sum -c -
 tar -xzf /root/install/moshi.tgz -C /usr/local/bin moshi-hook
 chown root:root /usr/local/bin/moshi-hook && chmod 0755 /usr/local/bin/moshi-hook
 ```
-- worker$ `moshi-hook install --target omp && moshi-hook service install`
+- worker$ `moshi-hook install --target pi && moshi-hook service install`
 - **HUMAN · phone:** in Moshi, open Settings → **Hooks** (Agent Hooks), not Integrations, and copy the pairing token.
 - **HUMAN · laptop:** pair on the seat, not in the Mac Keychain. The command asks for the token and does not echo it: `ssh -t $SEAT_HOST 'read -rsp "Moshi token: " token; echo; moshi-hook pair --store file --name $SEAT_NAME --token "$token"'`
 - **Check:** worker$ `moshi-hook status` says paired and the daemon runs. **STOP** on `unpaired`. This proves the pairing only.
@@ -186,10 +180,11 @@ chown root:root /usr/local/bin/moshi-hook && chmod 0755 /usr/local/bin/moshi-hoo
 
 ## 7 · Herdr coordinator
 
-- worker$ `herdr integration install omp`. **STOP** if it exits non-zero.
-- **HUMAN · laptop:** `herdr --remote $WORKER@$SEAT_HOST`. Open a tab, `cd $PROJECT_DIR`, then pane$ `export LIMEN_COORDINATOR=1 && omp $MODEL_FLAGS`. Ask the coordinator to run `echo $HERDR_ENV $LIMEN_COORDINATOR $HERDR_PANE_ID`.
+- worker$ `herdr integration install pi`. **STOP** if it exits non-zero.
+- **HUMAN · laptop:** `herdr --remote $WORKER@$SEAT_HOST`. Open a tab, `cd $PROJECT_DIR`, then pane$ `export LIMEN_COORDINATOR=1 && pi $MODEL_FLAGS`. Ask the coordinator to run `echo $HERDR_ENV $LIMEN_COORDINATOR $HERDR_PANE_ID`.
+- Pi asks for project trust, because the project holds `.pi/extensions/limen.ts`. The HUMAN grants it; without it the Limen hooks do not load.
 - **Check:** the human reports `1 1` and a pane id. The human detaches and attaches again: the same tab is there. **STOP** if not.
-- Live coordinator rule (used by the doorbell in phases 12–14): Herdr reports the pane with `agent_status` idle, working, blocked, or done. With OMP, Herdr can leave out `interactive_ready`. Limen counts the field as live when it is `true` or absent; only `interactive_ready: false` is not live.
+- Live coordinator rule (used by the doorbell in phases 12–14): Herdr reports the pane with `agent_status` idle, working, blocked, or done. Herdr can leave out `interactive_ready`. Limen counts the field as live when it is `true` or absent; only `interactive_ready: false` is not live.
 
 ## 8 · Prune timer
 
@@ -212,7 +207,7 @@ systemctl daemon-reload && systemctl enable --now limen-prune.timer && systemctl
 
 ## 10 · Lid-closed proof and lock-down
 
-- **HUMAN:** pane$ ask the coordinator to run `limen spawn --detached --engine omp $MODEL_FLAGS --label seat-smoke "Print seat-smoke and finish. Change no files."`. Then close the laptop lid for five minutes.
+- **HUMAN:** pane$ ask the coordinator to run `limen spawn --detached $MODEL_FLAGS --label seat-smoke "Print seat-smoke and finish. Change no files."`. Then close the laptop lid for five minutes.
 - **Check:** worker$ `cd $PROJECT_DIR && limen jobs seat-smoke` starts with `DONE` (`produced nothing` is fine here). mac$ `herdr --remote $WORKER@$SEAT_HOST` shows the same coordinator tab. **STOP** if not.
 - Prove later, not a gate: the Moshi phone ring. Ask the human if the phone rang, and write the answer in your report. A silent phone does not stop setup. Jobs start with `--no-extensions` (`src/runtime/engine.ts:136`), so only the coordinator's turn after the completion wake can ring Moshi.
 - **Check (lock-down end state):** mac$ `ssh $ADMIN_SSH 'echo ${SSH_CONNECTION%% *}'` prints a `100.` or `fd7a:115c:a1e0:` address; `ssh -o HostName=$PUBLIC_IP $ADMIN_SSH true` and `ssh -o IdentitiesOnly=yes -i $WORKER_KEY $WORKER@$PUBLIC_IP true` both exit 255 with `Permission denied (publickey)`; `ssh $BREAK_GLASS_SSH true` exits 0, so break-glass still works. **STOP** if any differs.
@@ -244,7 +239,7 @@ WORKER=$WORKER APP_ID=$APP_ID PEM_SOURCE=$PEM_SOURCE LIMEN_REPO=$LIMEN_REPO LIME
 - The installer added `WORKER` to the `limen-github` group. A process that started before that keeps its old groups. This includes the Herdr server and the user manager that linger keeps alive.
 - worker$ `herdr server stop`. This closes every pane.
 - **Check:** worker$ `id -nG` (a new SSH login) lists `limen-github`. **STOP** if not: the installer did not add the group.
-- **HUMAN · laptop:** `herdr --remote $WORKER@$SEAT_HOST`, open a tab, `cd $PROJECT_DIR`, pane$ `export LIMEN_COORDINATOR=1 && omp $MODEL_FLAGS`. Ask the coordinator to run `id -nG`.
+- **HUMAN · laptop:** `herdr --remote $WORKER@$SEAT_HOST`, open a tab, `cd $PROJECT_DIR`, pane$ `export LIMEN_COORDINATOR=1 && pi $MODEL_FLAGS`. Ask the coordinator to run `id -nG`.
 - If the pane's `id -nG` does not list `limen-github`, the Herdr server started from the old user manager. root$ `systemctl restart user@$(id -u $WORKER).service` (this also restarts the worker's user services, such as `moshi-hook`). Then the HUMAN attaches again and starts the coordinator again, as in the last step.
 - **HUMAN:** pane$ ask the coordinator to run `id -nG`, then `limen github connect`.
 - **Check:** `id -nG` lists `limen-github`; connect prints a line that starts `connected $PROJECT_REPO → Herdr`. **STOP** if not.

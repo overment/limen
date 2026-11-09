@@ -8,8 +8,9 @@ Install Limen, define the project, and ask an agent to do the work.
 
 - **Operating system:** macOS or Linux. Limen does not support Windows.
 - **Tools:** Node.js 24 or later, and Git.
-- **Engine:** Pi (`pi`, the default) or OMP (`omp`) on `PATH`.
-- **Last known-good versions:** pi 1.2.0, omp 18.4.4 and Herdr 0.9.1. Limen records the versions on each job, but it does not refuse other versions.
+- **Engine:** Pi (`pi`) on `PATH`. Limen starts jobs on Pi only and refuses OMP (see [Package fallbacks](#package-fallbacks)).
+- **Package route:** `pi-claude/claude-fable-5-2` at reasoning `high`. It needs the `pi-claude-bridge` Pi package and a Claude Code login (see [the `pi-claude` bridge](#package-fallbacks)).
+- **Last known-good versions:** pi 1.2.0 and Herdr 0.9.1. Limen records the versions on each job, but it does not refuse other versions.
 
 ## Install
 
@@ -24,11 +25,10 @@ npm install
 npm link
 ```
 
-For interactive jobs in Herdr, install the integration for each engine you use:
+For interactive jobs in Herdr, install the Pi integration:
 
 ```bash
 herdr integration install pi
-herdr integration install omp
 ```
 
 `npm link` puts that clone on `PATH`. The binary reads `hook/` and `templates/` from the directory next to it. Projects do not copy those files, so when you update the clone, every project on that computer gets the update. After `git pull` on the clone, `/reload` the coordinator.
@@ -56,7 +56,7 @@ You can also ask the agent to help define the vision and styleguide before it ch
 ### What `limen init` does
 
 - **Project files:** It creates the files that the project owns: the vision, the board, the feature lanes, and the styleguide (see [Project files](#project-files)). It does not overwrite existing project files.
-- **Hook stubs:** It creates package-hook stubs in `.pi/extensions/` and `.omp/extensions/`. A Herdr coordinator needs its engine's stub for communication, wake, and steering, so in an existing project, run `limen init` again before you start one.
+- **Hook stubs:** It creates package-hook stubs in `.pi/extensions/` and `.omp/extensions/`. A Herdr coordinator needs the Pi stub for communication, wake, and steering, so in an existing project, run `limen init` again before you start one. The `.omp/` stub serves only a coordinator session that still runs OMP; do not start a new one.
 - **Old hook copies:** It deletes old `limen-*.ts` hook copies in both extension directories, so that they cannot load next to the stubs.
 - **Leftover prompts:** `limen init --drop-leftovers` deletes only prompt copies that are still the same as the package.
 
@@ -78,18 +78,11 @@ The agent you talk to is the coordinator. Give it the task in plain language. It
 
 ### Project skills
 
-Put project skills in `.agents/skills/<name>/SKILL.md`. Each engine finds skills in these places:
+Put project skills in `.agents/skills/<name>/SKILL.md`. Pi finds skills in these places:
 
-| Location | Found by |
-|---|---|
-| `.agents/skills/<name>/SKILL.md` | All engines |
-| `.omp/skills/<name>/SKILL.md` | OMP |
-| `.pi/skills/<name>/SKILL.md` | Pi |
-| `.pi/skills/<name>.md` (older flat files) | Pi |
-
-**Old Pi skills in OMP jobs.** For OMP jobs, Limen makes a per-job view of old Pi skills outside the worktree. Limen gives that view to OMP as a skill directory. When two skills have the same name, the skill in `.agents/skills` or `.omp/skills` wins over the old copy. This applies to workers, reviewers, and continuations in both launch modes. It also applies to jobs in a repository next to a non-Git coordinator workspace.
-
-The next launch finds new or changed old skills, so the plant needs no links that you keep by hand. Pi finds skills the same way as before.
+- `.agents/skills/<name>/SKILL.md`
+- `.pi/skills/<name>/SKILL.md`
+- `.pi/skills/<name>.md` (older flat files)
 
 ## Models
 
@@ -101,28 +94,39 @@ Project choices are in `spec/build.md`. The board records the engine, provider, 
 
 The coordinator must pass the board choices explicitly. Package fallbacks apply when command flags and environment variables do not select a setting.
 
-**Engine.** `--engine pi|omp|devin` selects the job's agent: the Pi or OMP binary on the seat, or a Devin cloud session (see [Devin cloud jobs](#devin-cloud-jobs)). The order of priority is:
+**The rule.** Limen starts jobs on Pi. The package route is `pi-claude/claude-fable-5-2` at reasoning `high`. Use `xhigh` only when the owner asks for it. Limen refuses OMP.
 
-1. `--engine pi|omp|devin`
-2. `LIMEN_ENGINE` (for example, `LIMEN_ENGINE=omp` selects OMP)
-3. Pi, for new jobs, when neither is set
+**Engine.** `--engine pi|devin` selects the job's agent: the Pi binary on the seat, or a Devin cloud session (see [Devin cloud jobs](#devin-cloud-jobs)). The order of priority is:
 
-Two exceptions apply:
+1. `--engine pi|devin`
+2. `LIMEN_ENGINE`
+3. Pi, when neither is set
 
+Three rules apply:
+
+- **OMP is refused.** `--engine omp`, `LIMEN_ENGINE=omp` and a `--team omp:…` route stop the command before any job record, worktree or process exists. This holds for every command that takes `--engine`: `spawn`, `continue`, `group start`, `keeper`, `github review`, `github work`, `picture tick` and `picture watch on`. The error is one line: `OMP is not allowed: Limen starts jobs on Pi only. Use --engine pi, or drop --engine and unset LIMEN_ENGINE.` No flag or environment variable turns OMP back on.
 - Old job records without an engine stay on Pi, for compatibility.
-- A continuation keeps the engine of its parent. `limen continue` refuses a different `--engine`, so to continue a Pi transcript, you still need Pi.
+- A continuation keeps the engine of its parent, and `limen continue` refuses a different `--engine`. A parent that an older Limen recorded with engine `omp` cannot continue: start a new Pi job on the same branch with `limen spawn --branch <branch>`. Limen still reads old OMP job records, transcripts and wakes.
 
 **Model.** The order of priority is:
 
 1. `--model`
 2. `LIMEN_WORKER_MODEL` (or `LIMEN_REVIEWER_MODEL` for `--review`)
-3. the built-in `openai-codex/gpt-6-astra:high`
+3. the built-in `pi-claude/claude-fable-5-2`
 
 A Devin job takes only `--model`: it names a Devin mode, and without it the organization's default mode runs.
 
-**`pi-claude` on both engines.** A `pi-claude` model runs on the Claude Code bridge, which Limen names with `--extension`, because jobs otherwise start with `--no-extensions`. Pi loads the `pi-claude-bridge` package that `pi install` put under `~/.pi/agent/npm/node_modules` (scoped or not), and takes `--provider pi-claude --model claude-opus-5-5` or `--model pi-claude/claude-opus-5-5` as given. OMP loads the local bridge at `~/.omp/local/pi-claude-bridge` and has no `pi-claude` provider: a command that requires `--provider` takes `--provider pi-claude`, and Limen keeps it in the job record and off the OMP command line, so `--provider pi-claude --model claude-opus-5-5` means `--model pi-claude/claude-opus-5-5`. `spawn`, `continue` and `group start` refuse a missing bridge before any job exists. On OMP they also refuse a `pi-claude` provider with another provider's model. With `LIMEN_PREFLIGHT=auth`, a bridged route skips `pi auth check`, because the bridge signs in through Claude Code.
+**Reasoning.** The order of priority for a Pi job, on `spawn` and on `continue`, is:
 
-**Auth.** Pi and OMP keep separate auth stores (`~/.pi` and `~/.omp`). Authenticate each engine you use. Limen does not change the settings or credentials of either engine. One wrapper and one stream parser serve both engines.
+1. `--thinking`
+2. a `:level` at the end of the model string that Pi reads, such as `--model <provider>/<model>:low`; Limen then adds no second level
+3. `high`
+
+`--thinking xhigh` reaches Pi as `xhigh`; use it only when the owner asks. A Devin job takes no reasoning level.
+
+**The `pi-claude` bridge.** A `pi-claude` model runs on the Claude Code bridge, which Limen names with `--extension`, because jobs otherwise start with `--no-extensions`. Pi loads the `pi-claude-bridge` package that `pi install` put under `~/.pi/agent/npm/node_modules` (scoped or not), and takes `--provider pi-claude --model claude-fable-5-2` or `--model pi-claude/claude-fable-5-2` as given. `spawn`, `continue` and `group start` refuse a missing bridge before any job exists. Limen does not install the bridge: any Pi package whose folder is named `pi-claude-bridge` counts, and the owner picks it. The package route was proven on 2026-11-10 with pi 1.5.0 and `pi install npm:@vanillagreen/pi-claude-bridge`. With `LIMEN_PREFLIGHT=auth`, a bridged route skips `pi auth check`, because the bridge signs in through Claude Code.
+
+**Auth.** Pi keeps its auth store in `~/.pi`; a bridged route uses the Claude Code login instead. Limen does not change Pi's settings or credentials.
 
 ### Personal model routes and Pi extensions
 
@@ -144,7 +148,7 @@ Extensions run with the worker process's permissions and can read files, credent
 To start a coordinator in an existing Herdr pane, use a shell prompt with the project as the working directory:
 
 ```bash
-herdr agent start limen-peer --kind <engine> --pane <pane-id> -- \
+herdr agent start limen-peer --kind pi --pane <pane-id> -- \
   --provider <provider> --model <model> --thinking <level>
 ```
 
@@ -198,7 +202,7 @@ spec/vision.md                        durable product intent
 spec/build.md                         TRACK / NOW / NEXT / PROVEN; NOW and PROVEN generated from the lanes
 spec/features/                        planned, active, done, and dropped work
 .pi/extensions/limen.ts               Pi stub: load hooks from the package
-.omp/extensions/limen.ts              OMP stub: load the same hooks
+.omp/extensions/limen.ts              OMP stub, for a coordinator session that still runs OMP
 .limen/jobs/<id>/                     runtime evidence
 ```
 
