@@ -1,6 +1,6 @@
 // The shared throwaway plant every scenario runs on: a temp Git repo after a real `limen init`, an environment built
-// from an allowlist, the scripted fake engine (test/fake-engine.mjs) as `pi` and `omp`, and a fetch sink that records
-// every request a Limen process makes. Scenarios wait on `limen wait`, file events and FIFOs; nothing here sleeps.
+// from an allowlist, the scripted fake engine (test/fake-engine.mjs) as `pi`, an empty Claude bridge in its home for the
+// package fallback model, and a fetch sink that records every request a Limen process makes. Scenarios wait on `limen wait`, file events and FIFOs; nothing here sleeps.
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, watch } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
@@ -22,6 +22,8 @@ export type Run = { readonly stdout: string; readonly stderr: string; readonly s
 export type RunOptions = { readonly cwd?: string; readonly env?: Readonly<Record<string, string>> };
 
 export const TICKET = "spec/features/active/F001-demo/ticket.md";
+export const OMP_REFUSED =
+	"OMP is not allowed: Limen starts jobs on Pi only. Use --engine pi, or drop --engine and unset LIMEN_ENGINE.\n";
 const report = `Done: ż € 🦀 stay whole.\n${"Done: one report line, long enough to count.\n".repeat(200)}Note check: not proven yet: none`;
 export const FINAL = { text: report, line: report.replaceAll("\n", "\\n") };
 const ticket = `---
@@ -54,8 +56,9 @@ export async function plant(): Promise<Plant> {
 	const parent = await realpath(await mkdtemp(join(tmpdir(), "limen-plant-")));
 	const root = join(parent, "repo");
 	const bin = join(parent, "bin");
-	await Promise.all([mkdir(bin), mkdir(join(parent, "home"))]);
-	await Promise.all(["pi", "omp"].map((name) => symlink(FAKE_ENGINE, join(bin, name))));
+	const bridge = join(parent, "home/.pi/agent/npm/node_modules/@fixture/pi-claude-bridge/index.mjs");
+	await Promise.all([mkdir(bin), mkdir(dirname(bridge), { recursive: true })]);
+	await Promise.all([symlink(FAKE_ENGINE, join(bin, "pi")), writeFile(bridge, "export default () => 0;")]);
 	await writeFile(join(parent, "sink.mjs"), sinkSource(parent));
 	const env = {
 		PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`,

@@ -144,10 +144,11 @@ test("continue resumes the parent's session, linked, with its extensions or a re
 	assert.ok(jobFile(p, inherited, "fake-context.txt").includes(`/jobs/${inherited}/note.md, or write it`));
 	const resumed = readFileSync(join(jobDir(p, inherited), "session/fake.jsonl"), "utf8");
 	assert.ok(resumed.startsWith(transcript) && resumed.length > transcript.length, "the child's transcript grows");
-	assert.deepEqual(extensions(inherited).slice(-1), [first]);
+	assert.deepEqual([extensions(inherited).at(-2), argv(inherited).at(-3)], [first, "high"], "then the bridge; at high");
 	const replaced = continued(["--extension", second, "--timeout", "10m", "--priority", "1"]);
-	assert.deepEqual(extensions(replaced).slice(-1), [second]);
+	assert.deepEqual([extensions(replaced).at(-2), extensions(replaced).includes(first)], [second, false]);
 	assert.equal([parent, inherited, replaced].map((id) => jobFile(p, id, "priority")).join(), "3,3,1");
-	assert.equal(extensions(replaced).includes(first), false);
 	assert.equal(jobFile(p, parent, "extensions.json"), parentRecord);
+	writeFileSync(join(jobDir(p, parent), "engine"), "omp\n"); // a record from before Limen refused OMP
+	assert.match(JSON.stringify(limen(p, ["continue", parent, "x"])), /OMP job.* limen spawn --branch .*"status":1/);
 });

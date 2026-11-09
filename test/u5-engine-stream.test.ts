@@ -1,24 +1,15 @@
-// U5: the engine's launch argv and JSON stream. A pi-claude route names each engine's bridge. Lines split across
+// U5: the engine's launch argv and JSON stream. Reasoning falls back to high; OMP gets no argv. Lines split across
 // chunks still parse once; only an assistant stop reason of error or aborted marks a failed turn.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import test from "node:test";
 import { argvFor, ENGINES } from "../src/runtime/engine.ts";
 import { createStreamParser } from "../src/runtime/stream.ts";
 
-test("a pi-claude route loads Pi's installed bridge package; OMP gets it as one pi-claude/<model> id", async (t) => {
-	const home = await realpath(await mkdtemp(`${tmpdir()}/limen-home-`));
-	process.env.HOME = home;
-	t.after(() => rm(home, { recursive: true }));
-	const bridge = `${home}/.pi/agent/npm/node_modules/@fixture/pi-claude-bridge`;
-	await mkdir(bridge, { recursive: true });
+test("reasoning is high unless a flag or the end of the model names a level; an OMP record gets no argv", () => {
 	const slots = { jsonMode: true, jobDir: "/j", label: "l", preamble: "p", extensions: [], taskFile: "/j/task.md" };
-	const pi = argvFor(ENGINES.pi, { ...slots, provider: "pi-claude", model: "claude-opus-5-5" }).join(" ");
-	assert.ok(pi.includes(`--extension ${bridge} --provider pi-claude --model claude-opus-5-5 `), pi);
-	const long = argvFor(ENGINES.omp, { ...slots, model: "pi-claude/claude-opus-5-5" });
-	assert.deepEqual(argvFor(ENGINES.omp, { ...slots, provider: "pi-claude", model: "claude-opus-5-5" }), long);
-	assert.deepEqual(argvFor(ENGINES.omp, { ...slots, provider: "pi-claude", model: "pi-claude/claude-opus-5-5" }), long);
+	const level = (route: object) => / --thinking (\S+)/.exec(argvFor(ENGINES.pi, { ...slots, ...route }).join(" "))?.[1];
+	assert.deepEqual([{}, { thinking: "xhigh" }, { model: "x:low" }].map(level), ["high", "xhigh", undefined]);
+	assert.throws(() => argvFor(ENGINES.omp, slots), /^Error: OMP is not allowed: .* unset LIMEN_ENGINE\.$/); // one line
 });
 
 const end = (message: object) => JSON.stringify({ type: "message_end", message });
