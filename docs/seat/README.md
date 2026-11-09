@@ -15,12 +15,12 @@ Units next to this file: `bell.sh`, `limen-bell.{service,timer}`, `limen-prune.{
 ## On the box
 
 1. `tailscale up`. Confirm you can `ssh you@that-name` from the Mac.
-2. Node 24, Git, `gh`, and the engine on `PATH`: `pi`, or `omp` with `export LIMEN_ENGINE=omp` in the worker's `~/.bashrc`, because new jobs run Pi when no engine is named. Install Herdr the same way you did on the Mac.
+2. Node 24, Git, `gh`, and `pi` on `PATH`. Limen starts jobs on Pi only. The package route, `pi-claude/claude-fable-5-2` at `high`, also needs the `pi-claude-bridge` Pi package and a Claude Code login for the worker. Install Herdr the same way you did on the Mac.
 3. Clone limen, `npm install && npm link`. Clone **one** project. `limen init` there. This is the only project copy that runs jobs.
 4. Model provider, `gh auth login`, and deploy tokens stay on the seat. The **GitHub App key** for the optional PR doorbell is different: it belongs only to the separate `limen-github` Unix user, never to the worker/coordinator account.
 5. Disable automatic reboot under live jobs (`Unattended-Upgrade::Automatic-Reboot "false";`). Patch when you choose.
 6. Start a persistent Herdr session (or `herdr server` under systemd) so attach works with the lid closed.
-7. `herdr integration install pi` (or `omp`) for hosted tabs. First smoke job: `limen spawn --detached`.
+7. `herdr integration install pi` for hosted tabs. First smoke job: `limen spawn --detached`.
 
 ## Bell
 
@@ -49,7 +49,7 @@ herdr --remote you@seat-name
 # optional: --session <name> if the seat is not using the default session
 ```
 
-The coordinator runs **on the seat**, on the board's engine. Do not `limen spawn` from a laptop clone of the same repo.
+The coordinator runs **on the seat**, on Pi. Do not `limen spawn` from a laptop clone of the same repo.
 
 Preview: on the seat, bind the app to `127.0.0.1`, then `tailscale serve 3000`. Open the printed HTTPS URL. Do not `tailscale funnel` unless you mean the public internet.
 

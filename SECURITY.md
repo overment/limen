@@ -2,7 +2,7 @@
 
 This tool is process/worktree isolation, not a hostile-code sandbox.
 
-`limen spawn` launches `pi --approve` as the calling user, or `omp --auto-approve` when `--engine omp` is selected. A worker can run the same commands you can, read the same environment, and write wherever you can write. Review candidate diffs before merging. Do not point `limen` at an untrusted repository if that would expose credentials. Pi and OMP keep separate auth stores (`~/.pi`, `~/.omp`).
+`limen spawn` launches `pi --approve` as the calling user. Limen starts no OMP process: it refuses `--engine omp` and `LIMEN_ENGINE=omp`. A worker can run the same commands you can, read the same environment, and write wherever you can write. Review candidate diffs before merging. Do not point `limen` at an untrusted repository if that would expose credentials. Pi keeps its auth store in `~/.pi`; a `pi-claude` model signs in through Claude Code.
 
 Windows is unsupported. PID and process-group signals are POSIX-only.
 

@@ -410,7 +410,7 @@ crashed)`. The reason ends with the tool in flight, for example
 - Coordinator events start after the plant's coordinator reloads its hooks, so the
   wake hook registers it. A running coordinator keeps the hook it loaded at
   start. Reload when the coordinator is idle: quit it and resume its session in
-  the same pane (`omp --resume <session-id>` or `pi --session <session-id>`);
+  the same pane (`pi --session <session-id>`);
   do not kill a working agent.
 - Exit detection needs `limen sweep --install` on the machine. Check with
   `launchctl list | grep limen-sweep`.
