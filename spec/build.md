@@ -9,7 +9,7 @@
 - **Open-note evidence repair (F953, Adam decision 115, 2026-10-24):** repair 4 landed as it is with review 4's quoted-source edge case accepted in the done ticket Notes; no further strict-command-proof reviews or follow-up ticket; full-message work remains separate.
 - **Task-note implementation (F950, Adam 2026-10-23 16:03):** implement the approved `group/prompt.txt` as written with one Pi `pi-claude/claude-opus-5-5` worker at `xhigh`, then an independent Pi `openai-codex/gpt-6.1-sol` review at `xhigh`, then land on main and push using local evidence only; no GitHub Actions, no repair or masking of the old wake and structure-scan failures.
 - **Pi/OMP engines (Adam 2026-09-22):** one flag, one profile table, one wrapper, one unchanged parser; separate auth stores and same-engine continuation. This VPS plant coordinator owns the board and authorized main landings/pushes; Adam retains review ownership, with no independent reviewer. Live hosted OMP proof, doorbell, unusable-route, and restoring Claude were outside the engine slice.
-- **Standing engine and model (Adam 2026-11-10 00:25 Warsaw):** every job runs on Pi with `pi-claude/claude-fable-5-2` at `high` (`--engine pi --provider pi-claude --model claude-fable-5-2 --thinking high`; Claude Max through Pi's Claude Code bridge, never `anthropic/`). Use `xhigh` only when Adam asks. Never start OMP: Limen refuses `--engine omp`, `LIMEN_ENGINE=omp` and the continuation of an old OMP job (F962). This is the one choice for ordinary work, coordination, research, quality, review, judge, keeper and picture. It replaces the 2026-10-23 Pi default with an OMP option, the 2026-09-23 OMP default, `openai-codex/gpt-6.1-sol` and `gpt-6-sol`, `pi-claude/claude-opus-5-5`, Grok on OMP, and the "OMP only, never pi-claude" line of the 2026-09-27 ops wave. Old job records without an engine remain Pi. Older TRACK lines below that name another model or OMP record what ran then; they do not choose a route now.
+- **Standing engine and model (Adam 2026-11-10 07:08 Warsaw):** every job runs on Pi; the default is `pi-claude/claude-opus-5-5` at `high` (`--engine pi --provider pi-claude --model claude-opus-5-5 --thinking high`; Claude Max through Pi's Claude Code bridge, never `anthropic/`). Use `xhigh` only when Adam asks. Fable 5.2 (`--provider pi-claude --model claude-fable-5-2`) is the most powerful model: use it only for architecture design, for the most important checks or reviews, and when Adam explicitly asks for it. Never start OMP: Limen refuses `--engine omp`, `LIMEN_ENGINE=omp` and the continuation of an old OMP job (F962). The default is the one choice for ordinary work, coordination, research, quality, judge, keeper and picture. It replaces Adam's rule of 2026-11-10 00:25 that made Fable 5.2 the default, the 2026-10-23 Pi default with an OMP option, the 2026-09-23 OMP default, `openai-codex/gpt-6.1-sol` and `gpt-6-sol`, Grok on OMP, and the "OMP only, never pi-claude" line of the 2026-09-27 ops wave. Old job records without an engine remain Pi. Older TRACK lines below that name another model or OMP record what ran then; they do not choose a route now.
 - **Scout model (needs Adam since 2026-11-10):** the 2026-10-10 choice was `pi-claude/claude-haiku-5-5` on OMP at `medium`, where the Haiku helper pilot (F936) proved it. OMP is refused now, so that route cannot start. Until Adam names a scout route on Pi, start no scout; the lead or a worker reads the seam. A scout was never for edits, landing, review of record, group hypotheses, synthesis, or owner-facing text.
 - **Ops remediation lock 2026-09-10 (Adam):** two unsuccessful automatic wake attempts then deliberate recovery; park-and-preserve on quota — no silent model substitution. Named-job `limen watch <id>` for takeovers — not `watch --running`.
 - **Finish proof (Adam):** HTTP ≠ bot turn. VPS-first, Johnny-only automatic finish proof is sufficient; an export hold is unobserved evidence, never absence of an actual turn; no Tony coordination.
@@ -33,6 +33,7 @@
 
 <!-- Generated from spec/features/active/ by limen land, limen ticket done and limen board --write. Edit the tickets, not these lines. -->
 
+- `F962-limen-starts-every-job-on-pi-with-opus-5-5-at-high-and-refuses-omp` (🟠 ACTIVE): Limen starts every job on Pi with Opus 5.5 at high and refuses OMP
 - `F957-first-principles-cut-of-limen-architecture-new-graph-marks-unvaluable-parts` (🟠 ACTIVE): First-principles cut of Limen architecture; the original graph marks unvaluable parts
 - `F954-a-private-assessment-combines-verified-collaboration-counts-from-both-session-stores` (🟠 ACTIVE): A private assessment combines verified collaboration counts from both session stores
 - `F952-agents-learn-adam-s-principles-from-work-and-decisions` (🟠 ACTIVE): Agents learn Adam’s principles from work and decisions; needs Adam since 2026-10-25: Answer choices 1 to 4 at the end of ~/Downloads/limen-learning-system.html (revision 3) before a pilot; no implementation or pilot is authorized.
@@ -65,7 +66,6 @@
 
 <!-- Generated from spec/features/done/ by limen land, limen ticket done and limen board --write. Edit the tickets, not these lines. -->
 
-- `F962-limen-starts-every-job-on-pi-with-fable-5-2-at-high-and-refuses-omp` (🟢 PROVEN): Limen starts every job on Pi with Fable 5.2 at high and refuses OMP; landed 2026-11-10
 - `F960-plants-that-share-a-ticket-number-series-never-hand-out-the-same-number-and-an-archived-number-never-comes-back` (🟢 PROVEN): Plants that share a ticket-number series never hand out the same number, and an archived number never comes back; landed 2026-10-31
 - `F956-one-switch-marks-what-limen-added-in-herdr-and-on-the-map` (🟢 PROVEN): One switch marks what Limen added in Herdr and on the map; landed 2026-10-25
 - `F955-coordinators-receive-every-agent-s-full-final-message` (🟢 PROVEN): Coordinators receive every agent’s full final message; landed 2026-10-25
@@ -75,7 +75,7 @@
 - `F949-a-limen-job-can-run-as-a-devin-cloud-session-and-return-its-commits` (🟢 PROVEN): A limen job can run as a Devin cloud session and return its commits; landed 2026-10-20
 - `F948-every-agent-knows-it-works-inside-a-highly-capable-agent-system` (🟢 PROVEN): Every agent knows it works inside a highly capable agent system; landed 2026-10-17
 - `F947-a-coordinator-s-end-of-turn-always-sends-one-ping` (🟢 PROVEN): A coordinator's end of turn always sends one ping; landed 2026-10-17
-- 2026-11: 1 landed. spec/features/done/2026-11/
+- `F946-a-finish-stall-or-ask-ping-is-never-lost-under-load` (🟢 PROVEN): A finish, stall or Ask ping is never lost under load; landed 2026-10-16
 - 2026-10: 59 landed. spec/features/done/2026-10/
 - 2026-09: 70 landed. spec/features/done/2026-09/
 - 2026-08: 43 landed. spec/features/done/2026-08/

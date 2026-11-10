@@ -1,8 +1,8 @@
 {
 	"defaultProvider": "pi-claude",
-	"defaultModel": "claude-fable-5-2",
+	"defaultModel": "claude-opus-5-5",
 	"defaultThinkingLevel": "high",
 	"modelThinkingLevels": {
-		"pi-claude/claude-fable-5-2": "high"
+		"pi-claude/claude-opus-5-5": "high"
 	}
 }
