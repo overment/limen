@@ -4,6 +4,7 @@ touches:
   - limen.commands
   - limen.sessions.guidance
 opened: 2026-11-10
+landed: 2026-11-10
 ---
 
 # F962 · Limen starts every job on Pi with Opus 5.5 at high and refuses OMP
