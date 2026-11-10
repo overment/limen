@@ -44,7 +44,7 @@ BREAK_GLASS_SSH=$SEAT_NAME-public    # laptop alias: root over PUBLIC_IP
 LIMEN_REPO=https://github.com/overment/limen.git
 PEM_SOURCE=/root/limen-app.pem       # root-only file; never in a worker home
 # The package route. `pi` and `limen spawn` read the same three flags. Use another route only when the human names it.
-MODEL_FLAGS="--provider pi-claude --model claude-fable-5-2 --thinking high"
+MODEL_FLAGS="--provider pi-claude --model claude-opus-5-5 --thinking high"
 ```
 
 ## Who runs a step, and where
@@ -137,7 +137,7 @@ install -o root -g root -m 0755 /root/install/herdr /usr/local/bin/herdr
 curl -fsSL https://pi.dev/install.sh | sh
 ```
 - Source: the README of the Pi package (`@earendil-works/pi-coding-agent`) names this installer and says that it pins Pi's dependencies. If `command -v pi` prints nothing in a new login shell, **STOP** and show the installer output; do not move the binary and do not edit `~/.bashrc` by guess.
-- worker$ `pi install $BRIDGE_PKG`. The package route `pi-claude/claude-fable-5-2` runs through this bridge, and Limen refuses a `pi-claude` model while no `pi-claude-bridge` folder exists under `~/.pi/agent/npm/node_modules`. **Not proven on a seat yet** (proven on a Mac with pi 1.5.0). **STOP** if it exits non-zero.
+- worker$ `pi install $BRIDGE_PKG`. The package route `pi-claude/claude-opus-5-5` runs through this bridge, and Limen refuses a `pi-claude` model while no `pi-claude-bridge` folder exists under `~/.pi/agent/npm/node_modules`. **Not proven on a seat yet** (proven on a Mac with pi 1.5.0). **STOP** if it exits non-zero.
 - worker$ install Claude Code for the worker (no sudo), by Anthropic's current setup instructions; the bridge runs Claude Code and uses its login. **Not proven on a seat yet:** this guide names no command, version or checksum for it. The HUMAN gives the install command.
 - Do not install OMP, and do not set `LIMEN_ENGINE`. Limen starts jobs on Pi only and refuses `LIMEN_ENGINE=omp`. On a seat that an older copy of this guide set up, remove the `export LIMEN_ENGINE=omp` line from the worker's `~/.bashrc`; the `omp` binary can stay, unused.
 - **HUMAN · laptop** (not from another server): `ssh -t $SEAT_HOST`. In that seat shell, run `gh auth login --hostname github.com --git-protocol https --web`, then `gh auth setup-git`, then `claude` and sign in to the Claude account. Signing in over SSH is **not proven on a seat yet**.

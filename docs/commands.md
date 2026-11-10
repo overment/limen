@@ -22,7 +22,7 @@ limen continue <id|suffix|label> "follow-up instruction" [--review] [--label L] 
 limen spawn --engine devin [--provider macos|linux] [--model MODE] "instruction" [--label L] [--branch B] [--timeout 20m] [--task-file F|-]
 ```
 
-**Engine.** `--engine` takes `pi` or `devin`; with no `--engine` and no `LIMEN_ENGINE`, the job runs on Pi. Every command that takes `--engine` refuses `omp`, and `LIMEN_ENGINE=omp`, before it records or starts anything: `OMP is not allowed: Limen starts jobs on Pi only. Use --engine pi, or drop --engine and unset LIMEN_ENGINE.` `limen continue` of an old OMP job refuses too and names `limen spawn --branch <branch>`. A Pi job with no `--model` and no `--thinking` runs `pi-claude/claude-fable-5-2` at `high`; see [package fallbacks](setup.md#package-fallbacks).
+**Engine.** `--engine` takes `pi` or `devin`; with no `--engine` and no `LIMEN_ENGINE`, the job runs on Pi. Every command that takes `--engine` refuses `omp`, and `LIMEN_ENGINE=omp`, before it records or starts anything: `OMP is not allowed: Limen starts jobs on Pi only. Use --engine pi, or drop --engine and unset LIMEN_ENGINE.` `limen continue` of an old OMP job refuses too and names `limen spawn --branch <branch>`. A Pi job with no `--model` and no `--thinking` runs `pi-claude/claude-opus-5-5` at `high`; see [package fallbacks](setup.md#package-fallbacks).
 
 **Start queue.** A detached job waits in the seat's start queue until the machine has room for it; see [Start queue](jobs.md#start-queue). Spawn and continue then print `queued <label>: <reading>, N ahead` before the ID. `--priority` sets the queue order: 1 is the most urgent, 2 is the default, and `continue` keeps the parent's priority unless it gets its own flag. The job records it in `priority`. Spawn when the work is ready; Limen starts the job and tells its coordinator.
 
@@ -156,7 +156,7 @@ limen group wait [GROUP-ID] [--timeout D]
 limen group stop|close [GROUP-ID]
 ```
 
-Each `--team` is one agent on its own route, for example `--team pi:pi-claude/claude-fable-5-2:high`; the teams are `team-1`, `team-2`, and so on, in flag order. `--rounds` defaults to `draft`, `--workers` to 0 and `--timeout` to 90m. Members get their group from their recorded membership. The group lead gives the group ID. For Pi, repeat `--extension PATH` for common extensions and `--team-extension team-N=PATH` for team-only additions. Common paths precede team paths; the recorded effective lists are inherited by members, reviews and worker continuations. See [Groups](groups.md).
+Each `--team` is one agent on its own route, for example `--team pi:pi-claude/claude-opus-5-5:high`; the teams are `team-1`, `team-2`, and so on, in flag order. `--rounds` defaults to `draft`, `--workers` to 0 and `--timeout` to 90m. Members get their group from their recorded membership. The group lead gives the group ID. For Pi, repeat `--extension PATH` for common extensions and `--team-extension team-N=PATH` for team-only additions. Common paths precede team paths; the recorded effective lists are inherited by members, reviews and worker continuations. See [Groups](groups.md).
 
 ### GitHub comments
 

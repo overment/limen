@@ -87,7 +87,7 @@ export async function jobProfile(jobDir: string): Promise<EngineProfile> {
 }
 // Package fallback when neither --model nor the role's environment variable names a model.
 export function defaultModel(review: boolean): string {
-	return process.env[review ? "LIMEN_REVIEWER_MODEL" : "LIMEN_WORKER_MODEL"]?.trim() || "pi-claude/claude-fable-5-2";
+	return process.env[review ? "LIMEN_REVIEWER_MODEL" : "LIMEN_WORKER_MODEL"]?.trim() || "pi-claude/claude-opus-5-5";
 }
 // The reasoning levels Pi reads, as `--thinking <level>` or as a `:<level>` end of `--model`.
 const PI_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];

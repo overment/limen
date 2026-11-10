@@ -6,13 +6,13 @@ Ordinary jobs keep their existing spawn, wake, steering and pruning behavior. A 
 
 ## Start
 
-From the lead's tool, with the repository as its working directory. Three teams on Fable 5.2, drafting, critiquing, and one final result:
+From the lead's tool, with the repository as its working directory. Three teams on Opus 5.5, drafting, critiquing, and one final result:
 
 ```sh
 limen group start spec/features/active/FNNN-name \
-  --team pi:pi-claude/claude-fable-5-2:high \
-  --team pi:pi-claude/claude-fable-5-2:high \
-  --team pi:pi-claude/claude-fable-5-2:high \
+  --team pi:pi-claude/claude-opus-5-5:high \
+  --team pi:pi-claude/claude-opus-5-5:high \
+  --team pi:pi-claude/claude-opus-5-5:high \
   --rounds draft,critique,final
 ```
 

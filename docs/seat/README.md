@@ -15,7 +15,7 @@ Units next to this file: `bell.sh`, `limen-bell.{service,timer}`, `limen-prune.{
 ## On the box
 
 1. `tailscale up`. Confirm you can `ssh you@that-name` from the Mac.
-2. Node 24, Git, `gh`, and `pi` on `PATH`. Limen starts jobs on Pi only. The package route, `pi-claude/claude-fable-5-2` at `high`, also needs the `pi-claude-bridge` Pi package and a Claude Code login for the worker. Install Herdr the same way you did on the Mac.
+2. Node 24, Git, `gh`, and `pi` on `PATH`. Limen starts jobs on Pi only. The package route, `pi-claude/claude-opus-5-5` at `high`, also needs the `pi-claude-bridge` Pi package and a Claude Code login for the worker. Install Herdr the same way you did on the Mac.
 3. Clone limen, `npm install && npm link`. Clone **one** project. `limen init` there. This is the only project copy that runs jobs.
 4. Model provider, `gh auth login`, and deploy tokens stay on the seat. The **GitHub App key** for the optional PR doorbell is different: it belongs only to the separate `limen-github` Unix user, never to the worker/coordinator account.
 5. Disable automatic reboot under live jobs (`Unattended-Upgrade::Automatic-Reboot "false";`). Patch when you choose.

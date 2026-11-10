@@ -103,8 +103,8 @@ test("a detached job runs in its own worktree from the base with the exact task 
 	assert.equal(readFileSync(join(dir, "fake-task.txt"), "utf8"), task);
 	const argv: string[] = json(join(dir, "fake-argv.json"));
 	assert.ok(!argv.some((value) => value.includes("say all done")), "the task stays out of argv");
-	// No engine, model or reasoning level was named: the package fallback is Pi with Fable 5.2 over the Claude bridge at high.
-	const route = /^pi .* --extension \S+\/pi-claude-bridge --model pi-claude\/claude-fable-5-2 --thinking high @/s;
+	// No engine, model or reasoning level was named: the package fallback is Pi with Opus 5.5 over the Claude bridge at high.
+	const route = /^pi .* --extension \S+\/pi-claude-bridge --model pi-claude\/claude-opus-5-5 --thinking high @/s;
 	assert.match(`${jobFile(p, id, "engine")} ${argv.join(" ")}`, route);
 	const leak = /^(HERDR_|PI_SESSION_|LIMEN_HOSTED$)/; // A hosted caller's flag would turn off the detached note check.
 	const leaked = json(join(dir, "fake-env.json")).filter((name: string) => leak.test(name));
@@ -125,7 +125,7 @@ test("a detached job runs in its own worktree from the base with the exact task 
 	const turns = [turn("2020-01-01T00:00:00.000Z", "parent"), turn(now, "other"), turn(now, "other")];
 	await writeFile(join(dir, "session", "turns.jsonl"), `${turns.join("\n")}\n`);
 	const detail = limen(p, ["jobs", id]).stdout;
-	assert.ok(detail.includes("model served p/other · requested pi-claude/claude-fable-5-2"), detail);
+	assert.ok(detail.includes("model served p/other · requested pi-claude/claude-opus-5-5"), detail);
 	assert.ok(detail.includes("tokens 2 turns · input 2 · output 20 · cache read 200 · cache write 2,000"), detail);
 });
 

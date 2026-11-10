@@ -9,7 +9,7 @@ Install Limen, define the project, and ask an agent to do the work.
 - **Operating system:** macOS or Linux. Limen does not support Windows.
 - **Tools:** Node.js 24 or later, and Git.
 - **Engine:** Pi (`pi`) on `PATH`. Limen starts jobs on Pi only and refuses OMP (see [Package fallbacks](#package-fallbacks)).
-- **Package route:** `pi-claude/claude-fable-5-2` at reasoning `high`. It needs the `pi-claude-bridge` Pi package and a Claude Code login (see [the `pi-claude` bridge](#package-fallbacks)).
+- **Package route:** `pi-claude/claude-opus-5-5` at reasoning `high`. It needs the `pi-claude-bridge` Pi package and a Claude Code login (see [the `pi-claude` bridge](#package-fallbacks)).
 - **Last known-good versions:** pi 1.2.0 and Herdr 0.9.1. Limen records the versions on each job, but it does not refuse other versions.
 
 ## Install
@@ -94,7 +94,7 @@ Project choices are in `spec/build.md`. The board records the engine, provider, 
 
 The coordinator must pass the board choices explicitly. Package fallbacks apply when command flags and environment variables do not select a setting.
 
-**The rule.** Limen starts jobs on Pi. The package route is `pi-claude/claude-fable-5-2` at reasoning `high`. Use `xhigh` only when the owner asks for it. Limen refuses OMP.
+**The rule.** Limen starts jobs on Pi. The package route is `pi-claude/claude-opus-5-5` at reasoning `high`. Use `xhigh` only when the owner asks for it. `pi-claude/claude-fable-5-2` is the most powerful model; it is the choice only for architecture design, the most important checks or reviews, and when the owner asks for it. Limen refuses OMP.
 
 **Engine.** `--engine pi|devin` selects the job's agent: the Pi binary on the seat, or a Devin cloud session (see [Devin cloud jobs](#devin-cloud-jobs)). The order of priority is:
 
@@ -112,7 +112,7 @@ Three rules apply:
 
 1. `--model`
 2. `LIMEN_WORKER_MODEL` (or `LIMEN_REVIEWER_MODEL` for `--review`)
-3. the built-in `pi-claude/claude-fable-5-2`
+3. the built-in `pi-claude/claude-opus-5-5`
 
 A Devin job takes only `--model`: it names a Devin mode, and without it the organization's default mode runs.
 
@@ -124,7 +124,7 @@ A Devin job takes only `--model`: it names a Devin mode, and without it the orga
 
 `--thinking xhigh` reaches Pi as `xhigh`; use it only when the owner asks. A Devin job takes no reasoning level.
 
-**The `pi-claude` bridge.** A `pi-claude` model runs on the Claude Code bridge, which Limen names with `--extension`, because jobs otherwise start with `--no-extensions`. Pi loads the `pi-claude-bridge` package that `pi install` put under `~/.pi/agent/npm/node_modules` (scoped or not), and takes `--provider pi-claude --model claude-fable-5-2` or `--model pi-claude/claude-fable-5-2` as given. `spawn`, `continue` and `group start` refuse a missing bridge before any job exists. Limen does not install the bridge: any Pi package whose folder is named `pi-claude-bridge` counts, and the owner picks it. The package route was proven on 2026-11-10 with pi 1.5.0 and `pi install npm:@vanillagreen/pi-claude-bridge`. With `LIMEN_PREFLIGHT=auth`, a bridged route skips `pi auth check`, because the bridge signs in through Claude Code.
+**The `pi-claude` bridge.** A `pi-claude` model runs on the Claude Code bridge, which Limen names with `--extension`, because jobs otherwise start with `--no-extensions`. Pi loads the `pi-claude-bridge` package that `pi install` put under `~/.pi/agent/npm/node_modules` (scoped or not), and takes `--provider pi-claude --model claude-opus-5-5` or `--model pi-claude/claude-opus-5-5` as given. `spawn`, `continue` and `group start` refuse a missing bridge before any job exists. Limen does not install the bridge: any Pi package whose folder is named `pi-claude-bridge` counts, and the owner picks it. The package route was proven on 2026-11-10 with pi 1.5.0 and `pi install npm:@vanillagreen/pi-claude-bridge`. With `LIMEN_PREFLIGHT=auth`, a bridged route skips `pi auth check`, because the bridge signs in through Claude Code.
 
 **Auth.** Pi keeps its auth store in `~/.pi`; a bridged route uses the Claude Code login instead. Limen does not change Pi's settings or credentials.
 

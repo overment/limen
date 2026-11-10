@@ -23,7 +23,7 @@ import { continueCommand } from "./continue.ts";
 
 const PROMPT_MS = 15_000;
 
-/** `F1048 team-1 claude-fable-5-2 · draft`: the feature, the team, its model and the round. */
+/** `F1048 team-1 claude-opus-5-5 · draft`: the feature, the team, its model and the round. */
 export function teamJobLabel(run: GroupRun, team: string, round: number): string {
 	const featureName = run.feature.split("/").at(-1) ?? run.feature;
 	const feature = /^F\d+/i.exec(featureName)?.[0]?.toUpperCase() ?? featureName;

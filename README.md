@@ -20,7 +20,7 @@ Experimental software. Commands, prompts, and project files can change.
 ## Requirements
 
 - macOS or Linux, with Node.js 24 or later and Git.
-- [Pi](https://pi.dev), installed and authenticated. Limen starts jobs on Pi only. The package route is `pi-claude/claude-fable-5-2` at reasoning `high`; it needs the `pi-claude-bridge` Pi package and a Claude Code login.
+- [Pi](https://pi.dev), installed and authenticated. Limen starts jobs on Pi only. The package route is `pi-claude/claude-opus-5-5` at reasoning `high`; it needs the `pi-claude-bridge` Pi package and a Claude Code login.
 - Herdr is optional for interactive job tabs.
 - A Devin account is optional, for jobs that run as Devin cloud sessions (`--engine devin`).
 
