@@ -65,6 +65,7 @@
 
 <!-- Generated from spec/features/done/ by limen land, limen ticket done and limen board --write. Edit the tickets, not these lines. -->
 
+- `F963-every-limen-agent-may-log-a-real-complaint-about-the-system-to-spec-complain-md-before-it-ends` (🟢 PROVEN): Every Limen agent may log a real complaint about the system to spec/complain.md before it ends; landed 2026-11-15
 - `F962-limen-starts-every-job-on-pi-with-opus-5-5-at-high-and-refuses-omp` (🟢 PROVEN): Limen starts every job on Pi with Opus 5.5 at high and refuses OMP; landed 2026-11-10
 - `F960-plants-that-share-a-ticket-number-series-never-hand-out-the-same-number-and-an-archived-number-never-comes-back` (🟢 PROVEN): Plants that share a ticket-number series never hand out the same number, and an archived number never comes back; landed 2026-10-31
 - `F956-one-switch-marks-what-limen-added-in-herdr-and-on-the-map` (🟢 PROVEN): One switch marks what Limen added in Herdr and on the map; landed 2026-10-25
@@ -74,8 +75,7 @@
 - `F950-task-notes-state-the-end-checks-and-the-rule-most-likely-to-be-missed` (🟢 PROVEN): Task notes state the end checks and the rule most likely to be missed; landed 2026-10-23
 - `F949-a-limen-job-can-run-as-a-devin-cloud-session-and-return-its-commits` (🟢 PROVEN): A limen job can run as a Devin cloud session and return its commits; landed 2026-10-20
 - `F948-every-agent-knows-it-works-inside-a-highly-capable-agent-system` (🟢 PROVEN): Every agent knows it works inside a highly capable agent system; landed 2026-10-17
-- `F947-a-coordinator-s-end-of-turn-always-sends-one-ping` (🟢 PROVEN): A coordinator's end of turn always sends one ping; landed 2026-10-17
-- 2026-11: 1 landed. spec/features/done/2026-11/
+- 2026-11: 2 landed. spec/features/done/2026-11/
 - 2026-10: 59 landed. spec/features/done/2026-10/
 - 2026-09: 70 landed. spec/features/done/2026-09/
 - 2026-08: 43 landed. spec/features/done/2026-08/

@@ -5,6 +5,7 @@ touches:
   - limen.sessions.wake
   - limen.sessions.worker
 opened: 2026-11-15
+landed: 2026-11-15
 ---
 
 # F963 · Every Limen agent may log a real complaint about the system to spec/complain.md before it ends
