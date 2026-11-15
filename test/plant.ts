@@ -26,30 +26,10 @@ export const OMP_REFUSED =
 	"OMP is not allowed: Limen starts jobs on Pi only. Use --engine pi, or drop --engine and unset LIMEN_ENGINE.\n";
 const report = `Done: ż € 🦀 stay whole.\n${"Done: one report line, long enough to count.\n".repeat(200)}Note check: not proven yet: none`;
 export const FINAL = { text: report, line: report.replaceAll("\n", "\\n") };
-const ticket = `---
-touches:
-  - demo.place
-opened: 2026-10-06
----
-
-# F001 · The demo plant has one ticket
-
-## Outcome
-
-A throwaway plant for one test file.
-`;
-const node = (kind: string, id: string, parent: string) => `---
-schema: architecture-map/1
-kind: ${kind}
-id: ${id}
-project: demo
-title: ${id}
-status: ready
-parent: ${parent}
-sources:
-  - README.md
----
-`;
+const ticket =
+	"---\ntouches:\n  - demo.place\nopened: 2026-10-06\n---\n\n# F001 · The demo plant has one ticket\n\n## Outcome\n\nA throwaway plant for one test file.\n";
+const node = (kind: string, id: string, parent: string) =>
+	`---\nschema: architecture-map/1\nkind: ${kind}\nid: ${id}\nproject: demo\ntitle: ${id}\nstatus: ready\nparent: ${parent}\nsources:\n  - README.md\n---\n`;
 
 /** A fresh plant. `root` is the real path: macOS tmpdir is a /var symlink and Git reports /private/var. */
 export async function plant(): Promise<Plant> {

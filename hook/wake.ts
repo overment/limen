@@ -10,7 +10,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { coordinatorSignals, ownedRunning } from "../src/integrations/coordinator-signal.ts";
+import { coordinatorSignals, coordinatorStep } from "../src/integrations/coordinator-signal.ts";
 import {
 	followHighlight,
 	HIGHLIGHT_LEGEND,
@@ -22,7 +22,7 @@ import {
 } from "../src/integrations/herdr.ts";
 import { resendQueuedPings } from "../src/integrations/webhook-queue.ts";
 import { closedFeatures, closedJobFeatures, derivePulse, isTerminal, type Pulse, SESSION_ID } from "../src/job/job.ts";
-import { complaintStep, openChecks } from "../src/job/task-note.ts";
+import { openChecks } from "../src/job/task-note.ts";
 import {
 	CLAIM_STALE_MS,
 	claimDelivery,
@@ -1023,10 +1023,10 @@ export default function limenWake(pi: PiApi): void {
 		wakeRun = false;
 		const root = limenDir ? dirname(limenDir) : undefined;
 		const pane = process.env.HERDR_ENV === "1" ? (process.env.HERDR_PANE_ID?.trim() ?? "") : "";
-		if (!(active && ended && root) || ownedRunning(root, sessionId, pane)) {
+		const ask = active && ended && root ? coordinatorStep(root, sessionId, pane) : undefined;
+		if (!ask) {
 			return;
 		}
-		const ask = complaintStep(root, 'Then end the turn with one line: what you wrote, or "No complaint."');
 		const entry = { type: "custom_message", customType: "limen-complaint-step", content: ask, display: false };
 		return { entries: [...(event.entries ?? []), entry], continue: true };
 	});

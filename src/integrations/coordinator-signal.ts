@@ -3,6 +3,7 @@ import { open, readdir, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { SESSION_ID } from "../job/job.ts";
 import { textFile } from "../job/record.ts";
+import { complaintStep } from "../job/task-note.ts";
 import { processInfo } from "../runtime/contain.ts";
 import { deliverEventWebhook, finishWebhookEnv, type PlantEvent, plantBranch } from "./finish-webhook.ts";
 
@@ -470,8 +471,14 @@ async function sessionExit(
 	}
 }
 
+/** The step for a coordinator at the end of a run that a job wake started, once it owns no running job (F963). */
+export function coordinatorStep(root: string, session: string, pane: string): string | undefined {
+	const close = 'Then end the turn with one line: what you wrote, or "No complaint."';
+	return ownedRunning(root, session, pane) ? undefined : complaintStep(root, close);
+}
+
 /** Running jobs that will wake this coordinator: started from its pane, or subscribed by its session. */
-export function ownedRunning(root: string, session: string, pane: string): number {
+function ownedRunning(root: string, session: string, pane: string): number {
 	const jobs = join(root, ".limen", "jobs");
 	let count = 0;
 	for (const id of existsSync(jobs) ? readdirSync(jobs) : []) {
