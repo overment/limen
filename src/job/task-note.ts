@@ -12,6 +12,7 @@ const FIRST = "note.first.md";
 const TASK = "task.md";
 const OPEN = "open-checks";
 const REMINDERS = ".agents/limen/reminders.md";
+export const COMPLAINTS = "spec/complain.md";
 // One "Note check" line: `<check>: <mark>`, then the evidence or the gap. Proven and followed close an item.
 const MARKED = /^(.+?):\s*(not proven|proven|changed|dropped|followed|broken)\b[\s.,;:]*(.*)$/i;
 const SHOWN = 10;
@@ -100,7 +101,25 @@ export function noteCheck(jobDir: string, finishTool: boolean): string {
 			: []),
 		"Do not repeat a run-once check or run a forbidden check to clear the note. " +
 			"Report any remaining gap without claiming completion.",
+		complaintStep(resolve(jobDir, "..", "..", ".."), "Do not mention this step in your final message."),
 		...(finishTool ? ['Then call finish again. Its handoff is that whole final message, with the "Note check".'] : []),
+	].join("\n");
+}
+
+/**
+ * The step before an agent ends (F963): one per job inside the note check, and one per coordinator wake run that leaves
+ * the coordinator no running job. `limen complain` writes the line; the agent writes only the sentence.
+ */
+export function complaintStep(root: string, close: string): string {
+	return [
+		"[limen] Before you end, decide if you have a real complaint about the system you worked in: Limen, this project, " +
+			"its tools, its docs, or the workflow. A real complaint is a problem that you met in this session " +
+			"and that made the work slower, harder, or less safe.",
+		`If yes, run \`limen complain "<one plain sentence: what is bad and why>"\` once for each complaint. ` +
+			`Limen appends one line with the time, your session id and the tags to ${join(root, COMPLAINTS)}. ` +
+			"Do not edit that file.",
+		"If no, write nothing. Do not make up a complaint. Do not write again a complaint that you already wrote.",
+		close,
 	].join("\n");
 }
 

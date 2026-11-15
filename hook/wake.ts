@@ -10,7 +10,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { coordinatorSignals } from "../src/integrations/coordinator-signal.ts";
+import { coordinatorSignals, ownedRunning } from "../src/integrations/coordinator-signal.ts";
 import {
 	followHighlight,
 	HIGHLIGHT_LEGEND,
@@ -22,7 +22,7 @@ import {
 } from "../src/integrations/herdr.ts";
 import { resendQueuedPings } from "../src/integrations/webhook-queue.ts";
 import { closedFeatures, closedJobFeatures, derivePulse, isTerminal, type Pulse, SESSION_ID } from "../src/job/job.ts";
-import { openChecks } from "../src/job/task-note.ts";
+import { complaintStep, openChecks } from "../src/job/task-note.ts";
 import {
 	CLAIM_STALE_MS,
 	claimDelivery,
@@ -66,6 +66,7 @@ type Context = {
 		setStatus(key: string, value: string | undefined): void;
 	};
 };
+type SettleEvent = { readonly outcome?: string; readonly entries?: readonly unknown[] };
 type PiApi = {
 	on(
 		event:
@@ -81,6 +82,7 @@ type PiApi = {
 			| "goal_updated",
 		handler: (event: unknown, context: Context) => void,
 	): void;
+	on(event: "agent_before_settle", handler: (event: SettleEvent) => object | undefined): void;
 	sendUserMessage(content: string, options?: { readonly deliverAs: "steer" | "followUp" }): Promise<void> | void;
 	registerCommand?(
 		name: string,
@@ -133,6 +135,8 @@ export default function limenWake(pi: PiApi): void {
 	let sessionId = "";
 	let limenDir: string | undefined;
 	let lastSweepAt = 0;
+	// A run that a job wake started; at its end a coordinator with no running job gets the complaint step (F963).
+	let wakeRun = false;
 	let initialSweep = false;
 	let footerAlive = true;
 	let footerNoted = false;
@@ -967,7 +971,9 @@ export default function limenWake(pi: PiApi): void {
 			return;
 		}
 		// Every Limen wake opens with "Limen job"; any other user message is the owner's turn and resets the title's finished count.
-		if (!message.content.startsWith("Limen job ")) {
+		if (message.content.startsWith("Limen job ")) {
+			wakeRun = true;
+		} else {
 			ownerTurnAt = Date.now();
 		}
 		const pending = [...pendingDeliveries.values()].find(
@@ -999,6 +1005,8 @@ export default function limenWake(pi: PiApi): void {
 		}
 	});
 	pi.on("agent_settled", () => {
+		// An aborted run skips agent_before_settle; its wake must not ask at the end of the owner's next run.
+		wakeRun = false;
 		coordinator.settled();
 		for (const pending of pendingDeliveries.values()) {
 			pending.settled = true;
@@ -1007,6 +1015,20 @@ export default function limenWake(pi: PiApi): void {
 		activeDeliveries.clear();
 		finishedCache = undefined;
 		sweep();
+	});
+	// A coordinator session ends by an owner action that leaves no model turn. The end of the wake run that closes its
+	// last running job is the last moment it acts on its own, so the step comes there, once per such run (F963).
+	pi.on("agent_before_settle", (event) => {
+		const ended = wakeRun && event.outcome === "completed";
+		wakeRun = false;
+		const root = limenDir ? dirname(limenDir) : undefined;
+		const pane = process.env.HERDR_ENV === "1" ? (process.env.HERDR_PANE_ID?.trim() ?? "") : "";
+		if (!(active && ended && root) || ownedRunning(root, sessionId, pane)) {
+			return;
+		}
+		const ask = complaintStep(root, 'Then end the turn with one line: what you wrote, or "No complaint."');
+		const entry = { type: "custom_message", customType: "limen-complaint-step", content: ask, display: false };
+		return { entries: [...(event.entries ?? []), entry], continue: true };
 	});
 	// omp ends a run with agent_end and never emits agent_settled; willContinue marks a run that goes on. Pi's agent_end
 	// carries no willContinue, and its agent_settled follows. The coordinator counts the first end of each turn.

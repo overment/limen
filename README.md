@@ -116,6 +116,17 @@ Limen adds the file to the first prompt and to the check before the finish, and 
 
 Read these files in each `.limen/jobs/<id>/`: `note.md` (the note at the end), `note.first.md` (its first version), `log` (the `note changed`, `note check sent` and `steered:` lines with their times, and the tool lines before the first `note changed`), and `result` (the final message with its "Note check"). `started-at` gives the start of the job, `role` marks a reviewer, and `parent` marks a continued job.
 
+## Complaint log
+
+Each Limen agent can record what it dislikes about the system it worked in: Limen, the project, the tools, the docs, or the workflow. Limen asks once, before the agent ends. The agent decides. When it has no real complaint, it writes nothing.
+
+- **The step.** A job gets the step in its check before the finish, once per job. A coordinator gets it at the end of the run that handles the end of its last running job, once per such run. A coordinator session ends by an owner action (`/quit`, Ctrl+D, a closed pane, `/new`), and Pi gives no model turn after that action. So the end of the delegated work is the last time a coordinator acts by itself. A coordinator that starts no job gets no step.
+- **The command.** `limen complain "<one plain sentence: what is bad and why>"` appends one line for each sentence to `spec/complain.md` in the plant root. A job in a worktree writes to the plant root too. A new file starts with the line `# Complaints`.
+- **The line.** `- 2026-11-15 19:31 Europe/Warsaw · session <id> · #limen #<project> · <sentence>`. The time is the local time of the seat, with its zone. The session id is `PI_SESSION_ID`, which the bash tool of Pi gives to each command. The project is the name of the plant root folder, the same name that the finish webhook sends as `plant`.
+- **Safe for parallel writers.** Limen never rewrites a line. One call adds all its lines in one append, so lines from two agents never mix. Two first writers make one title line.
+
+Limen does not commit `spec/complain.md`. The owner reads it and decides what to do.
+
 ## Documentation
 
 | Topic | Guide |

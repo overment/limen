@@ -1,13 +1,16 @@
 // U14: the task note shows at a job's first prompt, keeps its first version, logs each change, and is checked once.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import limenCommunication from "../hook/communication.ts";
 import limenFinish from "../hook/finish.ts";
+import limenWake from "../hook/wake.ts";
 import { noteCheckOpen, noteSteer } from "../src/job/task-note.ts";
+import { LIMEN } from "./plant.ts";
 
 type Result = { message?: { content: string }; entries?: { content: string }[]; content: { text: string }[] };
 type Hook = (...args: unknown[]) => Result | undefined;
@@ -49,7 +52,8 @@ test("a job's note shows once, keeps its first version, logs changes, and is che
 	const detached = load(limenFinish);
 	const ask = detached.call("agent_before_settle", { outcome: "completed", entries: [] })?.entries?.[0]?.content ?? "";
 	assert.match(ask, /^\[limen\] Your note now:\n- a\.\nChanged: b\. Reason: c\.\nYour note at the start:\n- a\.\n/);
-	assert.match(ask, /\nProject reminders:\n- R\.\nCompare the note .*\nReport each binding .*completion\.$/s);
+	assert.match(ask, /\nProject reminders:\n- R\.\nCompare the note .*\nReport each binding .*\.\n\[limen\] Before/s);
+	assert.match(ask, /\nIf yes, run `limen complain .*\nIf no, write nothing\. .*\nDo not mention this step.*$/);
 	assert.equal(detached.call("agent_before_settle", { outcome: "completed", entries: [] }), undefined);
 	assert.equal(await detached.end("handoff"), "done");
 	// Hosted: the first finish answers with the check and ends nothing; a missing note is rebuilt from the task.
@@ -59,7 +63,7 @@ test("a job's note shows once, keeps its first version, logs changes, and is che
 	assert.equal(hosted.handlers.has("agent_before_settle") || hosted.handlers.has("session_stop"), false);
 	const rebuild = (await hosted.end("early")) ?? "";
 	assert.ok(rebuild.startsWith(`[limen] No note exists in ${job}/note.md. Read ${job}/task.md and reconstruct`));
-	assert.match(rebuild, /^\[limen\] No note .*\nCompare .*\nGive .*\nDo not repeat .*\nThen call finish again\. .*$/);
+	assert.match(rebuild, /\.\n\[limen\] Before .*\n.*\n.*\nDo not mention.*\nThen call finish again\. .*$/);
 	assert.deepEqual([await readFile(join(job, "result"), "utf8"), await hosted.end("final")], ["handoff\n", "done"]);
 	assert.equal((await readFile(join(job, "log"), "utf8")).split("] note check sent\n").length, 3);
 	// A sent check left unanswered is open. A proven command counts only from a bash call that a real shell ended with
@@ -94,4 +98,41 @@ test("a job's note shows once, keeps its first version, logs changes, and is che
 	assert.deepEqual(await open(result), [...gaps, "E: not proven. Limen: it names no command or file in backticks"]);
 	assert.equal(await readFile(join(root, "npm.ran"), "utf8"), "test 0 -- x\n");
 	assert.deepEqual(await open("**Note check**\nAll proven."), ['Note check: no line reads "<check>: <mark>"']);
+});
+
+test("a coordinator gets the complaint step after a wake run that leaves it no running job; lines stay whole", async (t) => {
+	const root = await mkdtemp(join(tmpdir(), "u14-plant "));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const job = join(root, ".limen/jobs/j1");
+	await mkdir(join(root, ".agents/limen"), { recursive: true });
+	await mkdir(join(job, "notify/subscribers"), { recursive: true });
+	writeFileSync(join(job, "notify/subscribers/s1"), "");
+	Object.assign(process.env, { LIMEN_HOME: root, LIMEN_CONTEXT_ROOT: root, PI_SESSION_ID: "s1" });
+	Object.assign(process.env, { LIMEN_JOB: "0", HERDR_ENV: "0" });
+	const wake = load(limenWake);
+	wake.call("session_start", {}, { cwd: root, sessionManager: { getSessionId: () => "s1" }, ui: { setStatus() {} } });
+	t.after(() => wake.call("session_shutdown"));
+	// The job wakes s1. A run sets the job state and ends at once: no sweep runs in between.
+	const settle = () => wake.call("agent_before_settle", { outcome: "completed", entries: [] })?.entries?.[0]?.content;
+	const run = (text: string, state: string) => {
+		writeFileSync(join(job, "state"), state);
+		wake.call("message_start", { message: { role: "user", content: [{ type: "text", text }] } });
+		return settle();
+	};
+	assert.deepEqual([run("Limen job j1 started", "running"), run("What next?", "done")], [undefined, undefined]);
+	assert.match(run("Limen job j1 done", "done") ?? "", /^\[limen\] Before you end, .*`limen complain .*\nThen end/s);
+	assert.equal(settle(), undefined, "the step's own run");
+	// 20 parallel writers, outside the plant, to a missing file in the plant root: one title and 20 whole lines.
+	const write = (id: number) => spawn(LIMEN, ["complain", `L${id}  a,\nb.`], { cwd: tmpdir() });
+	await Promise.all(Array.from({ length: 20 }, (_, id) => new Promise((done) => write(id).on("exit", done))));
+	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+	const line = `^- \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d ${zone} · session s1 · #limen #u14-plant-\\S+ · L\\d+ a, b\\.$`;
+	const file = join(root, "spec/complain.md");
+	const text = await readFile(file, "utf8");
+	const whole = new Set(text.match(new RegExp(line, "gm")));
+	assert.deepEqual([text.split("\n").length, text.startsWith("# Complaints\n"), whole.size], [22, true, 20]);
+	// An empty sentence or no session id writes nothing.
+	const env = { ...process.env, PI_SESSION_ID: "" };
+	const refused = [spawnSync(LIMEN, ["complain", "A.", " "]), spawnSync(LIMEN, ["complain", "C."], { env })];
+	assert.deepEqual([...refused.map((each) => each.status), await readFile(file, "utf8")], [1, 1, text]);
 });

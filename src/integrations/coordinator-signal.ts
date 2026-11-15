@@ -470,7 +470,8 @@ async function sessionExit(
 	}
 }
 
-function ownedRunning(root: string, session: string, pane: string): number {
+/** Running jobs that will wake this coordinator: started from its pane, or subscribed by its session. */
+export function ownedRunning(root: string, session: string, pane: string): number {
 	const jobs = join(root, ".limen", "jobs");
 	let count = 0;
 	for (const id of existsSync(jobs) ? readdirSync(jobs) : []) {

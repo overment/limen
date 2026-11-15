@@ -122,6 +122,16 @@ NOW and PROVEN in `spec/build.md` are generated from the feature lanes: NOW list
 
 **Archive register.** A plant that moves closed tickets out of `spec/features/` records them in its tracked `spec/features/archive.tsv`. The first line names the tab-separated columns: `path`, `number`, `title`, `close_month`, `archive_date`, `last_commit`, `manifest_digest`; without that line, Limen reads the columns in this order. Limen reads `path`, `number`, `title` and `close_month`. `number` is `FNNN` or `NNN`. A row whose `path` ends in an `FNNN-slug` folder archives that ticket. A row with another path, such as a high-water row (`high-water`, then the highest number issued), only keeps its number in use. Every row's `number` stays in use for `ticket new`. `limen land` and `limen ticket check` refuse a new ticket whose number an archived ticket holds, or a ticket folder in another plant of the series. `limen close` treats an archived ticket as closed.
 
+### Complaint log
+
+Record one complaint about the system for each sentence.
+
+```text
+limen complain "what is bad and why" ["…" ...]
+```
+
+Each sentence becomes one line at the end of `spec/complain.md` in the plant root: `- <local date and time> <zone> · session <PI_SESSION_ID> · #limen #<plant folder name> · <sentence>`. The plant root is `LIMEN_CONTEXT_ROOT`, else the Limen root of the current folder. A line break in a sentence becomes a space. Without `PI_SESSION_ID`, or with an empty sentence, the command writes nothing and exits 1. Limen sends each job and each coordinator one step that asks for this decision; see [Complaint log](../README.md#complaint-log).
+
 ### Seat-wide rules
 
 Give every coordinator on the seat one rule until a time, change it, end it, or list the rules that hold.
