@@ -3,6 +3,7 @@ touches:
   - limen.cabinet.git
   - limen.commands
 opened: 2026-11-16
+landed: 2026-11-16
 ---
 
 # F964 · Every limen command finds the plant from a job worktree, and every job worktree sits in the plant's one root
