@@ -26,8 +26,7 @@ function load(hook: (pi: never) => void) {
 test("a job's note shows once, keeps its first version, logs changes, and is checked once before the finish", async (t) => {
 	const root = await mkdtemp(join(tmpdir(), "u14-"));
 	t.after(() => rm(root, { recursive: true, force: true }));
-	const job = join(root, ".limen/jobs/j1");
-	const reminders = join(root, ".agents/limen/reminders.md");
+	const [job, reminders] = [join(root, ".limen/jobs/j1"), join(root, ".agents/limen/reminders.md")];
 	await Promise.all([join(job, "session"), join(root, ".agents/limen")].map((dir) => mkdir(dir, { recursive: true })));
 	await Promise.all([writeFile(join(job, "log"), ""), writeFile(reminders, " \n")]);
 	Object.assign(process.env, { LIMEN_JOB: "1", LIMEN_CONTEXT_ROOT: root, LIMEN_JOB_ID: "j1", LIMEN_HOSTED: "0" });
@@ -36,7 +35,6 @@ test("a job's note shows once, keeps its first version, logs changes, and is che
 	const first = prompt();
 	assert.ok(first.includes(`${job}/note.md, or write it if there is none.\nWrite a plan`) && !/🔴|🟡|⚪/.test(first));
 	assert.match(first, /\n- Done means: .*\n- Easy to miss: .*\n- Not proven yet: .*\nRead an existing note [^\n]*$/s);
-	assert.ok(!prompt().includes(`${job}/note.md`), "the second prompt");
 	for (const text of ["- a.", "- a.", "- a.\nChanged: b. Reason: c."]) {
 		await writeFile(join(job, "note.md"), text);
 		hook.call("tool_result", { toolName: "bash", content: [] }, { cwd: root });
@@ -46,6 +44,8 @@ test("a job's note shows once, keeps its first version, logs changes, and is che
 	await writeFile(reminders, "- R.\n");
 	const follow = "Follow each binding reminder. Do not copy them into the note.";
 	assert.ok(prompt(load(limenCommunication)).endsWith(`(${reminders}):\n- R.\n${follow}`));
+	const proof = `evidence.\nAt the end, proof is a file, or a command from one bash call that exited 0 and joined its commands only with &&; save each long check to a log file when you run it.\nKeep each check`;
+	assert.equal([first, prompt(), prompt(load(limenCommunication))].map((p) => p.split(proof).length).join(), "2,1,2");
 	assert.match(noteSteer(job), /old line and append "Changed: .*Seen pointers\. .*\nIf a reminder changes, .*file\.$/);
 	// Detached: a run that ends without finish gets the check as one more turn, once; finish then ends the job.
 	const detached = load(limenFinish);

@@ -28,6 +28,8 @@ const FORMAT = [
 	"Each check starts unproven. Remove its name from Not proven yet only after you see evidence that it holds. " +
 		'Add "Seen: <evidence location>" to that check. Give a pointer, not results. A pointer alone is not proof. ' +
 		"The easy-to-miss rule needs its own evidence.",
+	"At the end, proof is a file, or a command from one bash call that exited 0 and joined its commands only with &&; " +
+		"save each long check to a log file when you run it.",
 	'Keep each check in the note after it is proven. Write "Not proven yet: none" only when every check and the rule ' +
 		"have evidence. Unknown stays unproven. Do not add context, steps, assumptions, or test totals.",
 ].join("\n");
