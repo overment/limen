@@ -26,12 +26,12 @@ Read at 0f96b3a, before the first code change. "Runner" names the process that r
 
 | Where | Timer | Starts | Interval | Why it is safe |
 |---|---|---|---|---|
-| `src/runtime/supervisor.ts` `sampleHostedAgent` → `hostedAgentStatus` | pause from 1 s, doubled after each pass that saw no change, up to 10 s (`QUIET_MIN_MS`, `QUIET_MAX_MS` in `src/runtime/quiet-poll.ts`); a watch on the job folder ends a pause at once when `state`, `session-ended`, `stop-requested` or `activity` changes; SIGTERM ends it too | `herdr agent get` | 1 s to 10 s | A finish, a stop, a turn start, a turn end and each tool call write one of these files, so they end the pause. Herdr states with no file (a crash, `blocked`) wait at most 10 s. A new status, a missing or unclassified agent, or a folder that cannot be watched keeps the pause at 1 s. A missing agent is confirmed over 500 ms pauses. |
-| same loop, missing or unclassified agent → `followHostedAgent` | 500 ms while missing; 1 s while unknown | `herdr agent list`, `herdr pane process-info` | unchanged in kind | Only during a loss; ends with a record. |
-| `noteHostedIdle` → `HostedIdleWatch.tree` = `worktreeCache()` (`src/project/git.ts`) | one pass of the loop | `git status --porcelain` only when the worktree or its Git folder changed since the last answer (recursive `fs.watch` on both); without both watches, again after 60 s | change-driven | The clean or dirty answer can only change when a file in the tree or the index changes. `--no-optional-locks` keeps `git status` from writing, so it cannot wake its own watch. |
-| `ringHostedStall` → `reportHostedStall` | one pass of the loop | `herdr pane report-metadata` when the shown duration changes, on a ring, or 60 s after the last report | at most 1 per 60 s after the first minute | The label text is the duration; Herdr keeps the last report. A ring still reports at once. |
-| `sampleToolStall` | one pass of the loop, at most every 3 s | as before (Linux only) | 3 s to 10 s | Cumulative CPU time: a stall needs equal CPU across the whole window, so sparse samples find it as well; the notice comes at most one pause later. |
-| `src/runtime/wrapper.ts` `scheduleStall` → `checkStall` | a tool is sampled 3 s after it starts; while the tool, activity and progress stay the same the pause doubles, up to a sixth of the stall window and at most 30 s (3 min window → 30 s); a new tool call starts over at 3 s | as before | 3 s to 30 s | Same CPU-time argument. With `toolStall` at 2 s (test S3) the pause stays 3 s. |
+| `src/runtime/supervisor.ts` `sampleHostedAgent` → `hostedAgentStatus` | pause from 1 s, doubled after each pass that saw no change, up to 9 s (`QUIET_MIN_MS`, `QUIET_MAX_MS` in `src/runtime/quiet-poll.ts`); a watch on the job folder ends a pause at once when `state`, `session-ended`, `stop-requested` or `activity` changes; SIGTERM ends it too; no pause runs past the group deadline of the member or its run | `herdr agent get` | 1 s to 9 s | A finish, a stop (also a group stop, which runs `limen stop` per member), a turn start, a turn end and each tool call write one of these files, so they end the pause. A group deadline writes no file, so the pause ends at the deadline. Herdr states with no file (a crash, `blocked`) wait at most 9 s. A new status, a missing or unclassified agent, or a folder that cannot be watched keeps the pause at 1 s. A missing agent is confirmed over 250 ms pauses. |
+| same loop, missing or unclassified agent → `followHostedAgent` | 250 ms while missing; 1 s while unknown | `herdr agent list`, `herdr pane process-info` | unchanged in kind | Only during a loss; ends with a record. |
+| `noteHostedIdle` → `HostedIdleWatch.tree` = `worktreeCache()` (`src/project/git.ts`) | one pass of the loop | macOS and Windows: `git status --porcelain` only when the worktree or its Git folder changed since the last answer (native recursive `fs.watch` on both). Elsewhere (Linux): no watch; the answer is read again after 60 s. Without both watches on macOS, also after 60 s | change-driven; 60 s on Linux | The clean or dirty answer can only change when a file in the tree or the index changes. `--no-optional-locks` keeps `git status` from writing, so it cannot wake its own watch. Linux has no native recursive watch: Node's fallback opens one ref'd watch per file, keeps the supervisor alive after its job ends (its `unref()` does nothing) and can use up `fs.inotify.max_user_watches` (review 1). A cached "dirty" that turned clean only keeps the session open up to 60 s longer; a "clean" answer closes the session at once, so it is never read stale. The supervisor closes the cache when its loop ends. |
+| `ringHostedStall` → `reportHostedStall` | one pass of the loop | `herdr pane report-metadata` when the shown duration or the pane changes, on a ring, or 60 s after the last report | at most 1 per 60 s after the first minute | The label text is the duration; Herdr keeps the last report. A ring still reports at once, and a relocated pane gets the label at once. |
+| `sampleToolStall` | one pass of the loop, at most every 3 s | as before (Linux only) | 3 s to 9 s | Cumulative CPU time: a stall needs equal CPU across the whole window, so sparse samples find it as well. The notice can come up to two pauses late: a CPU change seen one pause late also moves the start of the window. |
+| `src/runtime/wrapper.ts` `scheduleStall` → `checkStall` | a tool is sampled 3 s after it starts; while the tool, activity and progress stay the same the pause doubles, up to a sixth of the stall window and at most 30 s (3 min window → 30 s); a new tool call starts over at 3 s | as before | 3 s to 30 s | Same CPU-time argument. The notice can come up to two pauses late (worst case on the 3 min window: window + 60 s). Tool calls less than 3 s apart postpone the first sample, so an old "observation uncertain" advisory stays until the first 3 s gap. With `toolStall` at 2 s (test S3) the pause stays 3 s. |
 | `hook/hosted.ts`, `hook/steering.ts`, `hook/group-peer.ts`, `hook/communication.ts`, `hook/wake.ts` | unchanged | unchanged | unchanged | The job hooks start no process on their timers; the coordinator hook is out of this ticket's scope (see Open). |
 
 ## Measurements
@@ -78,6 +78,16 @@ After (window 2026-11-16T17:23:25Z, job `2026-11-16-f968-hosted-after-46d83c44`)
 
 The idle hosted job drops 14.8 times (1.475 → 0.100 starts per second). A pass took about 2 s before, not 1 s, because each pass waited for three process starts on a loaded Mac.
 
+After repair 1, longest pause 9 s (window 2026-11-16T17:55:56Z, job `2026-11-16-f968-hosted-repair3-813da925`, code 46828b49; log `repair-hosted.log`):
+
+| runner | command | starts | per second |
+|---|---|---|---|
+| hosted supervisor | `herdr agent get` | 13 | 0.108 |
+| hosted supervisor | `herdr pane report-metadata` | 2 | 0.017 |
+| all | | 15 | 0.125 |
+
+The idle hosted job drops 11.8 times (1.475 → 0.125). With an 8 s longest pause it measured 0.142, only 10.4 times (`repair-hosted-8s.table.md`, code 38267b18), so the longest pause is 9 s.
+
 ### (b) Detached job in one long tool call, 120 s, from 11 s after the first stall sample
 
 Before (window 2026-11-16T17:16:35Z, job `2026-11-16-f968-detached-before2-3f1789ed`):
@@ -100,11 +110,18 @@ The detached job drops 10 times (1.000 → 0.100). Sample times after the tool s
 
 ### Finish, crash and stall
 
-- Finish: hosted job `2026-11-16-f968-hosted-finish-6c460cef`, idle with its pause at 10 s, then steered to call `finish`. `session-ended` 17:28:38.772Z, `finished-at` 17:28:38.829Z: recorded 57 ms later. Evidence: `~/.overment/limen-f968-evidence/finish-after.txt`.
-- Crash, worst case: hosted job `2026-11-16-f968-hosted-kill-421cba32`, pause at 10 s. Its Pi got SIGKILL 370 ms after a `herdr agent get` (17:28:05.794Z). `finished-at` 17:28:16.758Z, "done: hosted agent ended": 10.96 s, inside 10 s + 2 s. Evidence: `kill-worst.txt`. An earlier kill at a random moment (`kill-after.txt`, 1 s confirm pauses) took 3.9 s.
+- Finish: hosted job `2026-11-16-f968-hosted-finish-6c460cef`, idle with its pause at 10 s (code 034da7c), then steered to call `finish`. `session-ended` 17:28:38.772Z, `finished-at` 17:28:38.829Z: recorded 57 ms later. Evidence: `~/.overment/limen-f968-evidence/finish-after.txt`.
+- Crash, worst case after repair 1: hosted job `2026-11-16-f968-hosted-repair3-813da925`, pause at 9 s, 250 ms confirm pauses (code 46828b49). Its Pi got SIGKILL 481 ms after a `herdr agent get` (17:58:16.269Z). `finished-at` 17:58:25.498Z, "done: hosted agent ended": 9.23 s after the kill, 9.71 s after the sample, inside 9 s + 2 s. The supervisor process was gone 2 s later. Evidence: `kill-repair.txt`.
+- Crash, before repair 1: 10.96 s with a 10 s pause and 500 ms confirm pauses (`kill-worst.txt`, job `2026-11-16-f968-hosted-kill-421cba32`), too close to 10 s + 2 s on a loaded Mac (review 1). An earlier kill at a random moment (`kill-after.txt`, 1 s confirm pauses) took 3.9 s.
 - Idle stall: the after hosted job published "idle 1m after 3 tool calls, session still open" 60 s after its turn ended, as before.
-- S2 (hosted) and S3 (finish, wake and stalled tool) pass in `npm run check`. U10 now also asserts that the cached clean or dirty answer follows a change in the tree; `test/` holds 3,500 lines (two lines trimmed from the U10 header comment).
-- Code measured: the after rows for (a) ran before two later edits that do not touch an idle pass: 500 ms confirm pauses for a missing agent, and the move of `worktreeCache` into `src/project/git.ts`. The crash, finish and (b) runs used the final code.
+- S2 (hosted) and S3 (finish, wake and stalled tool) pass in `npm run check` (`check-repair.log` after repair 1). U10 also asserts that the cached clean or dirty answer follows a change in the tree, within its own 5 s limit (a 1 s recheck where Node has no native recursive watch), and closes the cache; `test/` holds 3,500 lines.
+- Code measured: the first after rows for (a) and the finish run used 034da7c; (b) used 034da7c too. Repair 1 does not change the detached wrapper's sampling or the finish path.
+
+### Repair 1: no recursive worktree watch without a native one
+
+- Probe: `~/.overment/limen-f968-evidence/linux-cache-probe.mjs` counts `fs.watch` calls by `worktreeCache(platform)` and lets the process end without `process.exit`. Log: `linux-cache-probe.log`. With `platform` "linux" (with and without `close()`): 0 watches, and the process exits by itself in about 200 ms. With "darwin": 2 native recursive watches (the tree and its Git folder), then `close()`, and the process exits.
+- A failed watch cannot leave inner watches open, because only native recursive watches open, and a native watch fails as a whole.
+- The group deadline caps each pause (`until` in `sampleHostedAgent`); `stopForGroup` returns the member's or run's deadline. A group stop runs `limen stop` per member, which writes `stop-requested` and wakes the loop.
 
 ## Found on the way, not changed
 
