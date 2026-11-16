@@ -31,5 +31,5 @@ Adam, 2026-11-16 10:30 Warsaw, on the Alice complaints report (spec 6 of `alice/
 
 ## Notes
 
-- Test budget: this ticket may add at most 35 lines to `test/`.
+- Test budget: `test/` is at its cap of 3,500 lines on `main` (every file in the folder counts), so this ticket adds no net line: pay for each new test line in the same folder.
 - The coordinator runs the dry run on the Alice plant after the review, from the reviewed code, and measures peak memory with `/usr/bin/time -l`.

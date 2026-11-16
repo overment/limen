@@ -34,4 +34,4 @@ Adam, 2026-11-16 10:30 Warsaw, on the Alice complaints report (spec 5 of `alice/
 
 ## Notes
 
-- Test budget: this ticket may add at most 70 lines to `test/` (F965: 35, F966: 35, F967: 5; the cap leaves 161).
+- Test budget: `test/` is at its cap of 3,500 lines on `main` (every file in the folder counts), so this ticket adds no net line: pay for each new test line in the same folder.
