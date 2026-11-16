@@ -2,6 +2,7 @@
 touches:
   - limen.sessions.guidance
 opened: 2026-11-16
+landed: 2026-11-16
 ---
 
 # F967 · The first prompt of a job names the form of proof that the finish check accepts
