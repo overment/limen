@@ -35,10 +35,11 @@ const alive = (pid: number) =>
 const wakes = (dir: string, id: string) =>
 	engineEvents(dir).filter((entry) => entry.event !== "notify" && entry.text?.includes(id)).length;
 
+const OWN = "spec/features/active/F002-own.md";
 // A child of private-planning job `live` from its worktree: a ticket committed only there is read in the child's own
 // worktree (F966); a ticket in neither that worktree nor the plant is one plain line and no job record.
 async function privateChild(live: string, own: { cwd: string; env: Record<string, string> }): Promise<string[]> {
-	const [ticket, missing, tree] = ["spec/features/active/F002-own.md", "spec/features/active/F003-none.md", own.cwd];
+	const [ticket, missing, tree] = [OWN, "spec/features/active/F003-none.md", own.cwd];
 	await writeFile(join(jobDir(p, live), "planning-source"), "private\n");
 	await writeFile(join(tree, ticket), "# F002\n");
 	git(tree, "add", ticket);
@@ -53,6 +54,17 @@ async function privateChild(live: string, own: { cwd: string; env: Record<string
 	const files = ["worktree", "base", "task.md"].map((file) => jobFile(p, child, file));
 	assert.deepEqual(files, [childTree, base, task]);
 	return [child, childTree];
+}
+// A continue of a job whose worktree prune took: the worktree is restored before the pointers are checked, so the
+// parent's pointer into it and a relative pointer in the follow-up both resolve there (F966). Prune takes it again.
+function continuePruned(parent: string, tree: string, follow: string, head: string): string {
+	const run = limen(p, ["continue", parent, follow]);
+	const id = run.status === 0 ? (run.stdout.trim().split("\n").at(-1) ?? "") : assert.fail(run.stderr);
+	const task = `${head}Ticket: ${join(tree, OWN)}`;
+	assert.deepEqual([jobFile(p, id, "task.md"), waitJob(p, id)], [task, "done"]);
+	const pruned = limen(p, ["prune"]).stdout;
+	assert.ok(pruned.includes(`pruned ${tree} (job `) && !existsSync(tree), pruned);
+	return id;
 }
 
 test("spawn returns before --prepare; prune keeps live, nested and starting work, drops and explains the rest", async () => {
@@ -109,6 +121,8 @@ test("spawn returns before --prepare; prune keeps live, nested and starting work
 	}
 	assert.match(limen(p, ["land", child], own).stderr, /is stopped; land requires a done job/);
 	assert.ok(limen(p, ["prune"], own).stdout.includes(`pruned ${childTree} (job ${child})`));
+	const first = continuePruned(child, childTree, "say one", "say one\n\n");
+	continuePruned(first, childTree, `say two\nTicket: ${OWN}`, "say two\n");
 
 	const [landedRef, pickedRef] = [jobFile(p, landed, "branch"), jobFile(p, picked, "branch")];
 	git(p.root, "merge", "-q", "--no-edit", landedRef);

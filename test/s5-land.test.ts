@@ -84,11 +84,8 @@ test("another target, a group member, a staged target and a dirty file in the me
 	await writeFile(join(p.root, ".limen/groups/g1/run.json"), JSON.stringify(run));
 	await Promise.all([writeFile(join(record, "group"), "g1\n"), writeFile(join(record, "team"), "t1\n")]);
 	refused(job.a, { LIMEN_GROUP_ID: "g1", LIMEN_TEAM_ID: "t1", LIMEN_JOB_ID: job.a, LIMEN_CONTEXT_ROOT: p.root });
-	await Promise.all([
-		rm(join(p.root, ".limen/groups"), { recursive: true }),
-		rm(join(record, "group")),
-		rm(join(record, "team")),
-	]);
+	await rm(join(p.root, ".limen/groups"), { recursive: true });
+	await Promise.all([join(record, "group"), join(record, "team")].map((path) => rm(path)));
 
 	await writeFile(join(p.root, "staged.txt"), "staged\n");
 	git(p.root, "add", "staged.txt");

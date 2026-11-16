@@ -47,14 +47,12 @@ function job(script: string, label: string, flags: readonly string[] = [], env?:
 }
 /** The wakes a session received for job `id`, with their position in its event record. */
 function wakes(dir: string, id: string) {
-	return engineEvents(dir).flatMap((event, index) =>
-		event.text?.startsWith("Limen job") && event.text.includes(id) ? [{ ...event, index }] : [],
-	);
+	const mine = (text?: string) => text?.startsWith("Limen job") && text.includes(id);
+	return engineEvents(dir).flatMap((event, index) => (mine(event.text) ? [{ ...event, index }] : []));
 }
+const sent = (id: string, session: string) => existsSync(join(jobDir(p, id), "notify", "delivered", session));
 const delivered = (ids: readonly string[], session = "coord") =>
-	until(join(p.root, ".limen", "jobs"), () =>
-		ids.every((id) => existsSync(join(jobDir(p, id), "notify", "delivered", session))),
-	);
+	until(join(p.root, ".limen", "jobs"), () => ids.every((id) => sent(id, session)));
 /** Each job woke the listeners of its session exactly once, and its wake names the job's label and recorded state. */
 function wokeOnce(ids: Readonly<Record<string, string>>, listeners: readonly string[]): void {
 	for (const [name, id] of Object.entries(ids)) {

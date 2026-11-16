@@ -56,10 +56,8 @@ const alice = planned.replace("planned", "active");
 git(p.root, "mv", dirname(planned), dirname(alice));
 await appendFile(join(p.root, alice), "\nBob's edit.\n");
 git(p.root, "commit", "-q", "-a", "--author", BOB, "-m", "Bob moves and edits F002");
-await writeFile(
-	join(p.root, ".limen/finish-webhook.env"),
-	`LIMEN_FINISH_WEBHOOK_TARGETS='${JSON.stringify(URLS.map((url, index) => ({ url, auth: SECRETS[index] })))}'\nLIMEN_FINISH_WEBHOOK_AUTHOR_TARGETS='{"@alice":[1],"@bob":[2]}'\n`,
-);
+const routed = `LIMEN_FINISH_WEBHOOK_TARGETS='${JSON.stringify(URLS.map((url, index) => ({ url, auth: SECRETS[index] })))}'\nLIMEN_FINISH_WEBHOOK_AUTHOR_TARGETS='{"@alice":[1],"@bob":[2]}'\n`;
+await writeFile(join(p.root, ".limen/finish-webhook.env"), routed);
 
 test("a done job pings only its author's target, with open checks and its whole final message in the handoff and wait", async () => {
 	const message = FINAL.text.repeat(20).replaceAll("Note check:", "Report:"); // past Linux's 128 KiB env-value limit
@@ -91,10 +89,8 @@ test("a continuation from a subdirectory keeps the parent's config and author ro
 test("a failed job's ping reaches each target until it answers for good, and never twice after it accepted", async () => {
 	const urls = ["slow", "busy", "gone"].map((name) => `https://hooks.s7.test/${name}`);
 	const targets = urls.map((url) => ({ url, auth: SECRETS[0] }));
-	await writeFile(
-		join(p.root, ".limen/finish-webhook.env"),
-		`LIMEN_FINISH_WEBHOOK_TARGETS='${JSON.stringify(targets)}'\n`,
-	);
+	const targetsEnv = `LIMEN_FINISH_WEBHOOK_TARGETS='${JSON.stringify(targets)}'\n`;
+	await writeFile(join(p.root, ".limen/finish-webhook.env"), targetsEnv);
 	// Slower than the old 3 s budget; busy twice; a refused key that echoes the request, which no retry changes.
 	await respond(p, [
 		{ match: "/slow", delayMs: 5_000, body: {} },
@@ -131,10 +127,8 @@ test("a failed job's ping reaches each target until it answers for good, and nev
 
 test("a ping whose deliverer was killed mid-send goes out with the next limen command", async () => {
 	const url = "https://hooks.s7.test/later";
-	await writeFile(
-		join(p.root, ".limen/finish-webhook.env"),
-		`LIMEN_FINISH_WEBHOOK_TARGETS='[{"url":"${url}","auth":"${SECRETS[1]}"}]'\n`,
-	);
+	const config = `LIMEN_FINISH_WEBHOOK_TARGETS='[{"url":"${url}","auth":"${SECRETS[1]}"}]'\n`;
+	await writeFile(join(p.root, ".limen/finish-webhook.env"), config);
 	await respond(p, [{ match: "/later", delayMs: 5_000, upTo: 1, body: {} }]);
 	const id = spawn("commit", "S7 crashed");
 	assert.equal(wait(id), "done");

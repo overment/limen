@@ -84,12 +84,10 @@ test("a stale lead registration starts nothing; two concurrent activations by th
 	// A registration no running hook refreshes is not a lead: no update would reach it.
 	await writeFile(join(p.root, ".limen/group-leads/stale-pane"), `${process.pid}\n`);
 	await utimes(join(p.root, ".limen/group-leads/stale-pane"), new Date(0), new Date(0));
-	assert.equal(limen(p, ["group", "start", FEATURE, ...SETTINGS], { env: { PI_SESSION_ID: "stale-pane" } }).status, 1);
+	const activate = ["group", "start", FEATURE, ...SETTINGS];
+	assert.equal(limen(p, activate, { env: { PI_SESSION_ID: "stale-pane" } }).status, 1);
 	assert.ok(!existsSync(join(p.root, ".limen/groups")));
-	const started = await Promise.all([
-		run(["group", "start", FEATURE, ...SETTINGS], LEAD),
-		run(["group", "start", FEATURE, ...SETTINGS], LEAD),
-	]);
+	const started = await Promise.all([run(activate, LEAD), run(activate, LEAD)]);
 	for (const result of started) {
 		assert.equal(result.status, 0, result.stderr);
 	}

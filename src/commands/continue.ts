@@ -204,22 +204,22 @@ async function continueJob(args: readonly string[], cwd: string, locked = false,
 	const extensions = await continuationExtensions(parentDir, membership, options.selected, cwd, profile.id);
 	preflightEngine(profile, chosenModel, provider);
 	const source = recordedPlanningSource(parentDir);
-	const followUp = await continuationTask(root, parent.worktree, parentDir, options.instruction, source);
 	const finalLabel = label ?? `${(await text(`${parentDir}/label`)) || parentId} · continue`;
 	const id = makeJobId(finalLabel);
 	const jobDir = `${root}/.limen/jobs/${id}`;
 	const role = review ? "reviewer" : (await text(`${parentDir}/role`)) || "worker";
 	const preamble = resolvePreamble(root, role);
 	const slot = round === undefined ? "worker" : "coordinator";
-	const member = membership?.member
-		? await claimMember(membership.run, membership.member.team, slot, id, parentId, round)
-		: undefined;
 	const repository = parent.repo ? workspaceRepository(root, parent.repo) : root;
 	if (!existsSync(parent.worktree) && !branchExists(repository, parent.branch)) {
 		throw new Error(
 			`parent worktree ${parent.worktree} is gone and branch ${parent.branch} is missing in ${repository}; restore that branch before continuing`,
 		);
 	}
+	const followUp = await continuationTask({ root, repository, jobDir, parent }, options.instruction, source);
+	const member = membership?.member
+		? await claimMember(membership.run, membership.member.team, slot, id, parentId, round)
+		: undefined;
 	const group =
 		membership && member ? { id: membership.run.id, team: member.team, deadline: member.deadline } : undefined;
 	await publishContinuation({
@@ -402,23 +402,25 @@ async function continuationExtensions(
 }
 /**
  * Private planning: carry the parent's ticket and check every pointer before a record exists. The continuation works
- * in the parent's worktree, so a ticket there resolves before one in the plant, as it does for a spawn.
+ * in the parent's worktree, so a ticket there resolves before one in the plant, as it does for a spawn. A finished
+ * parent's worktree is often pruned; it is restored from its branch first, so the check reads what the job will read.
  */
 async function continuationTask(
-	root: string,
-	worktree: string,
-	parentDir: string,
+	place: { root: string; repository: string; jobDir: string; parent: ParentJob },
 	instruction: string,
 	source: PlanningSource,
 ): Promise<string> {
+	const { root, parent } = place;
+	const { worktree } = parent;
 	let followUp = instruction;
 	if (source !== "private") {
 		return followUp;
 	}
-	const parentTicket = ticketPointers(await readFile(`${parentDir}/task.md`, "utf8"))[0]?.path;
+	const parentTicket = ticketPointers(await readFile(`${parent.dir}/task.md`, "utf8"))[0]?.path;
 	if (parentTicket && ticketPointers(followUp).length === 0) {
 		followUp += `\n\nTicket: ${parentTicket}`;
 	}
+	await restoreParentWorktree(place.jobDir, place.repository, worktree, parent.branch);
 	followUp = await privatePlanningTask(root, followUp, { root: worktree, lasting: (path) => join(worktree, path) });
 	return followUp;
 }
@@ -479,7 +481,7 @@ async function restoreParentWorktree(
 ): Promise<void> {
 	try {
 		// Publication protects the checkout before restoration. Prune during hidden writes may remove
-		// an old finished checkout; restore it only after the complete starting record is visible.
+		// an old finished checkout; restore it again once the complete starting record is visible.
 		if (!existsSync(worktree)) {
 			addBranchWorktree(repository, worktree, branch);
 			console.log(`restored ${worktree} from ${branch}; only committed branch contents were recovered`);
