@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { checkTickets, readTickets } from "../src/picture/tickets.ts";
-import { ticketPointers } from "../src/project/planning.ts";
+import { privatePlanningTask, ticketPointers } from "../src/project/planning.ts";
 
 const tickets: Record<string, string> = {
 	"active/F780-place":
@@ -53,26 +53,24 @@ test("each ticket fault is reported at its own file and line with a fix, and the
 	const found = diagnostics.map((d) => `${d.level} ${d.code} ${d.source}:${d.line}`).sort();
 	const at = (level: string, code: string, folder: string, line: number) =>
 		`${level} ${code} spec/features/${folder}/ticket.md:${line}`;
-	assert.deepEqual(
-		found,
-		[
-			at("error", "ticket.unknown-touch", "active/F780-place", 4),
-			at("error", "ticket.bad-field", "active/F781-fields", 2),
-			at("error", "ticket.bad-field", "active/F781-fields", 3),
-			at("error", "ticket.bad-field", "active/F781-fields", 4),
-			at("warn", "ticket.no-touches", "active/F781-fields", 3),
-			at("error", "ticket.bad-field", "active/F781-fields", 5),
-			at("error", "ticket.bad-field", "active/F782-flags", 3),
-			at("error", "ticket.bad-field", "active/F782-flags", 4),
-			at("warn", "ticket.no-touches", "active/F782-flags", 1),
-			at("error", "ticket.no-front-matter", "active/F783-legacy", 1),
-			at("error", "ticket.bad-field", "active/F785-duplicate", 4),
-			at("error", "ticket.bad-field", "active/F786-unclosed", 1),
-			at("error", "ticket.no-front-matter", "active/F778-job-done", 1),
-			at("warn", "ticket.duplicate-id", "active/F778-job-done", 1),
-			at("warn", "ticket.duplicate-id", "done/2026-10/F778-older", 1),
-		].sort(),
-	);
+	const expected = [
+		at("error", "ticket.unknown-touch", "active/F780-place", 4),
+		at("error", "ticket.bad-field", "active/F781-fields", 2),
+		at("error", "ticket.bad-field", "active/F781-fields", 3),
+		at("error", "ticket.bad-field", "active/F781-fields", 4),
+		at("warn", "ticket.no-touches", "active/F781-fields", 3),
+		at("error", "ticket.bad-field", "active/F781-fields", 5),
+		at("error", "ticket.bad-field", "active/F782-flags", 3),
+		at("error", "ticket.bad-field", "active/F782-flags", 4),
+		at("warn", "ticket.no-touches", "active/F782-flags", 1),
+		at("error", "ticket.no-front-matter", "active/F783-legacy", 1),
+		at("error", "ticket.bad-field", "active/F785-duplicate", 4),
+		at("error", "ticket.bad-field", "active/F786-unclosed", 1),
+		at("error", "ticket.no-front-matter", "active/F778-job-done", 1),
+		at("warn", "ticket.duplicate-id", "active/F778-job-done", 1),
+		at("warn", "ticket.duplicate-id", "done/2026-10/F778-older", 1),
+	].sort();
+	assert.deepEqual(found, expected);
 	for (const item of diagnostics) {
 		assert.match(item.message, /; fix: \S/);
 	}
@@ -86,8 +84,12 @@ test("each ticket fault is reported at its own file and line with a fix, and the
 	assert.deepEqual(byId.get("f785")?.needsAdam, { ask: "Keep the atlas?", on: "2026-10-05" });
 });
 
-test("a Ticket: pointer is a token that ends in .md without its quote marks; another word after Ticket: is prose", () => {
+test("a Ticket: pointer is a token that ends in .md without its quote marks; another word after Ticket: is prose", async () => {
 	const task = 'Ticket: `spec/a/ticket.md`, Ticket: "spec/b.md". Ticket: the F1556 work. Ticket: spec/c/ticket.md';
 	const paths = ticketPointers(task).map(({ path }) => path);
 	assert.deepEqual(paths, ["spec/a/ticket.md", "spec/b.md", "spec/c/ticket.md"]);
+	// An absolute pointer is looked for only in the root that holds it, and a root that is gone holds nothing.
+	const message = "Ticket: /gone/plant/a.md is not in /gone/plant; commit it on the spawning branch or land it first";
+	const checkout = { root: "/gone/tree", lasting: String };
+	await assert.rejects(privatePlanningTask("/gone/plant", "Ticket: /gone/plant/a.md", checkout), { message });
 });

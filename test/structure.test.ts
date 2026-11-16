@@ -10,15 +10,11 @@ const root = new URL("..", import.meta.url).pathname;
 
 async function filesBelow(dir: string): Promise<string[]> {
 	const entries = await readdir(dir, { withFileTypes: true });
-	const paths = await Promise.all(
-		entries
-			.filter((entry) => !["node_modules", ".git", ".omp", ".pi"].includes(entry.name))
-			.map(async (entry) => {
-				const path = join(dir, entry.name);
-				return entry.isDirectory() ? filesBelow(path) : [path];
-			}),
+	const kept = entries.filter((entry) => !["node_modules", ".git", ".omp", ".pi"].includes(entry.name));
+	const below = kept.map((entry) =>
+		entry.isDirectory() ? filesBelow(join(dir, entry.name)) : [join(dir, entry.name)],
 	);
-	return paths.flat();
+	return (await Promise.all(below)).flat();
 }
 
 test("runtime remains dependency-free and TypeScript basenames stay unambiguous", async () => {
