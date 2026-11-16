@@ -30,8 +30,8 @@ export async function complainCommand(args: readonly string[], cwd: string): Pro
 	if (!SESSION_ID.test(session)) {
 		throw new Error("complain requires PI_SESSION_ID; run it from the bash tool of a Pi session");
 	}
-	// The checkout the command runs in names the plant (a job worktree names the plant that made it), so a job of one
-	// plant that complains in another plant's checkout writes there. Outside every checkout, the job's own plant.
+	// The checkout the command runs in names the plant (the caller's own job worktree names its job's plant), so a job of
+	// one plant that complains in another plant's checkout writes there. Outside every checkout, the job's own plant.
 	const context = process.env.LIMEN_CONTEXT_ROOT;
 	const root = context && !isGitRepository(cwd) && !workspaceRoot(cwd) ? context : limenRoot(cwd);
 	const path = join(root, COMPLAINTS);

@@ -10,31 +10,7 @@ export type GitWorktree = {
 };
 type GitResult = { readonly stdout: string; readonly stderr: string; readonly status: number };
 export function repoRoot(cwd: string): string {
-	return revParse(cwd, ["--show-toplevel"]);
-}
-/**
- * The primary checkout of a linked worktree's Git common folder, so a job worktree belongs to the plant that made it.
- * A primary checkout, a bare common folder, a submodule or a separate Git folder keeps its own top level.
- */
-export function plantRoot(cwd: string): string {
-	return checkoutPlace(cwd).plant;
-}
-function checkoutPlace(cwd: string): { readonly checkout: string; readonly plant: string } {
-	const [checkout = "", gitDir, commonDir = ""] = revParse(cwd, [
-		"--show-toplevel",
-		"--path-format=absolute",
-		"--git-dir",
-		"--git-common-dir",
-	]).split("\n");
-	if (gitDir === commonDir || basename(commonDir) !== ".git") {
-		return { checkout, plant: checkout };
-	}
-	// A bare common folder named `.git` has no work tree, so Git refuses the top level there.
-	const primary = git(dirname(commonDir), ["rev-parse", "--show-toplevel"]);
-	return { checkout, plant: primary.status === 0 ? primary.stdout.trim() : checkout };
-}
-function revParse(cwd: string, args: readonly string[]): string {
-	const result = git(cwd, ["rev-parse", ...args]);
+	const result = git(cwd, ["rev-parse", "--show-toplevel"]);
 	if (result.status !== 0) {
 		if (result.stderr.includes("not a git repository")) {
 			throw new Error(
@@ -49,7 +25,16 @@ export function workspaceRoot(cwd: string): string | undefined {
 	const root = resolve(cwd);
 	return existsSync(`${root}/.agents/limen`) && !isGitRepository(root) ? root : undefined;
 }
-/** The plant whose `.limen/jobs` this folder answers to: a group's plant, a workspace, or the plant of the checkout. */
+/**
+ * The plant of the caller's own job when `checkout` is that job's worktree: the environment names the job, and the job's
+ * record in that plant names this checkout. The job's identity decides, not the Git layout: a hand-made linked worktree
+ * is a plant of its own, and an environment of another plant's job names no record for this checkout.
+ */
+export function ownJobPlant(checkout: string): string | undefined {
+	const context = process.env.LIMEN_CONTEXT_ROOT;
+	return context && ownJobDir(context, checkout) ? context : undefined;
+}
+/** The plant whose `.limen/jobs` this folder answers to: a group's, a workspace, a job's own worktree's, or the checkout. */
 export function limenRoot(cwd: string): string {
 	if (process.env.LIMEN_GROUP_ID) {
 		const root = process.env.LIMEN_CONTEXT_ROOT;
@@ -73,10 +58,8 @@ export function limenRoot(cwd: string): string {
 	if (workspace) {
 		return workspace;
 	}
-	const { checkout, plant } = checkoutPlace(cwd);
-	// A workspace job works in a worktree of a child repository; Git cannot name the workspace, its own job record does.
-	const context = process.env.LIMEN_CONTEXT_ROOT;
-	return context && workspaceRoot(context) && ownJobDir(context, checkout) ? context : plant;
+	const checkout = repoRoot(cwd);
+	return ownJobPlant(checkout) ?? checkout;
 }
 export function isGitRepository(cwd: string): boolean {
 	return git(cwd, ["rev-parse", "--show-toplevel"]).status === 0;

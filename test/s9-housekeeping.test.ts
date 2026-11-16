@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, writeSync } from "node:fs";
 import { mkdir, utimes, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -35,14 +35,16 @@ const alive = (pid: number) =>
 const wakes = (dir: string, id: string) =>
 	engineEvents(dir).filter((entry) => entry.event !== "notify" && entry.text?.includes(id)).length;
 
-test("spawn returns before --prepare; prune keeps live and starting work, drops and explains the rest", async () => {
+test("spawn returns before --prepare; prune keeps live, nested and starting work, drops and explains the rest", async () => {
 	// Spawn returns while its job's --prepare still waits on a FIFO.
-	const [gate, prepared] = [join(p.parent, "prepare-gate"), join(p.parent, "prepared")];
+	const gate = join(p.parent, "prepare-gate"),
+		prepared = join(p.parent, "prepared");
 	execFileSync("mkfifo", [gate]);
 	const half = spawnJob(p, "say half", ["--prepare", `pwd > ${prepared}; cat ${gate} > /dev/null`]);
 	await until(p.parent, () => existsSync(prepared) && readFileSync(prepared, "utf8").endsWith("\n"));
 	const halfTree = readFileSync(prepared, "utf8").trim();
-	const [landed, unmerged] = [spawnJob(p, "commit"), spawnJob(p, "commit")];
+	const landed = spawnJob(p, "commit");
+	const unmerged = spawnJob(p, "commit");
 	assert.deepEqual([waitJob(p, landed), waitJob(p, unmerged)], ["done", "done"]);
 	const lost = spawnJob(p, "say lost", ["--prepare", 'rm -rf "$PWD"']);
 	assert.equal(waitJob(p, lost), "failed");
@@ -50,10 +52,17 @@ test("spawn returns before --prepare; prune keeps live and starting work, drops 
 	const live = spawnJob(p, "block");
 	await until(jobDir(p, live), () => jobFile(p, live, "log").includes("prune: removed"));
 	const liveTree = jobFile(p, live, "worktree");
-	// With no job environment, a job's worktree answers to the plant; a child goes in the plant's one worktree root (F964).
+	// Another checkout (the live job's worktree) runs its own job; its worktree nests inside this plant's worktree root.
+	assert.equal(limen(p, ["init"], { cwd: liveTree }).status, 0);
+	const nested = spawnJob(p, "block", [], { cwd: liveTree });
+	const nestedDir = join(liveTree, ".limen/jobs", nested);
+	const nestedTree = readFileSync(join(nestedDir, "worktree"), "utf8").trim();
+	await until(nestedDir, () => readFileSync(join(nestedDir, "log"), "utf8").includes("prune: removed"));
+	// With its job's environment the same worktree answers to the plant: a child goes in the plant's root, at its HEAD.
+	const own = { cwd: liveTree, env: { LIMEN_JOB: "1", LIMEN_JOB_ID: live, LIMEN_CONTEXT_ROOT: p.root } };
 	git(liveTree, "commit", "-q", "--allow-empty", "-m", "coordinator work");
-	const child = spawnJob(p, "block", [], { cwd: liveTree });
-	const [childTree, base] = [join(dirname(liveTree), child), git(liveTree, "rev-parse", "HEAD")];
+	const child = spawnJob(p, "block", [], own);
+	const [childTree, base] = [join(liveTree, "..", child), git(liveTree, "rev-parse", "HEAD")];
 	assert.deepEqual([jobFile(p, child, "worktree"), jobFile(p, child, "base")], [childTree, base]);
 	await until(jobDir(p, child), () => jobFile(p, child, "log").includes("prune: removed"));
 	// Records with a worktree and no state, their spawner alive (this test) or long gone; one running, its process gone.
@@ -74,21 +83,24 @@ test("spawn returns before --prepare; prune keeps live and starting work, drops 
 		assert.ok(!existsSync(dropped), `prune kept ${dropped}`);
 	}
 	const others = [...[starting, gone].map((id) => join(halfTree, "..", id)), join(liveTree, "tmp/scratch")];
-	for (const kept of [liveTree, childTree, halfTree, jobDir(p, half), ...others]) {
+	for (const kept of [liveTree, nestedTree, halfTree, jobDir(p, half), nestedDir, ...others]) {
 		assert.ok(existsSync(kept), `prune removed ${kept}`);
 	}
 
 	await writeFile(gate, "go\n");
 	assert.equal(waitJob(p, half), "done");
-	for (const args of [`jobs ${child}`, `steer ${child} hi`, `stop ${child} s9`]) {
-		assert.equal(limen(p, args.split(" "), { cwd: liveTree }).status, 0, args);
+	await release(nestedDir);
+	assert.equal(waitJob(p, nested, { cwd: liveTree }), "done");
+	for (const args of [`jobs ${child}`, `steer ${child} hi`, `stop ${child} s9`, `wait ${child}`]) {
+		assert.equal(limen(p, args.split(" "), own).status, 0, args);
 	}
-	assert.equal(waitJob(p, child, { cwd: liveTree }), "stopped");
-	assert.ok(limen(p, ["prune"], { cwd: liveTree }).stdout.includes(`pruned ${childTree} (job ${child})`));
+	assert.match(limen(p, ["land", child], own).stderr, /is stopped; land requires a done job/);
+	assert.ok(limen(p, ["prune"], own).stdout.includes(`pruned ${childTree} (job ${child})`));
 
-	assert.equal(limen(p, ["land", landed, "--yes"], { cwd: liveTree }).status, 0);
+	const landedBranch = jobFile(p, landed, "branch");
+	git(p.root, "merge", "-q", "--no-edit", landedBranch);
 	assert.equal(limen(p, ["prune", "--retire"]).status, 0);
-	assert.deepEqual([existsSync(jobDir(p, landed)), git(p.root, "branch", "--list", `limen/${landed}`)], [false, ""]);
+	assert.deepEqual([existsSync(jobDir(p, landed)), git(p.root, "branch", "--list", landedBranch)], [false, ""]);
 	assert.deepEqual([existsSync(jobDir(p, unmerged)), existsSync(jobDir(p, live))], [true, true]); // both stay
 	await release(jobDir(p, live));
 	assert.equal(waitJob(p, live), "done");

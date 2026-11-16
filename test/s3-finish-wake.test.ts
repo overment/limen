@@ -99,9 +99,8 @@ test("a job that ends done, failed or on a provider error wakes its session once
 	// A provider error after a commit fails the job (967ab4b recorded it as done) and keeps the commit on its branch.
 	assert.equal(git(p.root, "rev-list", "--count", `main..${jobFile(p, ids.provider, "branch")}`), "1");
 	wokeOnce(ids, [coord, second]);
-	const [failed = "", done = "", provider = ""] = [ids.failed, ids.done, ids.provider].map(
-		(id) => [coord, second].flatMap((dir) => wakes(dir, id))[0]?.text,
-	);
+	const first = (id: string) => [coord, second].flatMap((dir) => wakes(dir, id))[0]?.text;
+	const [failed = "", done = "", provider = ""] = [ids.failed, ids.done, ids.provider].map(first);
 	assert.match(failed, /produced nothing/);
 	assert.doesNotMatch(done, /produced nothing/);
 	assert.ok(done.includes(`Final message:\n${handoff.replaceAll("\\n", "\n")}\n\n`));
@@ -145,9 +144,7 @@ test("wakes of jobs that end while muted arrive after /limen on, in one turn, ea
 	}
 	await release(coord, 2);
 	await delivered(muted);
-	const on = engineEvents(coord).findIndex(
-		(event) => event.event === "notify" && event.text?.startsWith("limen wake on"),
-	);
+	const on = engineEvents(coord).findIndex((e) => e.event === "notify" && e.text?.startsWith("limen wake on"));
 	assert.ok(on >= 0, "the session saw /limen on");
 	const heard = muted.map((id) => wakes(coord, id));
 	// Before 7e43d23 the batched turn confirmed only its last wake, and the first was injected again.
