@@ -2,6 +2,7 @@
 touches:
   - limen.commands
 opened: 2026-11-16
+landed: 2026-11-16
 ---
 
 # F966 · A Ticket pointer is a path that limen finds in the spawning checkout or the plant
