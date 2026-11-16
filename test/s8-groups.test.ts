@@ -50,20 +50,15 @@ before(async () => {
 	await writeFile(join(p.root, ROUNDS, "ticket.md"), "# F002 · rounds\n");
 	git(p.root, "add", "-A");
 	git(p.root, "commit", "-q", "-m", "group packet");
-	await writeFile(
-		join(p.root, ".limen/finish-webhook.env"),
-		"LIMEN_FINISH_WEBHOOK_URL='https://hooks.s8.test/finish'\nLIMEN_FINISH_WEBHOOK_AUTH='Bearer s8'\n",
-		{ mode: 0o600 },
-	);
+	const webhook = "LIMEN_FINISH_WEBHOOK_URL='https://hooks.s8.test/finish'\nLIMEN_FINISH_WEBHOOK_AUTH='Bearer s8'\n";
+	await writeFile(join(p.root, ".limen/finish-webhook.env"), webhook, { mode: 0o600 });
 	// The owner-facing lead: an interactive session with the group hook, held open on a FIFO until the story ends.
 	lead = join(p.parent, "lead");
 	await mkdir(lead);
 	await writeFile(join(lead, "task.md"), "block\n");
-	session = spawn(
-		join(p.bin, "pi"),
-		["--extension", PEER, "--session-dir", join(lead, "session"), `@${join(lead, "task.md")}`],
-		{ cwd: p.root, env: { ...p.env, ...LEAD, LIMEN_COORDINATOR: "1" }, stdio: "ignore" },
-	);
+	const args = ["--extension", PEER, "--session-dir", join(lead, "session"), `@${join(lead, "task.md")}`];
+	const env = { ...p.env, ...LEAD, LIMEN_COORDINATOR: "1" };
+	session = spawn(join(p.bin, "pi"), args, { cwd: p.root, env, stdio: "ignore" });
 	await until(lead, () => existsSync(join(lead, "fake-blocked-1")));
 });
 after(() => p.cleanup());
@@ -116,11 +111,8 @@ test("launches queued behind a slow sibling wait past the old 10-second lock dea
 	await mkdir(hooks);
 	execFileSync("mkfifo", [gate]);
 	// mkdir marks the first checkout atomically; dash exits on a failed `: >` under set -C instead of running `|| exit 0`.
-	await writeFile(
-		join(hooks, "post-checkout"),
-		`#!/bin/sh\nmkdir '${entered}' 2>/dev/null || exit 0\ncat '${gate}' > /dev/null\n`,
-		{ mode: 0o755 },
-	);
+	const hook = `#!/bin/sh\nmkdir '${entered}' 2>/dev/null || exit 0\ncat '${gate}' > /dev/null\n`;
+	await writeFile(join(hooks, "post-checkout"), hook, { mode: 0o755 });
 	git(p.root, "config", "core.hooksPath", hooks);
 	const slow = run(["spawn", ...ROUTE, "block"], as(roster.coordinator1, "team-1"));
 	await until(p.parent, () => existsSync(entered));
@@ -190,10 +182,8 @@ test("each recipient reads a finding once, the lead hears it as a followUp, and 
 	const later = limen(p, ["group", "wait"], { env: reader }).stdout;
 	assert.match(later, /s8 later finding/);
 	assert.doesNotMatch(later, /s8 first finding/);
-	await until(
-		lead,
-		() => delivered().some((entry) => entry.text?.includes("s8 later finding")) && pings("synthesis").length > 0,
-	);
+	const heard = () => delivered().some((entry) => entry.text?.includes("s8 later finding"));
+	await until(lead, () => heard() && pings("synthesis").length > 0);
 	assert.equal(delivered().filter((entry) => entry.text?.includes("s8 first finding")).length, 1);
 	// A group update wakes an idle lead without interrupting a busy one: only followUp does both.
 	assert.deepEqual([...new Set(delivered().map((entry) => entry.event))], ["followUp"]);

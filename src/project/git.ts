@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, relative, resolve } from "node:path";
+import { ownJobDir } from "./planning.ts";
 export type GitWorktree = {
 	readonly path: string;
 	readonly branch?: string;
@@ -26,6 +27,16 @@ export function workspaceRoot(cwd: string): string | undefined {
 	const root = resolve(cwd);
 	return existsSync(`${root}/.agents/limen`) && !isGitRepository(root) ? root : undefined;
 }
+/**
+ * The plant of the caller's own job when `checkout` is that job's worktree: the environment names the job, and the job's
+ * record in that plant names this checkout. The job's identity decides, not the Git layout: a hand-made linked worktree
+ * is a plant of its own, and an environment of another plant's job names no record for this checkout.
+ */
+export function ownJobPlant(checkout: string): string | undefined {
+	const context = process.env.LIMEN_CONTEXT_ROOT;
+	return context && ownJobDir(context, checkout) ? context : undefined;
+}
+/** The plant whose `.limen/jobs` this folder answers to: a group's, a workspace, a job's own worktree's, or the checkout. */
 export function limenRoot(cwd: string): string {
 	if (process.env.LIMEN_GROUP_ID) {
 		const root = process.env.LIMEN_CONTEXT_ROOT;
@@ -45,7 +56,12 @@ export function limenRoot(cwd: string): string {
 		}
 		return root;
 	}
-	return workspaceRoot(cwd) ?? repoRoot(cwd);
+	const workspace = workspaceRoot(cwd);
+	if (workspace) {
+		return workspace;
+	}
+	const checkout = repoRoot(cwd);
+	return ownJobPlant(checkout) ?? checkout;
 }
 export function isGitRepository(cwd: string): boolean {
 	return git(cwd, ["rev-parse", "--show-toplevel"]).status === 0;

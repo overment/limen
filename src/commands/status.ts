@@ -6,7 +6,7 @@ import { herdrBinary } from "../integrations/herdr.ts";
 import { type GroupIdentity, jobMembership } from "../job/group-cabinet.ts";
 import { isTerminal } from "../job/job.ts";
 import { type JobRecord, noteKind } from "../job/view.ts";
-import { limenRoot, unlandedBranches, workspaceRepository, workspaceRoot } from "../project/git.ts";
+import { limenRoot, ownJobPlant, unlandedBranches, workspaceRepository, workspaceRoot } from "../project/git.ts";
 import { confirmDeadJobs } from "../runtime/reap.ts";
 import { RECENT_MS, renderJobDirectory, shownState } from "./jobs.ts";
 
@@ -67,7 +67,9 @@ type Scan = {
 
 export async function statusCommand(args: readonly string[], cwd: string): Promise<void> {
 	const all = parseStatusArgs(args);
-	const root = existsSync(`${resolve(cwd)}/.limen/jobs`) ? resolve(cwd) : limenRoot(cwd);
+	// A folder with its own cabinet shows it, unless it is the caller's own job worktree: that one shows its plant.
+	const here = resolve(cwd);
+	const root = existsSync(`${here}/.limen/jobs`) && !ownJobPlant(here) ? here : limenRoot(cwd);
 	const jobsRoot = `${root}/.limen/jobs`;
 	await confirmDeadJobs(jobsRoot);
 	const ids = await jobIds(jobsRoot);

@@ -19,6 +19,7 @@ import {
 	branchCommit,
 	branchExists,
 	commitHasFile,
+	limenRoot,
 	repoRoot,
 	resolveCommit,
 	spawnBaseCommit,
@@ -120,6 +121,8 @@ type SpawnPlace = {
 	readonly root: string;
 	readonly source: PlanningSource;
 	readonly repository: string;
+	/** The repository whose one worktree root holds the job's worktree. */
+	readonly home: string;
 	readonly repo: string | undefined;
 };
 /** What the checks decided before any job record exists. */
@@ -279,9 +282,9 @@ async function launchExtensions(
 function resolveSpawnPlace(cwd: string, group: SpawnGroup | undefined, repoFlag: string | undefined): SpawnPlace {
 	const workspace = group ? undefined : workspaceRoot(cwd);
 	const currentRoot = workspace ?? repoRoot(cwd);
-	// A job that spawns from its own worktree keeps its canonical root, recorded planning source, and repository.
-	const inherited = group || workspace ? undefined : inheritedPlanning(currentRoot);
-	const root = group?.run.root ?? inherited?.root ?? currentRoot;
+	const root = group?.run.root ?? limenRoot(cwd);
+	// A job that spawns from its own worktree passes on its recorded planning source and workspace repository.
+	const inherited = group || workspace ? undefined : inheritedPlanning(root, currentRoot);
 	const source = group ? (group.run.planningSource ?? "committed") : (inherited?.source ?? planningSource(root));
 	if (workspace && !repoFlag) {
 		throw new Error("workspace spawn requires --repo <immediate-child>");
@@ -295,7 +298,13 @@ function resolveSpawnPlace(cwd: string, group: SpawnGroup | undefined, repoFlag:
 	} else if (group) {
 		repository = root;
 	}
-	return { workspace, currentRoot, root, source, repository, repo: repoFlag ?? inherited?.repo };
+	// From a job's own worktree the child's worktree goes in the root of the repository the plant prunes, not in a root
+	// nested beside that worktree; the base stays the spawning checkout's HEAD.
+	let home = repository;
+	if (inherited) {
+		home = inherited.repo ? workspaceRepository(root, inherited.repo) : root;
+	}
+	return { workspace, currentRoot, root, source, repository, home, repo: repoFlag ?? inherited?.repo };
 }
 async function spawnTaskText(loaded: SpawnTask, repoFlag: string | undefined, place: SpawnPlace): Promise<string> {
 	const { root, source } = place;
@@ -321,7 +330,7 @@ async function recordSpawnedJob(launch: SpawnLaunch): Promise<void> {
 	const jobsRoot = `${root}/.limen/jobs`;
 	await mkdir(jobsRoot, { recursive: true });
 	const branch = options.branch ?? `limen/${id}`;
-	const worktreeRoot = `${dirname(repository)}/.${basename(repository)}-limen-worktrees`;
+	const worktreeRoot = `${dirname(place.home)}/.${basename(place.home)}-limen-worktrees`;
 	const requestedPath = `${worktreeRoot}/${id}`;
 	await mkdir(worktreeRoot, { recursive: true });
 	const plan = await planWorktree({

@@ -17,17 +17,8 @@ import { hostedAgentName, isTerminal, makeJobId, parseDuration } from "../job/jo
 import { resolveJob } from "../job/lookup.ts";
 import { publishJob } from "../job/publication.ts";
 import { atomicWrite, finalizeJob } from "../job/record.ts";
+import { addBranchWorktree, branchCommit, branchExists, headCommit, workspaceRepository } from "../project/git.ts";
 import {
-	addBranchWorktree,
-	branchCommit,
-	branchExists,
-	headCommit,
-	repoRoot,
-	workspaceRepository,
-	workspaceRoot,
-} from "../project/git.ts";
-import {
-	inheritedPlanning,
 	type PlanningSource,
 	privatePlanningTask,
 	recordedPlanningSource,
@@ -196,9 +187,7 @@ async function continueJob(args: readonly string[], cwd: string, locked = false,
 	const { review, label, model, provider, thinking } = options;
 	const chosenModel = model ?? defaultModel(review);
 
-	// A job that continues from its own worktree resolves jobs in its canonical root.
-	const inherited = workspaceRoot(cwd) ? undefined : inheritedPlanning(repoRoot(cwd));
-	const root = inherited?.root ?? (await commandRoot(cwd));
+	const root = await commandRoot(cwd);
 	const { id: parentId, jobDir: parentDir } = await resolveJob(root, options.query, "control");
 	const membership = await jobMembership(parentDir);
 	const hosted = chooseHostedContinue(options, membership !== undefined);
