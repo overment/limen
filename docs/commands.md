@@ -40,7 +40,7 @@ Only paths are retained, not extension source or dependency versions. Later edit
 
 ### Inspect jobs
 
-Run job commands from the project repository or Limen workspace. Outside either location, Limen names the current directory and tells you where to run. A new repository needs its first commit before `spawn`.
+Run job commands from the project repository or Limen workspace. A job's own worktree counts as its plant: every command there reads the plant's jobs, because Git names the plant's primary checkout. A workspace job's worktree reads the workspace that its job record names. A job that spawns from its worktree branches from that worktree's HEAD, and its worktree goes beside every other job worktree, in `<plant parent>/.<plant>-limen-worktrees/`, where prune finds it. Outside these locations, Limen names the current directory and tells you where to run. A new repository needs its first commit before `spawn`.
 
 Read the plant inbox, the job records, and the diff of a job, or open a job in Herdr.
 
@@ -130,7 +130,7 @@ Record one complaint about the system for each sentence.
 limen complain "what is bad and why" ["…" ...]
 ```
 
-Each sentence becomes one line at the end of `spec/complain.md` in the plant root: `- <local date and time> <zone> · session <PI_SESSION_ID> · #limen #<plant folder name> · <sentence>`. The plant root is `LIMEN_CONTEXT_ROOT`, else the Limen root of the current folder. A line break in a sentence becomes a space. Without `PI_SESSION_ID`, or with an empty sentence, the command writes nothing and exits 1. Limen sends each job and each coordinator one step that asks for this decision; see [Complaint log](../README.md#complaint-log).
+Each sentence becomes one line at the end of `spec/complain.md` in the plant root: `- <local date and time> <zone> · session <PI_SESSION_ID> · #limen #<plant folder name> · <sentence>`. The plant root is the Limen root of the current folder: from a job worktree, the plant that made it. So a job of one plant that runs `limen complain` in another plant's checkout writes to that plant. Outside every checkout and workspace, the plant root is `LIMEN_CONTEXT_ROOT`. A line break in a sentence becomes a space. Without `PI_SESSION_ID`, or with an empty sentence, the command writes nothing and exits 1. Limen sends each job and each coordinator one step that asks for this decision; see [Complaint log](../README.md#complaint-log).
 
 ### Seat-wide rules
 

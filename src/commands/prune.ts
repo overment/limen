@@ -308,7 +308,7 @@ async function pruneRepositoryWorktrees(
 }
 /**
  * Every path prune may remove, parents first, and whether Git registers it: unlocked worktrees under the root, then the
- * root's other folders. Dot entries belong to Limen: nested worktree roots of other checkouts, and removals in progress.
+ * root's other folders. Dot entries belong to Limen: removals in progress.
  */
 async function removalCandidates(repository: string, worktreeRoot: string): Promise<Map<string, boolean>> {
 	const candidates = new Map<string, boolean>();

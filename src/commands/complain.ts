@@ -13,7 +13,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { SESSION_ID } from "../job/job.ts";
 import { COMPLAINTS } from "../job/task-note.ts";
-import { limenRoot } from "../project/git.ts";
+import { isGitRepository, limenRoot, workspaceRoot } from "../project/git.ts";
 
 const TITLE = "# Complaints\n";
 
@@ -30,8 +30,10 @@ export async function complainCommand(args: readonly string[], cwd: string): Pro
 	if (!SESSION_ID.test(session)) {
 		throw new Error("complain requires PI_SESSION_ID; run it from the bash tool of a Pi session");
 	}
-	// The plant root, as `limen ticket` finds it: a job worktree writes to its plant, not to its own copy.
-	const root = process.env.LIMEN_CONTEXT_ROOT ?? limenRoot(cwd);
+	// The checkout the command runs in names the plant (a job worktree names the plant that made it), so a job of one
+	// plant that complains in another plant's checkout writes there. Outside every checkout, the job's own plant.
+	const context = process.env.LIMEN_CONTEXT_ROOT;
+	const root = context && !isGitRepository(cwd) && !workspaceRoot(cwd) ? context : limenRoot(cwd);
 	const path = join(root, COMPLAINTS);
 	const head = `- ${localMinute(new Date())} · session ${session} · #limen #${basename(root).replace(/[^\w.-]/g, "-")} · `;
 	appendLines(path, sentences.map((sentence) => `${head}${sentence}\n`).join(""));

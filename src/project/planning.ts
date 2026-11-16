@@ -22,21 +22,28 @@ export function parsePlanningSource(value: string): PlanningSource {
 	return value;
 }
 
-/** Inside a job's own worktree, return the canonical root, recorded source, and workspace repository from its job record. */
-export function inheritedPlanning(
-	worktree: string,
-): { root: string; source: PlanningSource; repo?: string } | undefined {
-	const root = process.env.LIMEN_CONTEXT_ROOT;
+/** The job record this job's environment names in `root`, when that record names `checkout` as its worktree. */
+export function ownJobDir(root: string, checkout: string): string | undefined {
 	const id = process.env.LIMEN_JOB_ID;
-	if (process.env.LIMEN_JOB !== "1" || !root || !id || !/^[A-Za-z0-9._-]+$/.test(id)) {
+	if (process.env.LIMEN_JOB !== "1" || !id || !/^[A-Za-z0-9._-]+$/.test(id)) {
 		return;
 	}
 	const jobDir = `${root}/.limen/jobs/${id}`;
-	if (resolve(readFileSync(`${jobDir}/worktree`, "utf8").trim()) !== resolve(worktree)) {
+	const worktree = readIfPresent(`${jobDir}/worktree`)?.trim();
+	return worktree && resolve(worktree) === resolve(checkout) ? jobDir : undefined;
+}
+
+/** Inside a job's own worktree, the recorded planning source and workspace repository from its job record in `root`. */
+export function inheritedPlanning(
+	root: string,
+	checkout: string,
+): { source: PlanningSource; repo?: string } | undefined {
+	const jobDir = ownJobDir(root, checkout);
+	if (!jobDir) {
 		return;
 	}
 	const repo = readIfPresent(`${jobDir}/repo`)?.trim();
-	return { root, source: recordedPlanningSource(jobDir), ...(repo ? { repo } : {}) };
+	return { source: recordedPlanningSource(jobDir), ...(repo ? { repo } : {}) };
 }
 
 /** Return the absolute path of a readable planning file inside the canonical root. Reject `..` and symlink escapes before the read. */

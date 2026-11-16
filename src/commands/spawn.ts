@@ -19,6 +19,8 @@ import {
 	branchCommit,
 	branchExists,
 	commitHasFile,
+	limenRoot,
+	plantRoot,
 	repoRoot,
 	resolveCommit,
 	spawnBaseCommit,
@@ -279,9 +281,9 @@ async function launchExtensions(
 function resolveSpawnPlace(cwd: string, group: SpawnGroup | undefined, repoFlag: string | undefined): SpawnPlace {
 	const workspace = group ? undefined : workspaceRoot(cwd);
 	const currentRoot = workspace ?? repoRoot(cwd);
-	// A job that spawns from its own worktree keeps its canonical root, recorded planning source, and repository.
-	const inherited = group || workspace ? undefined : inheritedPlanning(currentRoot);
-	const root = group?.run.root ?? inherited?.root ?? currentRoot;
+	const root = group?.run.root ?? limenRoot(cwd);
+	// A job that spawns from its own worktree passes on its recorded planning source and workspace repository.
+	const inherited = group || workspace ? undefined : inheritedPlanning(root, currentRoot);
 	const source = group ? (group.run.planningSource ?? "committed") : (inherited?.source ?? planningSource(root));
 	if (workspace && !repoFlag) {
 		throw new Error("workspace spawn requires --repo <immediate-child>");
@@ -321,7 +323,10 @@ async function recordSpawnedJob(launch: SpawnLaunch): Promise<void> {
 	const jobsRoot = `${root}/.limen/jobs`;
 	await mkdir(jobsRoot, { recursive: true });
 	const branch = options.branch ?? `limen/${id}`;
-	const worktreeRoot = `${dirname(repository)}/.${basename(repository)}-limen-worktrees`;
+	// Every job worktree sits in the one worktree root of its repository's plant, where prune looks; the base stays the
+	// HEAD of the checkout that spawns.
+	const plant = plantRoot(repository);
+	const worktreeRoot = `${dirname(plant)}/.${basename(plant)}-limen-worktrees`;
 	const requestedPath = `${worktreeRoot}/${id}`;
 	await mkdir(worktreeRoot, { recursive: true });
 	const plan = await planWorktree({

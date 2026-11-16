@@ -57,7 +57,7 @@ export async function ticketCommand(args: readonly string[], cwd: string): Promi
 		throw new Error(HELP);
 	}
 	const root = repoRoot(cwd);
-	const plant = process.env.LIMEN_CONTEXT_ROOT ?? root;
+	const plant = limenRoot(cwd);
 	if (touches.length) {
 		const local = join(root, ".limen", "picture");
 		const dir = existsSync(local) ? local : join(plant, ".limen", "picture");
@@ -113,7 +113,7 @@ function ticketSeries(args: readonly string[], cwd: string): void {
 	if (args.some((arg) => arg.startsWith("-")) || (name !== undefined && plants.length === 0)) {
 		throw new Error(HELP);
 	}
-	const plant = process.env.LIMEN_CONTEXT_ROOT ?? repoRoot(cwd);
+	const plant = limenRoot(cwd);
 	const roots = plants.map((each) => resolve(cwd, each));
 	const series = name ? setSeries(name, roots) : plantSeries(plant);
 	if (!series) {
@@ -156,7 +156,7 @@ async function ticketCheck(args: readonly string[], cwd: string): Promise<void> 
 		throw new Error(HELP);
 	}
 	const repository = repoRoot(cwd);
-	const plant = process.env.LIMEN_CONTEXT_ROOT ?? limenRoot(cwd);
+	const plant = limenRoot(cwd);
 	const target = currentBranch(plant);
 	const branch = args[0] ?? currentBranch(repository);
 	if (branch === target) {
