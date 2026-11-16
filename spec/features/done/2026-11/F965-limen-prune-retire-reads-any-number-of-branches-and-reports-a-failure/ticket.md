@@ -2,6 +2,7 @@
 touches:
   - limen.cabinet.git
 opened: 2026-11-16
+landed: 2026-11-16
 ---
 
 # F965 · limen prune --retire reads any number of branches and reports a failure

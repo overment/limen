@@ -34,7 +34,6 @@
 <!-- Generated from spec/features/active/ by limen land, limen ticket done and limen board --write. Edit the tickets, not these lines. -->
 
 - `F966-a-ticket-pointer-is-a-path-that-limen-finds-in-the-spawning-checkout-or-the-plant` (🟠 ACTIVE): A Ticket pointer is a path that limen finds in the spawning checkout or the plant
-- `F965-limen-prune-retire-reads-any-number-of-branches-and-reports-a-failure` (🟠 ACTIVE): limen prune --retire reads any number of branches and reports a failure
 - `F964-every-limen-command-finds-the-plant-from-a-job-worktree-and-every-job-worktree-sits-in-the-plant-s-one-root` (🟠 ACTIVE): Every limen command finds the plant from a job worktree, and every job worktree sits in the plant's one root
 - `F957-first-principles-cut-of-limen-architecture-new-graph-marks-unvaluable-parts` (🟠 ACTIVE): First-principles cut of Limen architecture; the original graph marks unvaluable parts
 - `F954-a-private-assessment-combines-verified-collaboration-counts-from-both-session-stores` (🟠 ACTIVE): A private assessment combines verified collaboration counts from both session stores
@@ -69,6 +68,7 @@
 <!-- Generated from spec/features/done/ by limen land, limen ticket done and limen board --write. Edit the tickets, not these lines. -->
 
 - `F967-the-first-prompt-of-a-job-names-the-form-of-proof-that-the-finish-check-accepts` (🟢 PROVEN): The first prompt of a job names the form of proof that the finish check accepts; landed 2026-11-16
+- `F965-limen-prune-retire-reads-any-number-of-branches-and-reports-a-failure` (🟢 PROVEN): limen prune --retire reads any number of branches and reports a failure; landed 2026-11-16
 - `F963-every-limen-agent-may-log-a-real-complaint-about-the-system-to-spec-complain-md-before-it-ends` (🟢 PROVEN): Every Limen agent may log a real complaint about the system to spec/complain.md before it ends; landed 2026-11-15
 - `F962-limen-starts-every-job-on-pi-with-opus-5-5-at-high-and-refuses-omp` (🟢 PROVEN): Limen starts every job on Pi with Opus 5.5 at high and refuses OMP; landed 2026-11-10
 - `F960-plants-that-share-a-ticket-number-series-never-hand-out-the-same-number-and-an-archived-number-never-comes-back` (🟢 PROVEN): Plants that share a ticket-number series never hand out the same number, and an archived number never comes back; landed 2026-10-31
@@ -77,8 +77,7 @@
 - `F953-a-done-job-with-open-note-checks-tells-the-coordinator-and-is-not-a-plain-done` (🟢 PROVEN): A done job with open note checks tells the coordinator and is not a plain done; landed 2026-10-24
 - `F951-limen-starts-queued-jobs-by-priority-and-tells-every-coordinator-each-rule` (🟢 PROVEN): Limen starts queued jobs by priority and tells every coordinator each rule; landed 2026-10-23
 - `F950-task-notes-state-the-end-checks-and-the-rule-most-likely-to-be-missed` (🟢 PROVEN): Task notes state the end checks and the rule most likely to be missed; landed 2026-10-23
-- `F949-a-limen-job-can-run-as-a-devin-cloud-session-and-return-its-commits` (🟢 PROVEN): A limen job can run as a Devin cloud session and return its commits; landed 2026-10-20
-- 2026-11: 3 landed. spec/features/done/2026-11/
+- 2026-11: 4 landed. spec/features/done/2026-11/
 - 2026-10: 59 landed. spec/features/done/2026-10/
 - 2026-09: 70 landed. spec/features/done/2026-09/
 - 2026-08: 43 landed. spec/features/done/2026-08/
