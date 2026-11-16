@@ -36,6 +36,10 @@ const HOOK = fileURLToPath(new URL("../../hook", import.meta.url));
 const DEFAULT_TIMEOUT_MS = 90 * 60_000;
 const MAX_TOOL_CALLS = 900;
 const toolCallCap = (): number => Number(process.env.LIMEN_MAX_TOOL_CALLS) || MAX_TOOL_CALLS;
+// A tool is sampled 3 s after it starts; while nothing new happens the pause doubles, up to a sixth of the stall window
+// and at most 30 s. Each sample starts `ps` and two process-identity helpers.
+const STALL_SAMPLE_MS = 3_000;
+const STALL_SAMPLE_MAX_MS = 30_000;
 export async function launchWrapper(environment: Readonly<Record<string, string>>): Promise<number> {
 	return launchDetached({ ...environment, LIMEN_INTERNAL_RUN: "1" });
 }
@@ -84,6 +88,7 @@ export async function runInternalJob(): Promise<void> {
 	let graceTimer: NodeJS.Timeout | undefined;
 	let tools = 0;
 	let pending = Promise.resolve();
+	let restartStallWatch = () => {};
 	const stop = new AbortController();
 	process.on("SIGTERM", () => {
 		stopRequested = true;
@@ -220,6 +225,7 @@ export async function runInternalJob(): Promise<void> {
 					events,
 					() => {
 						tools += 1;
+						restartStallWatch();
 						if (tools >= toolCallCap()) {
 							exhaust(`tool-call cap reached after ${tools} calls`);
 						}
@@ -341,7 +347,26 @@ export async function runInternalJob(): Promise<void> {
 				observing = false;
 			});
 	};
-	const stallTimer = setInterval(checkStall, 3_000);
+	// Cumulative CPU time makes a sparse sample as exact as a dense one; only the notice can come one pause later.
+	const longestPause = Math.max(STALL_SAMPLE_MS, Math.min(STALL_SAMPLE_MAX_MS, Math.floor(toolStallMs() / 6)));
+	let stallPause = STALL_SAMPLE_MS;
+	let stallKey = "";
+	let stallTimer: NodeJS.Timeout | undefined;
+	const scheduleStall = () => {
+		stallTimer = setTimeout(() => {
+			const key = `${tools}:${seen.tool}:${seen.progress}:${seen.activity}`;
+			stallPause = key === stallKey ? Math.min(stallPause * 2, longestPause) : STALL_SAMPLE_MS;
+			stallKey = key;
+			checkStall();
+			scheduleStall();
+		}, stallPause);
+	};
+	restartStallWatch = () => {
+		clearTimeout(stallTimer);
+		stallPause = STALL_SAMPLE_MS;
+		scheduleStall();
+	};
+	scheduleStall();
 	const timeout = setTimeout(() => exhaust(`timeout after ${timeoutMs}ms`), timeoutMs);
 	// A model cannot see the clock; one steer at 80% lets it leave a commit or a verdict before the timeout.
 	const steerAt = Math.round(timeoutMs * 0.8);
@@ -356,7 +381,8 @@ export async function runInternalJob(): Promise<void> {
 	const result = await outcome;
 	clearTimeout(timeout);
 	clearTimeout(deadlineSteer);
-	clearInterval(stallTimer);
+	clearTimeout(stallTimer);
+	restartStallWatch = () => {};
 	if (graceTimer) {
 		clearTimeout(graceTimer);
 	}

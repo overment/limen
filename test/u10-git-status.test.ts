@@ -1,24 +1,26 @@
-// U10 · The hosted idle check on a worker's tree. Its status read must not refresh that tree's index: on stale stat
-// data plain `git status` takes index.lock and races the worker's own commit (43c01cf).
+// U10 · The hosted idle check. Plain `git status` on stale stat data takes index.lock and races a commit (43c01cf).
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { worktreeState } from "../src/project/git.ts";
+import { worktreeCache, worktreeState } from "../src/project/git.ts";
 import { noteHostedIdle } from "../src/runtime/supervisor.ts";
 import { repository } from "./plant.ts";
 
-test("worktreeState reads a tree with stale stat data without rewriting its index", async (context) => {
+test("worktreeState reads a stale tree without rewriting its index; the supervisor's cached answer follows a change", async (context) => {
 	const root = await mkdtemp(join(tmpdir(), "limen-u10-"));
 	context.after(() => rm(root, { recursive: true, force: true }));
 	await repository(root);
-	const index = join(root, ".git/index");
+	const [index, cached] = [join(root, ".git/index"), worktreeCache()];
 	const before = await readFile(index);
 	await utimes(join(root, "README.md"), new Date(0), new Date(0));
-	assert.deepEqual([worktreeState(root), await readFile(index)], ["clean", before]);
+	assert.deepEqual([worktreeState(root), cached(root), await readFile(index)], ["clean", "clean", before]);
 	await writeFile(join(root, "README.md"), "changed\n");
 	assert.deepEqual([worktreeState(root), await readFile(index)], ["dirty", before]);
+	while (cached(root) !== "dirty") {
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
 });
 
 test("an idle group member closes after its turn in a tree that is no checkout (F1083); a lone job stays open", async (t) => {

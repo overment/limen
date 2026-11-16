@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, type FSWatcher, readFileSync, realpathSync, statSync, watch } from "node:fs";
 import { basename, dirname, relative, resolve } from "node:path";
 import { ownJobDir } from "./planning.ts";
 export type GitWorktree = {
@@ -378,6 +378,74 @@ export function worktreeState(cwd: string): "clean" | "dirty" | "none" {
 		return result.stdout.trim() === "" ? "clean" : "dirty";
 	}
 	return result.stderr.includes("not a git repository") ? "none" : "dirty";
+}
+// Without a working watch, a cached clean or dirty answer is read again after this long.
+const TREE_RECHECK_MS = 60_000;
+/**
+ * The clean or dirty answer for one worktree, read again only after the worktree or its Git folder changed. Without a
+ * watch on both, the answer is read again after TREE_RECHECK_MS.
+ */
+export function worktreeCache(): (tree: string) => "clean" | "dirty" | "none" {
+	let tree = "";
+	let answer: "clean" | "dirty" | "none" | undefined;
+	let readAt = 0;
+	let stale = true;
+	let watchers: FSWatcher[] = [];
+	let wanted = 0;
+	const open = (path: string) => {
+		for (const watcher of watchers) {
+			watcher.close();
+		}
+		watchers = [];
+		// A linked worktree keeps its index in a Git folder outside the tree; a main checkout's `.git` is inside it.
+		const folders = [path, gitFolder(path)].filter((folder) => folder !== undefined);
+		wanted = folders.length;
+		for (const folder of folders) {
+			try {
+				const watcher = watch(folder, { recursive: true }, () => {
+					stale = true;
+				});
+				watcher.unref();
+				watcher.on("error", () => {
+					watcher.close();
+					watchers = watchers.filter((other) => other !== watcher);
+					stale = true;
+				});
+				watchers.push(watcher);
+			} catch {
+				// The slow recheck still answers.
+			}
+		}
+	};
+	return (path) => {
+		if (path !== tree) {
+			tree = path;
+			stale = true;
+			open(path);
+		}
+		const watched = watchers.length === wanted;
+		if (answer !== undefined && !stale && (watched || Date.now() - readAt < TREE_RECHECK_MS)) {
+			return answer;
+		}
+		// A change during the read marks the answer stale again.
+		stale = false;
+		answer = worktreeState(path);
+		readAt = Date.now();
+		return answer;
+	};
+}
+/** The Git folder of a checkout: `.git` itself, or the folder a linked worktree's `.git` file names. */
+function gitFolder(tree: string): string | undefined {
+	const dotGit = `${tree}/.git`;
+	try {
+		if (statSync(dotGit).isDirectory()) {
+			return;
+		}
+		const named = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, "utf8"))?.[1]?.trim();
+		return named ? resolve(tree, named) : undefined;
+	} catch {
+		return;
+	}
 }
 export function liveDiffstat(cwd: string, branch: string): string {
 	const result = git(cwd, ["diff", "--stat", `HEAD...${branch}`]);

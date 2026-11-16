@@ -27,7 +27,7 @@ import {
 	writeHandshake,
 } from "../job/record.ts";
 import { noteKind } from "../job/view.ts";
-import { worktreeState } from "../project/git.ts";
+import { worktreeCache, worktreeState } from "../project/git.ts";
 import { argvFor, type EngineId, type EngineProfile, jobProfile } from "./engine.ts";
 import {
 	hostedBindingInPane,
@@ -39,6 +39,7 @@ import {
 } from "./hosted-binding.ts";
 import { noteHostedUncertainty } from "./hosted-uncertainty.ts";
 import { setUpJob, worktreeMissing } from "./job-setup.ts";
+import { jobFolderWaker, QUIET_MAX_MS, QUIET_MIN_MS, type Waker } from "./quiet-poll.ts";
 import { prepareRecoveredOwner } from "./recovery.ts";
 import { observeToolStall, type ToolStallWatch } from "./stalled-tool.ts";
 import { assistantStopReason, assistantText } from "./stream.ts";
@@ -49,7 +50,17 @@ const HOSTED_UNKNOWN_SAMPLES = 5;
 const DEFAULT_HOSTED_START_MS = 5_000;
 export const DEFAULT_HOSTED_IDLE_MS = 60_000;
 export const DEFAULT_STALL_RERING_MS = 15 * 60_000;
-export type HostedIdleWatch = { leftWorkingAt: number | undefined; armed: boolean; lastRingAt?: number };
+// The pane label of a published stall is sent again when its text changes, and at least this often.
+const STALL_REPORT_REFRESH_MS = 60_000;
+export type HostedIdleWatch = {
+	leftWorkingAt: number | undefined;
+	armed: boolean;
+	lastRingAt?: number;
+	/** The stall duration last shown in the pane, and when. */
+	shown?: { readonly duration: string; readonly at: number };
+	/** The clean or dirty answer for the job's worktree; a cache that runs Git only after a change. */
+	tree?: (path: string) => "clean" | "dirty" | "none";
+};
 function hostedIdleMs(): number {
 	const raw = Number(process.env.LIMEN_HOSTED_IDLE_MS);
 	return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_HOSTED_IDLE_MS;
@@ -94,7 +105,7 @@ export async function runHostedSupervisor(): Promise<void> {
 		missingStreak: 0,
 		unknownStreak: 0,
 		unknownAliveNoted: false,
-		idle: { leftWorkingAt: undefined, armed: true },
+		idle: { leftWorkingAt: undefined, armed: true, tree: worktreeCache() },
 		toolWatch: { tool: "", born: "", started: 0 },
 	};
 	const engine = (await jobProfile(jobDir)).id;
@@ -149,7 +160,11 @@ async function hostedTarget(jobDir: string, recovering: boolean): Promise<string
 		return undefined;
 	}
 }
-/** Samples the agent once a second until the job ends, then finalizes it. */
+/**
+ * Samples the agent until the job ends, then finalizes it. A sample that matches the one before doubles the pause,
+ * from QUIET_MIN_MS to QUIET_MAX_MS; a change in the job folder, a new status or a missing agent starts it over. A
+ * finish, a stop or a turn writes a job file and is seen at once; only a crash without a record waits for the pause.
+ */
 async function watchHostedAgent(
 	jobDir: string,
 	watch: HostedWatch,
@@ -157,6 +172,26 @@ async function watchHostedAgent(
 	bindable: boolean,
 	interrupted: () => boolean,
 ): Promise<void> {
+	const waker = jobFolderWaker(jobDir);
+	process.on("SIGTERM", waker.wake);
+	try {
+		await sampleHostedAgent(jobDir, watch, engine, bindable, interrupted, waker);
+	} finally {
+		process.off("SIGTERM", waker.wake);
+		waker.close();
+	}
+}
+async function sampleHostedAgent(
+	jobDir: string,
+	watch: HostedWatch,
+	engine: EngineId,
+	bindable: boolean,
+	interrupted: () => boolean,
+	waker: Waker,
+): Promise<void> {
+	let pause = QUIET_MIN_MS;
+	let changed = true;
+	let previous: HostedAgentStatus | undefined;
 	while (!interrupted()) {
 		if ((await textFile(`${jobDir}/state`)) !== "running" || (await stopForGroup(jobDir, watch.target))) {
 			return;
@@ -170,7 +205,7 @@ async function watchHostedAgent(
 			!sessionEnded &&
 			!(await followHostedAgent(jobDir, watch, status, engine))
 		) {
-			await delay(1_000);
+			changed = await waker.wait(QUIET_MIN_MS);
 			continue;
 		}
 		let reason = await sessionEndReason(jobDir, watch, status, sessionEnded);
@@ -185,7 +220,12 @@ async function watchHostedAgent(
 			await finishHostedJob(jobDir, reason);
 			return;
 		}
-		await delay(1_000);
+		const settled =
+			!changed && status === previous && watch.missingStreak + watch.unknownStreak === 0 && waker.watching();
+		previous = status;
+		pause = settled ? Math.min(pause * 2, QUIET_MAX_MS) : QUIET_MIN_MS;
+		// A missing agent is confirmed over quick samples, so a crash is recorded within QUIET_MAX_MS and about 1 s.
+		changed = await waker.wait(watch.missingStreak > 0 ? QUIET_MIN_MS / 2 : pause);
 	}
 	const halt = (await textFile(`${jobDir}/stop-requested`)) || "hosted supervisor interrupted";
 	await finalizeJob(jobDir, requestedTerminal(halt), halt);
@@ -417,6 +457,7 @@ export async function noteHostedIdle(
 	if (status === "working") {
 		watch.leftWorkingAt = undefined;
 		delete watch.lastRingAt;
+		delete watch.shown;
 		if (!watch.armed) {
 			watch.armed = true;
 			await clearHostedAdvisory(jobDir);
@@ -444,7 +485,7 @@ export async function noteHostedIdle(
 	if (await ownsLiveChildren(jobDir)) {
 		return;
 	}
-	if (!errored && status !== "blocked" && text && tree && worktreeState(tree) === "clean") {
+	if (!errored && status !== "blocked" && text && tree && treeState(watch, tree) === "clean") {
 		return "closed a clean idle session";
 	}
 	// Nobody types into a group member: when its turn ends, its round ends, clean or not. A failed turn fails the job.
@@ -463,6 +504,9 @@ export async function noteHostedIdle(
 		await publishHostedStall(jobDir, watch, stallLine(errored, stop, status, count, duration));
 	}
 	await ringHostedStall(jobDir, watch, now, duration);
+}
+function treeState(watch: HostedIdleWatch, tree: string): "clean" | "dirty" | "none" {
+	return watch.tree ? watch.tree(tree) : worktreeState(tree);
 }
 function stallLine(errored: boolean, stop: string, status: HostedAgentStatus, count: number, duration: string): string {
 	if (errored) {
@@ -495,6 +539,12 @@ async function ringHostedStall(jobDir: string, watch: HostedIdleWatch, now: numb
 		name.startsWith("_advisory."),
 	);
 	const ring = !delivered && (watch.lastRingAt === undefined || now - watch.lastRingAt >= stallReringMs());
+	// Herdr keeps the label; send it again only when its text changes, to ring, or after the refresh interval.
+	const shown = watch.shown;
+	if (!ring && shown?.duration === duration && now - shown.at < STALL_REPORT_REFRESH_MS) {
+		return;
+	}
+	watch.shown = { duration, at: now };
 	reportHostedStall({
 		pane,
 		label: (await textFile(`${jobDir}/label`)) || jobDir.split("/").at(-1) || "hosted worker",
@@ -578,4 +628,3 @@ function requiredEnvironment(name: string): string {
 	}
 	return value;
 }
-const delay = (milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
