@@ -5,6 +5,7 @@ touches:
   - limen.runtime.liveness
   - limen.sessions.wake
 opened: 2026-11-16
+landed: 2026-11-16
 ---
 
 # F968 · An idle Limen job starts almost no processes

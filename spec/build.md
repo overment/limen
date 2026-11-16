@@ -65,6 +65,7 @@
 
 <!-- Generated from spec/features/done/ by limen land, limen ticket done and limen board --write. Edit the tickets, not these lines. -->
 
+- `F968-an-idle-limen-job-starts-almost-no-processes` (🟢 PROVEN): An idle Limen job starts almost no processes; landed 2026-11-16
 - `F967-the-first-prompt-of-a-job-names-the-form-of-proof-that-the-finish-check-accepts` (🟢 PROVEN): The first prompt of a job names the form of proof that the finish check accepts; landed 2026-11-16
 - `F966-a-ticket-pointer-is-a-path-that-limen-finds-in-the-spawning-checkout-or-the-plant` (🟢 PROVEN): A Ticket pointer is a path that limen finds in the spawning checkout or the plant; landed 2026-11-16
 - `F965-limen-prune-retire-reads-any-number-of-branches-and-reports-a-failure` (🟢 PROVEN): limen prune --retire reads any number of branches and reports a failure; landed 2026-11-16
@@ -74,8 +75,7 @@
 - `F960-plants-that-share-a-ticket-number-series-never-hand-out-the-same-number-and-an-archived-number-never-comes-back` (🟢 PROVEN): Plants that share a ticket-number series never hand out the same number, and an archived number never comes back; landed 2026-10-31
 - `F956-one-switch-marks-what-limen-added-in-herdr-and-on-the-map` (🟢 PROVEN): One switch marks what Limen added in Herdr and on the map; landed 2026-10-25
 - `F955-coordinators-receive-every-agent-s-full-final-message` (🟢 PROVEN): Coordinators receive every agent’s full final message; landed 2026-10-25
-- `F953-a-done-job-with-open-note-checks-tells-the-coordinator-and-is-not-a-plain-done` (🟢 PROVEN): A done job with open note checks tells the coordinator and is not a plain done; landed 2026-10-24
-- 2026-11: 6 landed. spec/features/done/2026-11/
+- 2026-11: 7 landed. spec/features/done/2026-11/
 - 2026-10: 59 landed. spec/features/done/2026-10/
 - 2026-09: 70 landed. spec/features/done/2026-09/
 - 2026-08: 43 landed. spec/features/done/2026-08/
