@@ -381,24 +381,34 @@ export function worktreeState(cwd: string): "clean" | "dirty" | "none" {
 }
 // Without a working watch, a cached clean or dirty answer is read again after this long.
 const TREE_RECHECK_MS = 60_000;
+export type WorktreeCache = {
+	read(tree: string): "clean" | "dirty" | "none";
+	close(): void;
+};
 /**
- * The clean or dirty answer for one worktree, read again only after the worktree or its Git folder changed. Without a
- * watch on both, the answer is read again after TREE_RECHECK_MS.
+ * The clean or dirty answer for one worktree, read again only after the worktree or its Git folder changed. Node has a
+ * native recursive watch only on macOS and Windows; elsewhere its fallback holds one open watch per file, which keeps
+ * the process alive and can use up the system's watch limit. There, and without a watch on both folders, the answer
+ * is read again after `recheckMs`.
  */
-export function worktreeCache(): (tree: string) => "clean" | "dirty" | "none" {
+export function worktreeCache(platform = process.platform, recheckMs = TREE_RECHECK_MS): WorktreeCache {
+	const native = platform === "darwin" || platform === "win32";
 	let tree = "";
 	let answer: "clean" | "dirty" | "none" | undefined;
 	let readAt = 0;
 	let stale = true;
 	let watchers: FSWatcher[] = [];
 	let wanted = 0;
-	const open = (path: string) => {
+	const close = () => {
 		for (const watcher of watchers) {
 			watcher.close();
 		}
 		watchers = [];
+	};
+	const open = (path: string) => {
+		close();
 		// A linked worktree keeps its index in a Git folder outside the tree; a main checkout's `.git` is inside it.
-		const folders = [path, gitFolder(path)].filter((folder) => folder !== undefined);
+		const folders = native ? [path, gitFolder(path)].filter((folder) => folder !== undefined) : [];
 		wanted = folders.length;
 		for (const folder of folders) {
 			try {
@@ -417,14 +427,14 @@ export function worktreeCache(): (tree: string) => "clean" | "dirty" | "none" {
 			}
 		}
 	};
-	return (path) => {
+	const read = (path: string) => {
 		if (path !== tree) {
 			tree = path;
 			stale = true;
 			open(path);
 		}
-		const watched = watchers.length === wanted;
-		if (answer !== undefined && !stale && (watched || Date.now() - readAt < TREE_RECHECK_MS)) {
+		const watched = native && watchers.length === wanted;
+		if (answer !== undefined && !stale && (watched || Date.now() - readAt < recheckMs)) {
 			return answer;
 		}
 		// A change during the read marks the answer stale again.
@@ -433,6 +443,7 @@ export function worktreeCache(): (tree: string) => "clean" | "dirty" | "none" {
 		readAt = Date.now();
 		return answer;
 	};
+	return { read, close };
 }
 /** The Git folder of a checkout: `.git` itself, or the folder a linked worktree's `.git` file names. */
 function gitFolder(tree: string): string | undefined {

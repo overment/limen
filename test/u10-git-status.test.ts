@@ -4,23 +4,23 @@ import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { worktreeCache, worktreeState } from "../src/project/git.ts";
 import { noteHostedIdle } from "../src/runtime/supervisor.ts";
-import { repository } from "./plant.ts";
+import { repository, until } from "./plant.ts";
 
 test("worktreeState reads a stale tree without rewriting its index; the supervisor's cached answer follows a change", async (context) => {
-	const root = await mkdtemp(join(tmpdir(), "limen-u10-"));
-	context.after(() => rm(root, { recursive: true, force: true }));
+	const [root, cache] = [await mkdtemp(join(tmpdir(), "limen-u10-")), worktreeCache(process.platform, 1_000)];
+	context.after(() => Promise.all([rm(root, { recursive: true, force: true }), cache.close()]));
 	await repository(root);
-	const [index, cached] = [join(root, ".git/index"), worktreeCache()];
+	const index = join(root, ".git/index");
 	const before = await readFile(index);
 	await utimes(join(root, "README.md"), new Date(0), new Date(0));
-	assert.deepEqual([worktreeState(root), cached(root), await readFile(index)], ["clean", "clean", before]);
+	assert.deepEqual([worktreeState(root), cache.read(root), await readFile(index)], ["clean", "clean", before]);
 	await writeFile(join(root, "README.md"), "changed\n");
 	assert.deepEqual([worktreeState(root), await readFile(index)], ["dirty", before]);
-	while (cached(root) !== "dirty") {
-		await new Promise((resolve) => setTimeout(resolve, 20));
-	}
+	const followed = until(root, () => cache.read(root) === "dirty").then(() => "dirty");
+	assert.equal(await Promise.race([followed, delay(5_000, "not within 5 s", { ref: false })]), "dirty");
 });
 
 test("an idle group member closes after its turn in a tree that is no checkout (F1083); a lone job stays open", async (t) => {

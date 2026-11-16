@@ -27,7 +27,7 @@ import {
 	writeHandshake,
 } from "../job/record.ts";
 import { noteKind } from "../job/view.ts";
-import { worktreeCache, worktreeState } from "../project/git.ts";
+import { type WorktreeCache, worktreeCache, worktreeState } from "../project/git.ts";
 import { argvFor, type EngineId, type EngineProfile, jobProfile } from "./engine.ts";
 import {
 	hostedBindingInPane,
@@ -56,10 +56,10 @@ export type HostedIdleWatch = {
 	leftWorkingAt: number | undefined;
 	armed: boolean;
 	lastRingAt?: number;
-	/** The stall duration last shown in the pane, and when. */
-	shown?: { readonly duration: string; readonly at: number };
+	/** The stall duration last shown, in which pane, and when. */
+	shown?: { readonly duration: string; readonly pane: string; readonly at: number };
 	/** The clean or dirty answer for the job's worktree; a cache that runs Git only after a change. */
-	tree?: (path: string) => "clean" | "dirty" | "none";
+	tree?: WorktreeCache;
 };
 function hostedIdleMs(): number {
 	const raw = Number(process.env.LIMEN_HOSTED_IDLE_MS);
@@ -179,6 +179,7 @@ async function watchHostedAgent(
 	} finally {
 		process.off("SIGTERM", waker.wake);
 		waker.close();
+		watch.idle.tree?.close();
 	}
 }
 async function sampleHostedAgent(
@@ -193,9 +194,15 @@ async function sampleHostedAgent(
 	let changed = true;
 	let previous: HostedAgentStatus | undefined;
 	while (!interrupted()) {
-		if ((await textFile(`${jobDir}/state`)) !== "running" || (await stopForGroup(jobDir, watch.target))) {
+		if ((await textFile(`${jobDir}/state`)) !== "running") {
 			return;
 		}
+		const deadline = await stopForGroup(jobDir, watch.target);
+		if (deadline === "stopped") {
+			return;
+		}
+		// A group deadline writes no job file; no pause runs past it.
+		const until = (milliseconds: number) => Math.max(0, Math.min(milliseconds, deadline - Date.now()));
 		const status = hostedAgentStatus(watch.target);
 		const sessionEnded = Boolean(await textFile(`${jobDir}/session-ended`));
 		countHostedStatus(watch, status);
@@ -205,7 +212,7 @@ async function sampleHostedAgent(
 			!sessionEnded &&
 			!(await followHostedAgent(jobDir, watch, status, engine))
 		) {
-			changed = await waker.wait(QUIET_MIN_MS);
+			changed = await waker.wait(until(QUIET_MIN_MS));
 			continue;
 		}
 		let reason = await sessionEndReason(jobDir, watch, status, sessionEnded);
@@ -225,13 +232,16 @@ async function sampleHostedAgent(
 		previous = status;
 		pause = settled ? Math.min(pause * 2, QUIET_MAX_MS) : QUIET_MIN_MS;
 		// A missing agent is confirmed over quick samples, so a crash is recorded within QUIET_MAX_MS and about 1 s.
-		changed = await waker.wait(watch.missingStreak > 0 ? QUIET_MIN_MS / 2 : pause);
+		changed = await waker.wait(until(watch.missingStreak > 0 ? QUIET_MIN_MS / 4 : pause));
 	}
 	const halt = (await textFile(`${jobDir}/stop-requested`)) || "hosted supervisor interrupted";
 	await finalizeJob(jobDir, requestedTerminal(halt), halt);
 }
-/** Stops the agent and fails the job when its group was stopped or passed its deadline. True when it did. */
-async function stopForGroup(jobDir: string, target: string): Promise<boolean> {
+/**
+ * Stops the agent and fails the job when its group was stopped or passed its deadline: then "stopped". Otherwise the
+ * deadline of the member or its run, or Infinity outside a group.
+ */
+async function stopForGroup(jobDir: string, target: string): Promise<number | "stopped"> {
 	const membership = await jobMembership(jobDir);
 	if (
 		membership &&
@@ -241,12 +251,13 @@ async function stopForGroup(jobDir: string, target: string): Promise<boolean> {
 		await atomicWrite(`${jobDir}/stop-requested`, "group deadline or stop\n");
 		await writeHostedResult(jobDir);
 		await finalizeJob(jobDir, "failed", "group deadline or stop");
-		return true;
+		return "stopped";
 	}
-	if (membership) {
-		await syncLifecycle(membership.run, "skip");
+	if (!membership) {
+		return Number.POSITIVE_INFINITY;
 	}
-	return false;
+	await syncLifecycle(membership.run, "skip");
+	return membership.member?.deadline ?? membership.run.deadline;
 }
 function countHostedStatus(watch: HostedWatch, status: HostedAgentStatus): void {
 	// Herdr idle/done = unseen background tab, not job completion.
@@ -506,7 +517,7 @@ export async function noteHostedIdle(
 	await ringHostedStall(jobDir, watch, now, duration);
 }
 function treeState(watch: HostedIdleWatch, tree: string): "clean" | "dirty" | "none" {
-	return watch.tree ? watch.tree(tree) : worktreeState(tree);
+	return watch.tree ? watch.tree.read(tree) : worktreeState(tree);
 }
 function stallLine(errored: boolean, stop: string, status: HostedAgentStatus, count: number, duration: string): string {
 	if (errored) {
@@ -541,10 +552,10 @@ async function ringHostedStall(jobDir: string, watch: HostedIdleWatch, now: numb
 	const ring = !delivered && (watch.lastRingAt === undefined || now - watch.lastRingAt >= stallReringMs());
 	// Herdr keeps the label; send it again only when its text changes, to ring, or after the refresh interval.
 	const shown = watch.shown;
-	if (!ring && shown?.duration === duration && now - shown.at < STALL_REPORT_REFRESH_MS) {
+	if (!ring && shown?.duration === duration && shown.pane === pane && now - shown.at < STALL_REPORT_REFRESH_MS) {
 		return;
 	}
-	watch.shown = { duration, at: now };
+	watch.shown = { duration, pane, at: now };
 	reportHostedStall({
 		pane,
 		label: (await textFile(`${jobDir}/label`)) || jobDir.split("/").at(-1) || "hosted worker",

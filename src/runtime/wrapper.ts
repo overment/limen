@@ -347,7 +347,8 @@ export async function runInternalJob(): Promise<void> {
 				observing = false;
 			});
 	};
-	// Cumulative CPU time makes a sparse sample as exact as a dense one; only the notice can come one pause later.
+	// Cumulative CPU time makes a sparse sample as exact as a dense one. The notice can come up to two pauses late: a CPU
+	// change seen one pause late also moves the window's start. Tool calls less than 3 s apart postpone the first sample.
 	const longestPause = Math.max(STALL_SAMPLE_MS, Math.min(STALL_SAMPLE_MAX_MS, Math.floor(toolStallMs() / 6)));
 	let stallPause = STALL_SAMPLE_MS;
 	let stallKey = "";
