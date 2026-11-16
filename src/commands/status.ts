@@ -98,7 +98,7 @@ export async function statusCommand(args: readonly string[], cwd: string): Promi
 			`  group ${group.feature}: ${group.branches.size} member branches; the lead decides (limen group status ${id})`,
 	);
 	const decide: string[] = [];
-	sortUnlandedBranches(scan, ready, decide);
+	await sortUnlandedBranches(scan, ready, decide);
 	const coordinators = coordinatorLines(
 		root,
 		workspaceRoot(root) !== undefined,
@@ -302,7 +302,7 @@ async function openGroupMembership(dir: string, root: string): Promise<GroupIden
 }
 
 /** Asks Git which finished branches are unlanded: a done job is a candidate, any other state needs a decision. */
-function sortUnlandedBranches(scan: Scan, ready: string[], decide: string[]): void {
+async function sortUnlandedBranches(scan: Scan, ready: string[], decide: string[]): Promise<void> {
 	const byRepo = Map.groupBy(
 		[...scan.finished].filter(([key]) => !scan.runningBranches.has(key)).map(([, job]) => job),
 		(job) => job.repo,
@@ -310,7 +310,7 @@ function sortUnlandedBranches(scan: Scan, ready: string[], decide: string[]): vo
 	for (const [repo, jobs] of byRepo) {
 		let unlanded: ReadonlySet<string>;
 		try {
-			unlanded = unlandedBranches(
+			unlanded = await unlandedBranches(
 				repo ? workspaceRepository(scan.root, repo) : scan.root,
 				jobs.map((job) => job.branch),
 			);

@@ -130,8 +130,8 @@ Finished jobs keep their files in `.limen/jobs/`, but not their worktrees. The n
 | Command | Effect |
 |---|---|
 | `limen prune` | Removes finished worktrees, as the next job does, and prints the path, job and reason of each removal. |
-| `limen prune --retire` | Deletes finished, failed, or stopped job records whose branch is landed (ancestor or cherry-pick) or deleted, and the landed local `limen/*` branches of those records. |
-| `limen prune --retire --dry-run` | Prints the IDs and removes nothing. |
+| `limen prune --retire` | Deletes finished, failed, or stopped job records whose branch is landed (ancestor or cherry-pick) or deleted, and the landed local `limen/*` branches of those records. When Git cannot tell which branches landed, it prints Git's error, exits non-zero, and removes nothing. |
+| `limen prune --retire --dry-run` | Prints the IDs, then one line: `would retire N job records, delete N landed branches, keep N branches a worktree holds`. It removes and writes nothing. |
 
 Spawn and sweep never retire records. A branch stays while any job that names it is still running or starting, or while a checkout other than a finished job's worktree holds it. Remote branches stay.
 
