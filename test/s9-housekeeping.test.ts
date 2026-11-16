@@ -35,6 +35,26 @@ const alive = (pid: number) =>
 const wakes = (dir: string, id: string) =>
 	engineEvents(dir).filter((entry) => entry.event !== "notify" && entry.text?.includes(id)).length;
 
+// A child of private-planning job `live` from its worktree: a ticket committed only there is read in the child's own
+// worktree (F966); a ticket in neither that worktree nor the plant is one plain line and no job record.
+async function privateChild(live: string, own: { cwd: string; env: Record<string, string> }): Promise<string[]> {
+	const [ticket, missing, tree] = ["spec/features/active/F002-own.md", "spec/features/active/F003-none.md", own.cwd];
+	await writeFile(join(jobDir(p, live), "planning-source"), "private\n");
+	await writeFile(join(tree, ticket), "# F002\n");
+	git(tree, "add", ticket);
+	git(tree, "commit", "-q", "-m", "coordinator work");
+	const records = readdirSync(join(p.root, ".limen/jobs"));
+	const refused = limen(p, ["spawn", `Ticket: ${missing}`], own).stderr;
+	assert.ok(refused.includes(`Ticket: ${missing} is not in ${tree} or ${p.root}; commit it on the`), refused);
+	assert.deepEqual(readdirSync(join(p.root, ".limen/jobs")), records);
+	const child = spawnJob(p, `block\nTicket: \`${ticket}\``, [], own);
+	const [childTree, base] = [join(tree, "..", child), git(tree, "rev-parse", "HEAD")];
+	const task = `block\nTicket: \`${join(childTree, ticket)}\``;
+	const files = ["worktree", "base", "task.md"].map((file) => jobFile(p, child, file));
+	assert.deepEqual(files, [childTree, base, task]);
+	return [child, childTree];
+}
+
 test("spawn returns before --prepare; prune keeps live, nested and starting work, drops and explains the rest", async () => {
 	// Spawn returns while its job's --prepare still waits on a FIFO.
 	const [gate = "", prepared = ""] = ["prepare-gate", "prepared"].map((name) => join(p.parent, name));
@@ -58,10 +78,7 @@ test("spawn returns before --prepare; prune keeps live, nested and starting work
 	await until(nestedDir, () => readFileSync(join(nestedDir, "log"), "utf8").includes("prune: removed"));
 	// With its job's environment the same worktree answers to the plant: a child goes in the plant's root, at its HEAD.
 	const own = { cwd: liveTree, env: { LIMEN_JOB: "1", LIMEN_JOB_ID: live, LIMEN_CONTEXT_ROOT: p.root } };
-	git(liveTree, "commit", "-q", "--allow-empty", "-m", "coordinator work");
-	const child = spawnJob(p, "block", [], own);
-	const [childTree, base] = [join(liveTree, "..", child), git(liveTree, "rev-parse", "HEAD")];
-	assert.deepEqual([jobFile(p, child, "worktree"), jobFile(p, child, "base")], [childTree, base]);
+	const [child = "", childTree = ""] = await privateChild(live, own);
 	await until(jobDir(p, child), () => jobFile(p, child, "log").includes("prune: removed"));
 	// Records with a worktree and no state, their spawner alive (this test) or long gone; one running, its process gone.
 	const [stale, starting, gone] = ["2000-01-stale-aaaaaaaa", "2000-01-starting-aaaaaaaa", "2000-01-gone-aaaaaaaa"];

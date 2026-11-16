@@ -63,7 +63,11 @@ limen spawn --engine <engine> --provider <provider> --model <model> --thinking <
   --label "session handler · F001" \
   'Implement F001: sign-in survives a restart. Start with the failing session test. One commit. Ticket: spec/features/active/F001-auth/ticket.md'
 
-# Ticket pointers accept whitespace after Ticket: and strip closing sentence punctuation.
+# A Ticket: pointer is the token after Ticket: that ends in .md once quote marks, backticks and closing
+# punctuation are removed; any other word after Ticket: is prose. Spawn checks every pointer before a job record
+# exists: committed planning needs the ticket in the commit the job's worktree starts from; private planning looks
+# in the spawning checkout first, then in the plant. A pointer in neither gives one line:
+#   Ticket: <path> is not in <spawning checkout> or <plant>; commit it on the spawning branch or land it first
 
 # Inspect
 limen status

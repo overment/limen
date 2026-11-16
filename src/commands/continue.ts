@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { herdrAvailable, openWatchTab } from "../integrations/herdr.ts";
 import {
 	claimMember,
@@ -203,7 +204,7 @@ async function continueJob(args: readonly string[], cwd: string, locked = false,
 	const extensions = await continuationExtensions(parentDir, membership, options.selected, cwd, profile.id);
 	preflightEngine(profile, chosenModel, provider);
 	const source = recordedPlanningSource(parentDir);
-	const followUp = await continuationTask(root, parentDir, options.instruction, source);
+	const followUp = await continuationTask(root, parent.worktree, parentDir, options.instruction, source);
 	const finalLabel = label ?? `${(await text(`${parentDir}/label`)) || parentId} · continue`;
 	const id = makeJobId(finalLabel);
 	const jobDir = `${root}/.limen/jobs/${id}`;
@@ -399,9 +400,13 @@ async function continuationExtensions(
 	}
 	return extensions;
 }
-/** Private planning: carry the parent's canonical ticket and check every pointer before a record exists. */
+/**
+ * Private planning: carry the parent's ticket and check every pointer before a record exists. The continuation works
+ * in the parent's worktree, so a ticket there resolves before one in the plant, as it does for a spawn.
+ */
 async function continuationTask(
 	root: string,
+	worktree: string,
 	parentDir: string,
 	instruction: string,
 	source: PlanningSource,
@@ -414,7 +419,7 @@ async function continuationTask(
 	if (parentTicket && ticketPointers(followUp).length === 0) {
 		followUp += `\n\nTicket: ${parentTicket}`;
 	}
-	followUp = await privatePlanningTask(root, followUp);
+	followUp = await privatePlanningTask(root, followUp, { root: worktree, lasting: (path) => join(worktree, path) });
 	return followUp;
 }
 /** Writes the starting record: the parent's session, branch and worktree, and where its finish is reported. */

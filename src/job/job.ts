@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { ticketPointers } from "../project/planning.ts";
 import { archiveRows } from "../project/series.ts";
 
 type JobIdentity = { readonly id: string; readonly label: string; readonly branch: string };
@@ -202,7 +203,7 @@ export function closedJobFeatures(label: string, id: string, closed: ReadonlySet
  * feature wins. `limen land` closes these tickets and `limen board` lists the job under them.
  */
 export function jobFeatures(label: string, id: string, task: string, subjects: readonly string[]): ReadonlySet<string> {
-	const pointers = [...task.matchAll(/\bTicket:\s+\S*?\b(F\d+)-/g)].map((match) => match[1] ?? "");
+	const pointers = ticketPointers(task).map(({ path }) => /\b(F\d+)-/.exec(path)?.[1] ?? "");
 	const named = [...(`${label}\n${id}`.match(/\bF\d+\b/gi) ?? []), ...pointers];
 	const features = named.length ? named : subjects.map((subject) => /^(F\d+)\b/i.exec(subject)?.[1] ?? "");
 	return new Set(features.filter(Boolean).map((feature) => feature.toUpperCase()));

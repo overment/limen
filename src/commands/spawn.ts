@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { captureFinishAuthor, finishWebhookEnv } from "../integrations/finish-webhook.ts";
 import { herdrAvailable, herdrBinary, openHostedTab, openWatchTab } from "../integrations/herdr.ts";
@@ -29,6 +29,7 @@ import {
 } from "../project/git.ts";
 import {
 	inheritedPlanning,
+	missingTicket,
 	type PlanningSource,
 	planningSource,
 	privatePlanningTask,
@@ -189,7 +190,8 @@ async function spawnJob(args: readonly string[], cwd: string, group?: SpawnGroup
 	// A group member never subscribes a session, so its pane stays recorded even under Pi: it is the lead's route when the group hook is not running.
 	const coordinatorPane = herdrWakePane(group ? undefined : notificationSession);
 	const place = resolveSpawnPlace(cwd, group, options.repo);
-	const task = await spawnTaskText(loaded, options.repo, place);
+	const task =
+		!loaded.raw && place.workspace ? workspaceTask(loaded.text, place.root, options.repo ?? "") : loaded.text;
 	await recordSpawnedJob({
 		cwd,
 		options,
@@ -306,22 +308,10 @@ function resolveSpawnPlace(cwd: string, group: SpawnGroup | undefined, repoFlag:
 	}
 	return { workspace, currentRoot, root, source, repository, home, repo: repoFlag ?? inherited?.repo };
 }
-async function spawnTaskText(loaded: SpawnTask, repoFlag: string | undefined, place: SpawnPlace): Promise<string> {
-	const { root, source } = place;
-	let task = loaded.text;
-	if (!loaded.raw && place.workspace) {
-		task = workspaceTask(loaded.text, root, repoFlag ?? "");
-	}
-	// Private planning: check every pointer now, before a job record or worktree exists.
-	if (source === "private") {
-		task = await privatePlanningTask(root, task);
-	}
-	return task;
-}
 /** Plans the worktree, claims the member slot, writes the job record and prints its ID, then creates the worktree and starts the job. */
 async function recordSpawnedJob(launch: SpawnLaunch): Promise<void> {
-	const { options, group, place, task } = launch;
-	const { root, repository, source } = place;
+	const { options, group, place } = launch;
+	const { root, repository } = place;
 	const role = options.review ? "reviewer" : (group?.role ?? options.role ?? "worker");
 	const pinnedBase = options.base ? resolveCommit(repository, options.base, "--base") : undefined;
 	const pinnedHead = options.head ? resolveCommit(repository, options.head, "--head") : undefined;
@@ -346,15 +336,14 @@ async function recordSpawnedJob(launch: SpawnLaunch): Promise<void> {
 		throw new Error(`pinned review head moved before spawn: ${branch} is not at ${pinnedHead}`);
 	}
 	const baseCommit = plan.kind === "add-new" ? spawnBaseCommit(repository) : branchCommit(repository, branch);
-	if (source === "committed") {
-		assertTicketsAtBase(repository, baseCommit, task);
-	}
+	// Every ticket is checked before the job record exists.
+	const task = await checkedTickets(place, launch.task, baseCommit, plan.path);
 	const member = group ? await claimMember(group.run, group.team, group.role, id) : undefined;
 	await noteRunningJobs(jobsRoot, options.label);
 	const jobDir = `${jobsRoot}/${id}`;
 	const candidate = options.review ? branchCommit(repository, branch) : undefined;
 	const base = pinnedBase ?? baseCommit;
-	const taskBody = await jobTaskBody(launch, candidate, member);
+	const taskBody = await jobTaskBody({ ...launch, task }, candidate, member);
 	await publishSpawnedJob(launch, { jobDir, id, taskBody, branch, worktree: plan.path, base, role, member, candidate });
 	// The ID prints once the record exists, so a caller killed during the rest still names its job.
 	console.log(id);
@@ -371,12 +360,24 @@ async function recordSpawnedJob(launch: SpawnLaunch): Promise<void> {
 		throw error;
 	}
 }
-function assertTicketsAtBase(repository: string, baseCommit: string, task: string): void {
+/**
+ * Committed planning: the job reads each relative ticket in its own worktree, so it must be in the commit that worktree
+ * starts from. Private planning: each pointer becomes an absolute path, found in the spawning checkout first, then in
+ * the plant. A job worktree that spawns can go away before its child; the child's own worktree starts from the same
+ * commit and lives as long as the child, so a ticket committed there is read in the child's worktree.
+ */
+async function checkedTickets(place: SpawnPlace, task: string, base: string, worktree: string): Promise<string> {
+	const { currentRoot, root, repository } = place;
+	if (place.source === "private") {
+		const lasting = (path: string) => (commitHasFile(repository, base, path) ? join(worktree, path) : undefined);
+		return privatePlanningTask(root, task, currentRoot === root ? undefined : { root: currentRoot, lasting });
+	}
 	for (const { path } of ticketPointers(task)) {
-		if (path.startsWith("spec/") && !commitHasFile(repository, baseCommit, path)) {
-			throw new Error(`ticket ${path} is missing from the base commit`);
+		if (!isAbsolute(path) && !commitHasFile(repository, base, path)) {
+			throw new Error(missingTicket(path, [`commit ${base.slice(0, 12)} of ${repository}`]));
 		}
 	}
+	return task;
 }
 /** Says how many jobs already run, and warns about a bare feature-number label or a label a live job holds. */
 async function noteRunningJobs(jobsRoot: string, label: string): Promise<void> {

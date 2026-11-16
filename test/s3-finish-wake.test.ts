@@ -42,13 +42,8 @@ function coordinator(name: string, session: string, script: string, env: Record<
 	return dir;
 }
 /** A detached job running the fake-engine `script`, spawned from the `coord` session unless `env` says otherwise. */
-function job(
-	script: string,
-	label: string,
-	flags: readonly string[] = [],
-	env: Record<string, string> = { PI_SESSION_ID: "coord" },
-): string {
-	return spawnJob(p, script, [...ROUTE, "--label", label, ...flags], { env });
+function job(script: string, label: string, flags: readonly string[] = [], env?: Record<string, string>): string {
+	return spawnJob(p, script, [...ROUTE, "--label", label, ...flags], { env: env ?? { PI_SESSION_ID: "coord" } });
 }
 /** The wakes a session received for job `id`, with their position in its event record. */
 function wakes(dir: string, id: string) {

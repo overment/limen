@@ -106,11 +106,8 @@ test("S10: only an authorized request rings the doorbell, the App replies once e
 	const state = join(p.parent, "poller");
 	await mkdir(state, { mode: 0o700 });
 	const key = join(p.parent, "app.pem");
-	await writeFile(
-		key,
-		generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }),
-		{ mode: 0o600 },
-	);
+	const pem = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" });
+	await writeFile(key, pem, { mode: 0o600 });
 	await writeFile(join(p.parent, "projects"), `${p.root}\n`);
 	const workerUid = String((process.getuid?.() ?? 0) + 1);
 	const tools = {
@@ -196,10 +193,8 @@ test("S10: only an authorized request rings the doorbell, the App replies once e
 	// An interrupted write: the replies reached GitHub, the private claim lost their IDs. Only App-posted receipts count.
 	const interrupt = async () => {
 		const claim = JSON.parse(await readFile(join(claims, "104.json"), "utf8"));
-		await writeFile(
-			join(claims, "104.json"),
-			JSON.stringify({ ...claim, startComment: undefined, terminalComment: undefined }),
-		);
+		const lost = { ...claim, startComment: undefined, terminalComment: undefined };
+		await writeFile(join(claims, "104.json"), JSON.stringify(lost));
 	};
 	const listed = (app: object | null) =>
 		replies.map((request, index) => ({

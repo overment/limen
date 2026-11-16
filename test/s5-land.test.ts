@@ -80,10 +80,8 @@ test("another target, a group member, a staged target and a dirty file in the me
 	// A member of a group whose cabinet names it asks to land its own team's job: only the land rule stops it.
 	const record = jobDir(p, job.a);
 	await mkdir(join(p.root, ".limen/groups/g1"), { recursive: true });
-	await writeFile(
-		join(p.root, ".limen/groups/g1/run.json"),
-		JSON.stringify({ root: p.root, members: [{ id: job.a, team: "t1" }] }),
-	);
+	const run = { root: p.root, members: [{ id: job.a, team: "t1" }] };
+	await writeFile(join(p.root, ".limen/groups/g1/run.json"), JSON.stringify(run));
 	await Promise.all([writeFile(join(record, "group"), "g1\n"), writeFile(join(record, "team"), "t1\n")]);
 	refused(job.a, { LIMEN_GROUP_ID: "g1", LIMEN_TEAM_ID: "t1", LIMEN_JOB_ID: job.a, LIMEN_CONTEXT_ROOT: p.root });
 	await Promise.all([

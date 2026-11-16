@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { checkTickets, readTickets } from "../src/picture/tickets.ts";
+import { ticketPointers } from "../src/project/planning.ts";
 
 const tickets: Record<string, string> = {
 	"active/F780-place":
@@ -83,4 +84,10 @@ test("each ticket fault is reported at its own file and line with a fix, and the
 	assert.deepEqual(byId.get("f781")?.wrong, { problem: "This is wrong.", on: "2026-10-06" });
 	assert.deepEqual([byId.get("f781")?.needsAdam, byId.get("f783")?.title], [null, "Legacy ticket"]);
 	assert.deepEqual(byId.get("f785")?.needsAdam, { ask: "Keep the atlas?", on: "2026-10-05" });
+});
+
+test("a Ticket: pointer is a token that ends in .md without its quote marks; another word after Ticket: is prose", () => {
+	const task = 'Ticket: `spec/a/ticket.md`, Ticket: "spec/b.md". Ticket: the F1556 work. Ticket: spec/c/ticket.md';
+	const paths = ticketPointers(task).map(({ path }) => path);
+	assert.deepEqual(paths, ["spec/a/ticket.md", "spec/b.md", "spec/c/ticket.md"]);
 });

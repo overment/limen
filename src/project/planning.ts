@@ -48,12 +48,29 @@ export function inheritedPlanning(
 
 /** Return the absolute path of a readable planning file inside the canonical root. Reject `..` and symlink escapes before the read. */
 export async function privatePlanningFile(root: string, path: string): Promise<string> {
+	const file = await findPlanningFile(root, path);
+	if (!file) {
+		throw new Error(`private planning file ${path} is not in ${root}`);
+	}
+	return file;
+}
+
+/** The absolute path of a readable planning file inside `root`, or undefined when there is none; an escape throws. */
+async function findPlanningFile(root: string, path: string): Promise<string | undefined> {
 	const absolute = resolve(root, path);
 	if (path.split(/[\\/]/).includes("..") || !inside(resolve(root), absolute)) {
 		throw new Error(`private planning path must be inside canonical root: ${path}`);
 	}
 	const canonicalRoot = await realpath(root);
-	const file = await realpath(absolute);
+	const file = await realpath(absolute).catch((error: NodeJS.ErrnoException) => {
+		if (error.code === "ENOENT" || error.code === "ENOTDIR") {
+			return;
+		}
+		throw error;
+	});
+	if (!file) {
+		return;
+	}
 	if (!inside(canonicalRoot, file)) {
 		throw new Error(`private planning path escapes canonical root: ${path}`);
 	}
@@ -65,19 +82,40 @@ export async function privatePlanningFile(root: string, path: string): Promise<s
 	return absolute;
 }
 
-/** Read every `Ticket:` path, preserving order and excluding sentence punctuation. */
+/**
+ * Read every `Ticket:` pointer in order. A pointer is a token that ends in `.md` once the quote marks, backticks and
+ * sentence punctuation around it are removed; any other word after `Ticket:` is prose (`Ticket: the F1556 work`).
+ */
 export function ticketPointers(task: string): Array<{ path: string; pointer: string }> {
 	return [...task.matchAll(/\bTicket:\s+(\S+)/g)].flatMap(([pointer, token]) => {
-		const path = token?.replace(/[.,;:!?)\]'"`]+$/, "");
-		return path ? [{ path, pointer }] : [];
+		const path = token?.replace(/^[(['"`‘“]+/, "").replace(/[.,;:!?)\]'"`’”]+$/, "");
+		return path?.endsWith(".md") ? [{ path, pointer }] : [];
 	});
 }
 
-/** Check each `Ticket:` path in the task and replace it with its absolute path in the canonical root. */
-export async function privatePlanningTask(root: string, task: string): Promise<string> {
+/** The one line spawn and continue give when a ticket is in none of the places a job could read it. */
+export function missingTicket(path: string, places: readonly string[]): string {
+	return `Ticket: ${path} is not in ${[...new Set(places)].join(" or ")}; commit it on the spawning branch or land it first`;
+}
+
+/** A checkout other than the plant that spawns a job, and where the job reads a ticket found there for its whole life. */
+export type SpawningCheckout = { readonly root: string; readonly lasting: (path: string) => string | undefined };
+
+/**
+ * Check each `Ticket:` path in the task and replace it with an absolute path the job can read. A pointer resolves in
+ * the spawning checkout first, then in the plant; the escape checks apply to both. A ticket in the spawning checkout
+ * counts only where `lasting` gives it a path, so a missing one falls back to the plant.
+ */
+export async function privatePlanningTask(plant: string, task: string, checkout?: SpawningCheckout): Promise<string> {
 	let result = task;
 	for (const { pointer, path } of ticketPointers(task)) {
-		const absolute = await privatePlanningFile(root, path);
+		// An absolute pointer into the plant (a continuation carries one) is not looked for in the checkout.
+		const local = checkout && (!isAbsolute(path) || inside(resolve(checkout.root), path)) ? checkout : undefined;
+		const own = local && (await findPlanningFile(local.root, path));
+		const absolute = (own && local?.lasting(relative(local.root, own))) ?? (await findPlanningFile(plant, path));
+		if (!absolute) {
+			throw new Error(missingTicket(path, [checkout?.root ?? plant, plant]));
+		}
 		result = result.replace(pointer, pointer.replace(path, absolute));
 	}
 	return result;

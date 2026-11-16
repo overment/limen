@@ -91,16 +91,9 @@ for (const hosted of [false, true]) {
 	test(`${hosted ? "hosted" : "detached"} Pi teams keep common and private selections through workers, reviews and continuation`, async (context) => {
 		const f = await fixture(hosted);
 		context.after(f.cleanup);
-		const started = f.start(
-			"--extension",
-			f.common,
-			"--extension",
-			join(f.extensions, "alias.ts"),
-			"--team-extension",
-			`team-2=${f.privatePath}`,
-			"--team-extension",
-			`team-2=${f.common}`,
-		);
+		const common = ["--extension", f.common, "--extension", join(f.extensions, "alias.ts")];
+		const team2 = ["--team-extension", `team-2=${f.privatePath}`, "--team-extension", `team-2=${f.common}`];
+		const started = f.start(...common, ...team2);
 		assert.equal(started.status, 0, started.stderr);
 		const run = await readRun(f.root, lastLine(started.stdout));
 		assert.deepEqual({ ...run.teamExtensions }, { "team-1": [f.common], "team-2": [f.common, f.privatePath] });
@@ -109,11 +102,8 @@ for (const hosted of [false, true]) {
 			await f.checkJob(coordinator.id, expected);
 			const refused = f.launch(run, coordinator.team, "--extension", f.privatePath);
 			assert.match(`${refused.status} ${refused.stderr}`, /^1 .*recorded team extensions/s);
-			const child = f.launch(
-				run,
-				coordinator.team,
-				...(coordinator.team === "team-1" ? expected.flatMap((path) => ["--extension", path]) : []),
-			);
+			const flags = coordinator.team === "team-1" ? expected.flatMap((path) => ["--extension", path]) : [];
+			const child = f.launch(run, coordinator.team, ...flags);
 			assert.equal(child.status, 0, child.stderr);
 			const id = lastLine(child.stdout);
 			await f.checkJob(id, expected);
