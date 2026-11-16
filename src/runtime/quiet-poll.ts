@@ -2,7 +2,7 @@ import { type FSWatcher, watch } from "node:fs";
 
 // An idle runner backs off from the shortest to the longest pause; a change in the job folder ends a pause at once.
 export const QUIET_MIN_MS = 1_000;
-export const QUIET_MAX_MS = 8_000;
+export const QUIET_MAX_MS = 9_000;
 // The records the agent, `finish` and `limen stop` write when a hosted job's answer can change.
 const WAKE_FILES = new Set(["state", "session-ended", "stop-requested", "activity"]);
 
