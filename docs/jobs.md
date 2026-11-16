@@ -66,7 +66,9 @@ limen spawn --engine <engine> --provider <provider> --model <model> --thinking <
 # A Ticket: pointer is the token after Ticket: that ends in .md once quote marks, backticks and closing
 # punctuation are removed; any other word after Ticket: is prose. Spawn checks every pointer before a job record
 # exists: committed planning needs the ticket in the commit the job's worktree starts from; private planning looks
-# in the spawning checkout first, then in the plant. A pointer in neither gives one line:
+# for a relative pointer in the spawning checkout first, then in the plant, and for an absolute one only in the root
+# that holds it. continue looks in the parent's worktree (restored from its branch first when prune took it), then in
+# the plant. A pointer found nowhere gives one line that names only the places looked in:
 #   Ticket: <path> is not in <spawning checkout> or <plant>; commit it on the spawning branch or land it first
 
 # Inspect
