@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, writeSync } from "node:fs";
-import { mkdir, utimes, writeFile } from "node:fs/promises";
+import { mkdir, rename, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -37,15 +37,13 @@ const wakes = (dir: string, id: string) =>
 
 test("spawn returns before --prepare; prune keeps live, nested and starting work, drops and explains the rest", async () => {
 	// Spawn returns while its job's --prepare still waits on a FIFO.
-	const gate = join(p.parent, "prepare-gate"),
-		prepared = join(p.parent, "prepared");
+	const [gate = "", prepared = ""] = ["prepare-gate", "prepared"].map((name) => join(p.parent, name));
 	execFileSync("mkfifo", [gate]);
 	const half = spawnJob(p, "say half", ["--prepare", `pwd > ${prepared}; cat ${gate} > /dev/null`]);
 	await until(p.parent, () => existsSync(prepared) && readFileSync(prepared, "utf8").endsWith("\n"));
 	const halfTree = readFileSync(prepared, "utf8").trim();
-	const landed = spawnJob(p, "commit");
-	const unmerged = spawnJob(p, "commit");
-	assert.deepEqual([waitJob(p, landed), waitJob(p, unmerged)], ["done", "done"]);
+	const [landed = "", unmerged = "", picked = ""] = ["commit", "commit", "commit"].map((task) => spawnJob(p, task));
+	assert.equal([landed, unmerged, picked].map((id) => waitJob(p, id)).join(), "done,done,done");
 	const lost = spawnJob(p, "say lost", ["--prepare", 'rm -rf "$PWD"']);
 	assert.equal(waitJob(p, lost), "failed");
 	assert.ok(jobFile(p, lost, "log").includes(`failed: worktree ${jobFile(p, lost, "worktree")} `));
@@ -72,24 +70,33 @@ test("spawn returns before --prepare; prune keeps live, nested and starting work
 
 	const pruned = limen(p, ["prune"]);
 	assert.match(pruned.stdout, new RegExp(`pruned .*/${stale} \\(job ${stale}\\): its record never got a state`));
-	for (const dropped of [jobFile(p, landed, "worktree"), jobFile(p, unmerged, "worktree"), jobDir(p, stale)]) {
-		assert.ok(!existsSync(dropped), `prune kept ${dropped}`);
-	}
+	const dropped = [...[landed, unmerged].map((id) => jobFile(p, id, "worktree")), jobDir(p, stale)];
 	const others = [...[starting, gone].map((id) => join(halfTree, "..", id)), join(liveTree, "tmp/scratch")];
-	for (const kept of [liveTree, nestedTree, halfTree, jobDir(p, half), nestedDir, ...others]) {
-		assert.ok(existsSync(kept), `prune removed ${kept}`);
-	}
+	const kept = [liveTree, nestedTree, halfTree, jobDir(p, half), nestedDir, ...others];
+	const wrong = [...dropped.filter(existsSync), ...kept.filter((path) => !existsSync(path))];
+	assert.deepEqual(wrong, [], "prune kept a dropped path or removed a kept one");
 
 	await writeFile(gate, "go\n");
 	assert.equal(waitJob(p, half), "done");
 	await release(nestedDir);
 	assert.equal(waitJob(p, nested, { cwd: liveTree }), "done");
 
-	const landedBranch = jobFile(p, landed, "branch");
-	git(p.root, "merge", "-q", "--no-edit", landedBranch);
-	assert.equal(limen(p, ["prune", "--retire"]).status, 0);
-	assert.deepEqual([existsSync(jobDir(p, landed)), git(p.root, "branch", "--list", landedBranch)], [false, ""]);
-	assert.deepEqual([existsSync(jobDir(p, unmerged)), existsSync(jobDir(p, live))], [true, true]); // both stay
+	const [landedRef, pickedRef] = [jobFile(p, landed, "branch"), jobFile(p, picked, "branch")];
+	git(p.root, "merge", "-q", "--no-edit", landedRef);
+	git(p.root, "cherry-pick", pickedRef);
+	// The patch walk cannot read a blob: retire fails with Git's message instead of retiring nothing.
+	const blob = git(p.root, "diff-tree", "--no-commit-id", "-r", jobFile(p, unmerged, "branch")).split(" ")[3] ?? "";
+	const object = join(p.root, ".git/objects", blob.slice(0, 2), blob.slice(2));
+	await rename(object, `${object}.gone`);
+	const failed = limen(p, ["prune", "--retire"]);
+	await rename(`${object}.gone`, object);
+	assert.deepEqual([failed.status, failed.stderr.includes(`unable to read ${blob}`)], [1, true], failed.stderr);
+	// The dry run removes nothing: the real run after it retires and deletes exactly what it counted.
+	const dry = limen(p, ["prune", "--retire", "--dry-run"]).stdout;
+	const [, jobs, branches] = /retire (\d+) job records, delete (\d+) landed branches, keep 0 /.exec(dry) ?? [];
+	assert.equal(limen(p, ["prune", "--retire"]).stdout, `retired ${jobs} jobs\ndeleted ${branches} landed branches\n`);
+	const left = [landed, picked, unmerged, live].map((id) => existsSync(jobDir(p, id)));
+	assert.equal(`${left}|${git(p.root, "branch", "--list", landedRef, pickedRef)}`, "false,false,true,true|");
 	await release(jobDir(p, live));
 	assert.equal(waitJob(p, live), "done");
 });
@@ -118,11 +125,8 @@ test("a killed wrapper is reaped at once and a stopped job leaves no escaped chi
 	const coordinator = join(p.parent, "coordinator");
 	await mkdir(coordinator);
 	await writeFile(join(coordinator, "task.md"), "block\n");
-	const session = spawn(
-		join(p.bin, "pi"),
-		["--extension", WAKE, "--session-dir", join(coordinator, "session"), `@${join(coordinator, "task.md")}`],
-		{ cwd: p.root, env: { ...p.env, ...env }, stdio: "ignore" },
-	);
+	const args = ["--extension", WAKE, "--session-dir", join(coordinator, "session"), `@${join(coordinator, "task.md")}`];
+	const session = spawn(join(p.bin, "pi"), args, { cwd: p.root, env: { ...p.env, ...env }, stdio: "ignore" });
 	// A later job's wake orders the count: a duplicate for either earlier job would have arrived before it.
 	const last = spawnJob(p, "say last", [], { env });
 	assert.equal(waitJob(p, last), "done");
@@ -133,11 +137,9 @@ test("a killed wrapper is reaped at once and a stopped job leaves no escaped chi
 });
 
 test("seat registrations survive a dead-owner registry lock under contention", async () => {
-	const registry = join(p.parent, ".limen/projects"),
-		lock = `${registry}.lock`,
-		gate = join(p.parent, "registry-gate"),
-		ready = join(p.parent, "registry-ready"),
-		barrier = join(p.parent, "registry-barrier.mjs");
+	const [registry, lock] = [join(p.parent, ".limen/projects"), join(p.parent, ".limen/projects.lock")];
+	const [gate, ready] = [join(p.parent, "registry-gate"), join(p.parent, "registry-ready")];
+	const barrier = join(p.parent, "registry-barrier.mjs");
 	const projects = Array.from({ length: 40 }, (_, index) => join(p.parent, `seat-${index}`));
 	await Promise.all([...projects, ready].map((dir) => mkdir(dir)));
 	await writeFile(registry, `${p.root}\n${join(p.parent, "gone-one")}\n${join(p.parent, "gone-two")}\n`);
@@ -176,10 +178,8 @@ syncBuiltinESMExports();
 		...Array.from({ length: 8 }, () => start(p, ["sweep"], { env })),
 	];
 	// A child that fails before its first registry touch never reaches the barrier; count it so the wait still ends.
-	await until(
-		ready,
-		() => readdirSync(ready).length + children.filter(({ child }) => child.exitCode !== null).length >= children.length,
-	);
+	const arrived = () => readdirSync(ready).length + children.filter(({ child }) => child.exitCode !== null).length;
+	await until(ready, () => arrived() >= children.length);
 	writeSync(hold, "x".repeat(children.length));
 	const results = await Promise.all(children.map((child) => child.done));
 	closeSync(hold);

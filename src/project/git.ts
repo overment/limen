@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, relative, resolve } from "node:path";
 export type GitWorktree = {
@@ -6,6 +6,8 @@ export type GitWorktree = {
 	readonly branch?: string;
 	readonly detached: boolean;
 	readonly locked?: boolean;
+	/** Git would drop this entry on `git worktree prune`: its folder is gone. */
+	readonly prunable?: boolean;
 };
 type GitResult = { readonly stdout: string; readonly stderr: string; readonly status: number };
 export function repoRoot(cwd: string): string {
@@ -68,11 +70,12 @@ export function branchExists(cwd: string, branch: string): boolean {
 	return git(cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).status === 0;
 }
 /**
- * Branches with commits not in HEAD by ancestry or patch-id (`git cherry` semantics), in four Git
+ * Branches with commits not in HEAD by ancestry or patch-id (`git cherry` semantics), in five Git
  * processes per repository however many branches. Missing branches are absent: nothing to land.
  * Upstream patches are read from HEAD since the oldest unlanded commit; a cherry-pick is committed later.
+ * Any Git failure rejects with Git's message.
  */
-export function unlandedBranches(cwd: string, branches: Iterable<string>): ReadonlySet<string> {
+export async function unlandedBranches(cwd: string, branches: Iterable<string>): Promise<ReadonlySet<string>> {
 	const wanted = new Set(branches);
 	const tips = new Map<string, string[]>();
 	for (const line of requireGit(cwd, ["for-each-ref", "--format=%(objectname) %(refname)", "refs/heads"]).stdout.split(
@@ -101,23 +104,14 @@ export function unlandedBranches(cwd: string, branches: Iterable<string>): Reado
 		return new Set();
 	}
 	const oneDay = 86_400; // seconds of slack before the oldest unlanded commit
-	const patches = requireGit(
-		cwd,
-		[
-			"log",
-			"-p",
-			"--no-merges",
-			"--no-color",
-			"--no-ext-diff",
-			"--format=commit %H",
-			`--since=${oldest - oneDay}`,
-			"--stdin",
-		],
-		`${input}HEAD\n`,
-	).stdout;
-	const seen = new Set(patches.match(/^commit [0-9a-f]+$/gm)?.map((line) => line.slice("commit ".length)));
+	const walk = ["log", "--no-merges", `--since=${oldest - oneDay}`, "--stdin"];
+	const seen = new Set(
+		requireGit(cwd, [...walk, "--format=%H"], `${input}HEAD\n`)
+			.stdout.split("\n")
+			.filter(Boolean),
+	);
 	const patchIds = new Map<string, string>();
-	for (const line of requireGit(cwd, ["patch-id", "--stable"], patches).stdout.split("\n")) {
+	for (const line of (await patchIdLines(cwd, walk, `${input}HEAD\n`)).split("\n")) {
 		const [patch, oid] = line.split(" ");
 		if (patch && oid) {
 			patchIds.set(oid, patch);
@@ -133,6 +127,46 @@ export function unlandedBranches(cwd: string, branches: Iterable<string>): Reado
 		}
 	}
 	return unlanded;
+}
+/**
+ * `git <walk> -p | git patch-id --stable`: the log writes straight into patch-id's stdin, so the patch text, which can
+ * pass Node's string limit on a large plant, never enters Node. Returns patch-id's lines.
+ */
+async function patchIdLines(cwd: string, walk: readonly string[], input: string): Promise<string> {
+	const options = { cwd: resolve(cwd) };
+	const ids = spawn(gitBin || "git", ["patch-id", "--stable"], options);
+	const patches = [...walk, "-p", "--no-color", "--no-ext-diff", "--format=commit %H"];
+	const log = spawn(gitBin || "git", patches, { ...options, stdio: ["pipe", ids.stdin, "pipe"] });
+	// The log holds the pipe's write end now; Node closes its copy, so patch-id reads to the log's end.
+	ids.stdin.destroy();
+	log.stdin.on("error", () => {}).end(input); // a log that dies early reports through its exit
+	const [patched, logged] = await Promise.allSettled([exited(ids, "patch-id"), exited(log, "log")]);
+	// A dead patch-id kills the log by SIGPIPE, so patch-id's own failure is the cause.
+	for (const end of [patched, logged]) {
+		if (end.status === "rejected") {
+			throw end.reason;
+		}
+	}
+	return patched.status === "fulfilled" ? patched.value : "";
+}
+/** The child's stdout once it exits 0; Git's message when it does not start, exits non-zero or dies by a signal. */
+function exited(child: ChildProcess, name: string): Promise<string> {
+	return new Promise((done, fail) => {
+		let stdout = "";
+		let stderr = "";
+		child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
+			stdout += chunk;
+		});
+		child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+			stderr += chunk;
+		});
+		child.on("error", fail);
+		child.on("close", (code, signal) =>
+			code === 0
+				? done(stdout)
+				: fail(new Error(stderr.trim() || `git ${name} ${signal ? `died by ${signal}` : `exited ${code}`}`)),
+		);
+	});
 }
 type CommitGraph = Map<string, { readonly parents: readonly string[]; readonly merge: boolean }>;
 /** Walks the tip's unlanded commits; false at the first non-merge commit whose patch HEAD does not hold. */
@@ -177,14 +211,22 @@ export function listWorktrees(cwd: string): readonly GitWorktree[] {
 	let branch: string | undefined;
 	let detached = false;
 	let locked = false;
+	let prunable = false;
 	const finish = () => {
 		if (path) {
-			worktrees.push({ path, detached, ...(branch ? { branch } : {}), ...(locked ? { locked } : {}) });
+			worktrees.push({
+				path,
+				detached,
+				...(branch ? { branch } : {}),
+				...(locked ? { locked } : {}),
+				...(prunable ? { prunable } : {}),
+			});
 		}
 		path = undefined;
 		branch = undefined;
 		detached = false;
 		locked = false;
+		prunable = false;
 	};
 	for (const field of fields) {
 		if (field.startsWith("worktree ")) {
@@ -196,6 +238,8 @@ export function listWorktrees(cwd: string): readonly GitWorktree[] {
 			detached = true;
 		} else if (field === "locked" || field.startsWith("locked ")) {
 			locked = true;
+		} else if (field === "prunable" || field.startsWith("prunable ")) {
+			prunable = true;
 		}
 	}
 	finish();

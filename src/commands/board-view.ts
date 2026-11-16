@@ -48,14 +48,14 @@ export async function boardCommand(args: readonly string[], cwd: string): Promis
 	if (rules.length) {
 		console.log(["## RULES (seat-wide, from limen rule; not in spec/build.md)", ...rules, ""].join("\n"));
 	}
-	console.log(withJobs(board, await readJobs(root)).trimEnd());
+	console.log((await withJobs(board, await readJobs(root))).trimEnd());
 	if (text !== undefined && board !== text) {
 		console.log("\nspec/build.md is behind the lanes; limen board --write rewrites NOW and PROVEN.");
 	}
 }
 
 /** Puts each active ticket's jobs under its NOW line, and lists running jobs that name no active ticket. */
-function withJobs(board: string, jobs: readonly BoardJob[]): string {
+async function withJobs(board: string, jobs: readonly BoardJob[]): Promise<string> {
 	const now = Date.now();
 	const lines = board.split("\n");
 	const start = lines.indexOf("## NOW");
@@ -63,7 +63,9 @@ function withJobs(board: string, jobs: readonly BoardJob[]): string {
 	const end = next < 0 ? lines.length : next;
 	const codes = lines.slice(start, end).flatMap((line) => /^- `(F\d+)-/.exec(line)?.[1] ?? []);
 	const shown = new Map(codes.map((code) => [code, ticketJobs(jobs.filter((job) => job.features.has(code)))]));
-	const landed = landedJobs([...shown.values()].flatMap((show) => (show.last?.state === "done" ? [show.last] : [])));
+	const landed = await landedJobs(
+		[...shown.values()].flatMap((show) => (show.last?.state === "done" ? [show.last] : [])),
+	);
 	const section = lines.slice(start, end).flatMap((line) => {
 		const code = /^- `(F\d+)-/.exec(line)?.[1] ?? "";
 		const show = shown.get(code);
@@ -109,11 +111,11 @@ function ticketJobs(jobs: readonly BoardJob[]): { readonly running: readonly Boa
 }
 
 /** IDs of done jobs whose branch is in HEAD by ancestry or patch, or is gone. */
-function landedJobs(done: readonly BoardJob[]): ReadonlySet<string> {
+async function landedJobs(done: readonly BoardJob[]): Promise<ReadonlySet<string>> {
 	const landed = new Set<string>();
 	for (const repository of new Set(done.map((job) => job.repository))) {
 		const own = done.filter((job) => job.repository === repository && job.branch);
-		const unlanded = unlandedBranches(
+		const unlanded = await unlandedBranches(
 			repository,
 			own.map((job) => job.branch),
 		);

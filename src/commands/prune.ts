@@ -38,25 +38,28 @@ export async function pruneCommand(args: readonly string[], cwd: string): Promis
 		);
 		return;
 	}
-	const { ids, branches } = await retireFinishedJobs(limenRoot(cwd), dryRun);
-	if (dryRun && ids.length) {
-		console.log(ids.map((id) => `would retire ${id}`).join("\n"));
-	} else {
+	const { ids, branches, held } = await retireFinishedJobs(limenRoot(cwd), dryRun);
+	const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+	if (dryRun) {
+		for (const id of ids) {
+			console.log(`would retire ${id}`);
+		}
 		console.log(
-			ids.length === 0 ? "no finished jobs to retire" : `retired ${ids.length} job${ids.length === 1 ? "" : "s"}`,
+			`would retire ${plural(ids.length, "job record", "job records")}, delete ${plural(branches, "landed branch", "landed branches")}, keep ${plural(held, "branch", "branches")} a worktree holds`,
 		);
+		return;
 	}
+	console.log(ids.length === 0 ? "no finished jobs to retire" : `retired ${plural(ids.length, "job", "jobs")}`);
 	if (branches) {
-		console.log(`deleted ${branches} landed branch${branches === 1 ? "" : "es"}`);
+		console.log(`deleted ${plural(branches, "landed branch", "landed branches")}`);
 	}
 }
 
 async function retireFinishedJobs(
 	root: string,
 	dryRun: boolean,
-): Promise<{ readonly ids: readonly string[]; readonly branches: number }> {
+): Promise<{ readonly ids: readonly string[]; readonly branches: number; readonly held: number }> {
 	const jobsRoot = `${root}/.limen/jobs`,
-		retired: { id: string; repository: string; branch: string }[] = [],
 		finished: { id: string; repository: string; branch: string }[] = [],
 		repositories = new Map<string, string>();
 	for (const id of (await jobIds(jobsRoot)).sort()) {
@@ -80,36 +83,32 @@ async function retireFinishedJobs(
 			finished.push({ id, repository, branch });
 		} catch {}
 	}
-	const unlanded = new Map<string, ReadonlySet<string> | undefined>();
+	// A failed landed check throws: retiring nothing must not read as nothing to retire.
+	const unlanded = new Map<string, ReadonlySet<string>>();
 	for (const repository of new Set(finished.map((job) => job.repository))) {
-		try {
-			unlanded.set(
+		const own = finished.filter((job) => job.repository === repository && job.branch);
+		unlanded.set(
+			repository,
+			await unlandedBranches(
 				repository,
-				unlandedBranches(
-					repository,
-					finished.filter((job) => job.repository === repository && job.branch).map((job) => job.branch),
-				),
-			);
-		} catch {
-			unlanded.set(repository, undefined);
-		}
+				own.map((job) => job.branch),
+			),
+		);
 	}
-	for (const job of finished) {
-		const pending = unlanded.get(job.repository);
-		if (pending && !pending.has(job.branch)) {
-			retired.push(job);
-		}
-	}
-	if (dryRun) {
-		return { ids: retired.map((job) => job.id), branches: 0 };
-	}
+	const retired = finished.filter((job) => !unlanded.get(job.repository)?.has(job.branch));
 	// Branches go before records: a record names the finished worktree that may still hold its branch.
 	const landed = new Map(retired.filter((job) => job.branch).map((job) => [`${job.repository}\0${job.branch}`, job]));
-	const deleted = (await deleteLandedBranches(root, [...landed.values()])).filter((result) => !result.kept).length;
-	for (const { id } of retired) {
-		await rm(`${jobsRoot}/${id}`, { recursive: true, force: true });
+	const results = await deleteLandedBranches(root, [...landed.values()], dryRun);
+	if (!dryRun) {
+		for (const { id } of retired) {
+			await rm(`${jobsRoot}/${id}`, { recursive: true, force: true });
+		}
 	}
-	return { ids: retired.map((job) => job.id), branches: deleted };
+	return {
+		ids: retired.map((job) => job.id),
+		branches: results.filter((result) => !result.kept).length,
+		held: results.filter((result) => result.checkout).length,
+	};
 }
 
 /** One path that prune removed: the job that recorded it, when one did, and why no job kept it. */
@@ -160,26 +159,30 @@ async function jobKeeps(jobDir: string, state: string): Promise<boolean> {
 }
 type LandedBranch = { readonly repository: string; readonly branch: string };
 type BranchUse = { busy?: string; worktrees: Set<string> };
+type BranchDecision = { readonly branch: string; readonly kept?: string; readonly checkout?: string };
 /**
  * Deletes each landed `limen/*` branch and the finished worktree that holds it, since Git keeps a checked-out branch.
  * The caller has proven every branch landed. A branch stays while a job that names it keeps it, or while a checkout no
- * job recorded holds it. Decides under the worktree lock, as prune does. Returns why each kept branch stays.
+ * job recorded holds it. Decides under the worktree lock, as prune does. Returns why each kept branch stays, and the
+ * checkout that holds it. A dry run decides the same without the lock and changes nothing.
  */
 export async function deleteLandedBranches(
 	root: string,
 	landed: readonly LandedBranch[],
-): Promise<{ readonly branch: string; readonly kept?: string }[]> {
+	dryRun = false,
+): Promise<BranchDecision[]> {
 	const jobsRoot = `${root}/.limen/jobs`;
 	const trashRoots = new Set<string>();
-	const results = await worktreeLock(jobsRoot, async () => {
+	const decide = async () => {
 		const uses = await branchUses(jobsRoot);
 		const checkouts = new Map<string, readonly GitWorktree[]>();
-		const decided: { branch: string; kept?: string }[] = [];
+		const decided: BranchDecision[] = [];
 		for (const target of landed) {
-			decided.push(await deleteLandedBranch(target, uses.get(target.branch), checkouts, trashRoots));
+			decided.push(await deleteLandedBranch(target, uses.get(target.branch), checkouts, trashRoots, dryRun));
 		}
 		return decided;
-	});
+	};
+	const results = dryRun ? await decide() : await worktreeLock(jobsRoot, decide);
 	for (const trashRoot of trashRoots) {
 		await emptyTrash(trashRoot);
 	}
@@ -191,18 +194,28 @@ async function deleteLandedBranch(
 	use: BranchUse | undefined,
 	checkouts: Map<string, readonly GitWorktree[]>,
 	trashRoots: Set<string>,
-): Promise<{ branch: string; kept?: string }> {
+	dryRun: boolean,
+): Promise<BranchDecision> {
 	if (!branch.startsWith("limen/") || use?.busy || !branchExists(repository, branch)) {
 		return { branch, kept: use?.busy ? `job ${use.busy} still uses it` : "not a present limen/ branch" };
 	}
 	if (!checkouts.has(repository)) {
-		pruneWorktrees(repository);
-		checkouts.set(repository, listWorktrees(repository));
+		if (!dryRun) {
+			pruneWorktrees(repository);
+		}
+		// A dry run does not prune, so it skips the entries a prune would drop.
+		checkouts.set(
+			repository,
+			listWorktrees(repository).filter((worktree) => !worktree.prunable),
+		);
 	}
 	const holder = checkouts.get(repository)?.find((worktree) => worktree.branch === branch);
 	const path = holder ? await resolved(holder.path) : undefined;
-	if (holder?.locked || (path && !use?.worktrees.has(path))) {
-		return { branch, kept: `it is checked out at ${path}${holder?.locked ? ", which is locked" : ""}` };
+	if (path && (holder?.locked || !use?.worktrees.has(path))) {
+		return { branch, kept: `it is checked out at ${path}${holder?.locked ? ", which is locked" : ""}`, checkout: path };
+	}
+	if (dryRun) {
+		return { branch };
 	}
 	try {
 		if (path) {

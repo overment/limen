@@ -402,17 +402,17 @@ export default function limenWake(pi: PiApi): void {
 		}
 	};
 	// Lands and closes happen in Git and spec/, outside the jobs directory: refresh when a job leaves the running set, after each coordinator turn, and on the cache timer.
-	const finishedNow = (jobs: string, running: readonly string[]): readonly FinishedJob[] => {
+	const finishedNow = async (jobs: string, running: readonly string[]): Promise<readonly FinishedJob[]> => {
 		const key = running.join("\n");
 		if (finishedCache && finishedCache.key === key && Date.now() < finishedCache.until) {
 			return finishedCache.jobs;
 		}
-		const found = finishedJobs(jobs, process.env.HERDR_TAB_ID?.trim(), sessionId);
+		const found = await finishedJobs(jobs, process.env.HERDR_TAB_ID?.trim(), sessionId);
 		finishedCache = { key, until: Date.now() + CACHE_REFRESH_MS, jobs: found };
 		return found;
 	};
 	const updateStatus = async (jobs: string, running: readonly string[], generation: number) => {
-		const finished = finishedNow(jobs, running);
+		const finished = await finishedNow(jobs, running);
 		const next = await jobDisplay(jobs, sessionId, running, finished);
 		if (!active || generation !== sessionGeneration) {
 			return;
@@ -1185,7 +1185,7 @@ async function jobDisplay(
 	};
 }
 /** Finished jobs this coordinator still answers for: terminal, spawned from its tab or watched by its session, not landed, and not closed. */
-function finishedJobs(jobs: string, tab: string | undefined, session: string): FinishedJob[] {
+async function finishedJobs(jobs: string, tab: string | undefined, session: string): Promise<FinishedJob[]> {
 	const root = dirname(dirname(jobs));
 	// `limen close` and this line share one rule: a job leaves once every feature it names is done, dropped or archived.
 	const closed = closedFeatures(root);
@@ -1223,7 +1223,7 @@ function finishedJobs(jobs: string, tab: string | undefined, session: string): F
 		({ repo }) => repo,
 	)) {
 		try {
-			const unlanded = unlandedBranches(
+			const unlanded = await unlandedBranches(
 				repo ? join(root, repo) : root,
 				group.map(({ branch }) => branch),
 			);
