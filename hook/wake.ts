@@ -23,6 +23,7 @@ import {
 import { resendQueuedPings } from "../src/integrations/webhook-queue.ts";
 import { closedFeatures, closedJobFeatures, derivePulse, isTerminal, type Pulse, SESSION_ID } from "../src/job/job.ts";
 import { openChecks } from "../src/job/task-note.ts";
+import { noteKind } from "../src/job/view.ts";
 import {
 	CLAIM_STALE_MS,
 	claimDelivery,
@@ -549,8 +550,7 @@ export default function limenWake(pi: PiApi): void {
 		}
 		return routed;
 	};
-	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: split pending: wake advisory delivery
-	// biome-ignore lint/complexity/noExcessiveLinesPerFunction: same split as the line above
+	// biome-ignore lint/complexity/noExcessiveLinesPerFunction: split pending: wake advisory delivery
 	const sendAdvisory = (jobs: string, id: string): boolean => {
 		if (!session) {
 			return false;
@@ -576,13 +576,7 @@ export default function limenWake(pi: PiApi): void {
 		if (deliveryExists(job, slot)) {
 			return false;
 		}
-		const kind = uncertainty
-			? "ownership observation unavailable"
-			: advisory.startsWith("blocked")
-				? "blocked"
-				: advisory.startsWith("errored:")
-					? "errored"
-					: "idle";
+		const kind = uncertainty ? "ownership observation unavailable" : noteKind(advisory);
 		const blocked = () => {
 			try {
 				session?.ui.notify(
@@ -619,9 +613,13 @@ export default function limenWake(pi: PiApi): void {
 				!existsSync(join(job, "notify", "delivered", `${family}._fallback`))
 			);
 		};
-		const message = uncertainty
-			? `Limen job ${JSON.stringify(label)} (${id}) on branch ${branch}: ${advisory}. The job was running at dispatch. Inspect the saved observation; do not infer a timeout or stop authority from it.`
-			: advisoryWake(job, label, id, branch, repo, advisory);
+		let message = advisoryWake(job, label, id, branch, repo, advisory);
+		if (uncertainty) {
+			message = `Limen job ${JSON.stringify(label)} (${id}) on branch ${branch}: ${advisory}. The job was running at dispatch. Inspect the saved observation; do not infer a timeout or stop authority from it.`;
+		} else if (kind === "silent") {
+			// One line: a silence is news, not a report. The job runs on.
+			message = `Limen job ${JSON.stringify(label)} (${id}) on branch ${branch}: ${advisory}.`;
+		}
 		const routed = claimDelivery(
 			job,
 			slot,

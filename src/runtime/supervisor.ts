@@ -16,6 +16,7 @@ import {
 } from "../integrations/herdr.ts";
 import { jobMembership, ownsLiveChildren } from "../job/group-cabinet.ts";
 import { syncLifecycle } from "../job/group-events.ts";
+import { formatDuration } from "../job/job.ts";
 import {
 	appendLimenLog,
 	atomicWrite,
@@ -50,6 +51,7 @@ const PACKAGE_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const HOSTED_UNKNOWN_SAMPLES = 5;
 const DEFAULT_HOSTED_START_MS = 5_000;
 export const DEFAULT_HOSTED_IDLE_MS = 60_000;
+export const DEFAULT_HOSTED_SILENT_MS = 10 * 60_000;
 export const DEFAULT_STALL_RERING_MS = 15 * 60_000;
 // The pane label of a published stall is sent again when its text changes, and at least this often.
 const STALL_REPORT_REFRESH_MS = 60_000;
@@ -61,10 +63,16 @@ export type HostedIdleWatch = {
 	shown?: { readonly duration: string; readonly pane: string; readonly at: number };
 	/** The clean or dirty answer for the job's worktree; a cache that runs Git only after a change. */
 	tree?: WorktreeCache;
+	/** The job log's mtime when this supervisor published a silent model call; a later write means output again. */
+	silentLogAt?: number;
 };
 function hostedIdleMs(): number {
 	const raw = Number(process.env.LIMEN_HOSTED_IDLE_MS);
 	return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_HOSTED_IDLE_MS;
+}
+function hostedSilentMs(): number {
+	const raw = Number(process.env.LIMEN_HOSTED_SILENT_MS);
+	return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_HOSTED_SILENT_MS;
 }
 function stallReringMs(): number {
 	const raw = Number(process.env.LIMEN_STALL_RERING_MS);
@@ -228,6 +236,7 @@ async function sampleHostedAgent(
 			await finishHostedJob(jobDir, reason);
 			return;
 		}
+		await noteHostedSilence(jobDir, activity, watch.idle);
 		const settled =
 			!changed && status === previous && watch.missingStreak + watch.unknownStreak === 0 && waker.watching();
 		previous = status;
@@ -520,6 +529,33 @@ export async function noteHostedIdle(
 		await publishHostedStall(jobDir, watch, stallLine(errored, stop, status, count, duration));
 	}
 	await ringHostedStall(jobDir, watch, now, duration);
+}
+/**
+ * One advisory per silence: the model call of a hosted job (activity `think`) wrote nothing to the job log for the
+ * silent limit. `limen jobs` shows the same silence. The advisory goes when the log moves again or the call ends.
+ */
+async function noteHostedSilence(jobDir: string, activity: string, watch: HostedIdleWatch): Promise<void> {
+	const advisory = await textFile(`${jobDir}/advisory`);
+	const logAt = await stat(`${jobDir}/log`).then(
+		(value) => value.mtimeMs,
+		() => Date.now(),
+	);
+	if (advisory.startsWith("silent")) {
+		// A recovered supervisor takes a standing silence as it finds it.
+		watch.silentLogAt ??= logAt;
+		if (activity !== "think" || logAt !== watch.silentLogAt) {
+			delete watch.silentLogAt;
+			await clearHostedAdvisory(jobDir);
+		}
+		return;
+	}
+	if (advisory || activity !== "think" || Date.now() - logAt < hostedSilentMs()) {
+		return;
+	}
+	const line = `silent ${formatDuration(Date.now() - logAt)}: the model call gave no output, session still open`;
+	await atomicWrite(`${jobDir}/advisory`, `${line}\n`);
+	await appendLimenLog(jobDir, `advisory: ${line}`);
+	watch.silentLogAt = (await stat(`${jobDir}/log`)).mtimeMs;
 }
 function treeState(watch: HostedIdleWatch, tree: string): "clean" | "dirty" | "none" {
 	return watch.tree ? watch.tree.read(tree) : worktreeState(tree);

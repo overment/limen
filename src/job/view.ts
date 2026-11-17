@@ -90,8 +90,8 @@ export function tallyStates(states: readonly string[]): StateTally {
 	return tally;
 }
 /** Hosted stall notes start with their kind; every other running note is an ownership observation. */
-export function noteKind(note: string): "blocked" | "errored" | "idle" | "ownership" {
-	for (const kind of ["blocked", "errored", "idle"] as const) {
+export function noteKind(note: string): "blocked" | "errored" | "idle" | "silent" | "ownership" {
+	for (const kind of ["blocked", "errored", "idle", "silent"] as const) {
 		if (note.startsWith(kind)) {
 			return kind;
 		}
