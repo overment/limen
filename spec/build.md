@@ -35,7 +35,6 @@
 
 - `F972-one-list-holds-every-open-question-for-the-owner` (🟠 ACTIVE): One list holds every open question for the owner
 - `F970-a-job-is-done-only-when-its-agent-called-finish-and-a-finished-job-never-starts-again` (🟠 ACTIVE): A job is done only when its agent called finish, and a finished job never starts again
-- `F969-a-steer-counts-as-delivered-only-when-the-agent-s-session-holds-it` (🟠 ACTIVE): A steer counts as delivered only when the agent's session holds it
 - `F957-first-principles-cut-of-limen-architecture-new-graph-marks-unvaluable-parts` (🟠 ACTIVE): First-principles cut of Limen architecture; the original graph marks unvaluable parts
 - `F954-a-private-assessment-combines-verified-collaboration-counts-from-both-session-stores` (🟠 ACTIVE): A private assessment combines verified collaboration counts from both session stores
 - `F952-agents-learn-adam-s-principles-from-work-and-decisions` (🟠 ACTIVE): Agents learn Adam’s principles from work and decisions; needs Adam since 2026-10-25: Answer choices 1 to 4 at the end of ~/Downloads/limen-learning-system.html (revision 3) before a pilot; no implementation or pilot is authorized.
@@ -69,6 +68,7 @@
 <!-- Generated from spec/features/done/ by limen land, limen ticket done and limen board --write. Edit the tickets, not these lines. -->
 
 - `F971-a-land-closes-only-the-tickets-its-job-names-and-no-job-runs-in-a-folder-limen-did-not-make` (🟢 PROVEN): A land closes only the tickets its job names, and no job runs in a folder Limen did not make; landed 2026-11-17
+- `F969-a-steer-counts-as-delivered-only-when-the-agent-s-session-holds-it` (🟢 PROVEN): A steer counts as delivered only when the agent's session holds it; landed 2026-11-17
 - `F968-an-idle-limen-job-starts-almost-no-processes` (🟢 PROVEN): An idle Limen job starts almost no processes; landed 2026-11-16
 - `F967-the-first-prompt-of-a-job-names-the-form-of-proof-that-the-finish-check-accepts` (🟢 PROVEN): The first prompt of a job names the form of proof that the finish check accepts; landed 2026-11-16
 - `F966-a-ticket-pointer-is-a-path-that-limen-finds-in-the-spawning-checkout-or-the-plant` (🟢 PROVEN): A Ticket pointer is a path that limen finds in the spawning checkout or the plant; landed 2026-11-16
@@ -77,8 +77,7 @@
 - `F963-every-limen-agent-may-log-a-real-complaint-about-the-system-to-spec-complain-md-before-it-ends` (🟢 PROVEN): Every Limen agent may log a real complaint about the system to spec/complain.md before it ends; landed 2026-11-15
 - `F962-limen-starts-every-job-on-pi-with-opus-5-5-at-high-and-refuses-omp` (🟢 PROVEN): Limen starts every job on Pi with Opus 5.5 at high and refuses OMP; landed 2026-11-10
 - `F960-plants-that-share-a-ticket-number-series-never-hand-out-the-same-number-and-an-archived-number-never-comes-back` (🟢 PROVEN): Plants that share a ticket-number series never hand out the same number, and an archived number never comes back; landed 2026-10-31
-- `F956-one-switch-marks-what-limen-added-in-herdr-and-on-the-map` (🟢 PROVEN): One switch marks what Limen added in Herdr and on the map; landed 2026-10-25
-- 2026-11: 8 landed. spec/features/done/2026-11/
+- 2026-11: 9 landed. spec/features/done/2026-11/
 - 2026-10: 59 landed. spec/features/done/2026-10/
 - 2026-09: 70 landed. spec/features/done/2026-09/
 - 2026-08: 43 landed. spec/features/done/2026-08/

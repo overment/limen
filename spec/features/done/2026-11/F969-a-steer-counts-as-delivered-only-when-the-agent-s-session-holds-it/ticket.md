@@ -3,6 +3,7 @@ touches:
   - limen.sessions
   - limen.commands
 opened: 2026-11-17
+landed: 2026-11-17
 ---
 
 # F969 · A steer counts as delivered only when the agent's session holds it
