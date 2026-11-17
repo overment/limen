@@ -33,6 +33,14 @@ export function isFailedStopReason(reason: string): boolean {
 }
 export const requestedTerminal = (reason: string): "done" | "stopped" =>
 	reason.startsWith("done:") ? "done" : "stopped";
+/**
+ * A clean end is `done` only with the finish receipt: `session-ended`, which only the `finish` tool writes. Any other
+ * clean end (an exit, a lost engine, an idle close) is `ended`. A group member is the exception: nobody types into it,
+ * so its round ends with its turn, and its group reads the result.
+ */
+export async function cleanEnd(jobDir: string): Promise<"done" | "ended"> {
+	return (await textFile(`${jobDir}/session-ended`)) || (await textFile(`${jobDir}/group`)) ? "done" : "ended";
+}
 export async function finalizeJob(
 	jobDir: string,
 	state: TerminalState,

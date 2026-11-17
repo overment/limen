@@ -55,7 +55,7 @@ limen open <id|suffix|label>
 
 - `Running`
 - `Candidates to inspect` (finished jobs with commits that are not landed)
-- `Needs a decision` (failed or stopped jobs with commits that are not landed)
+- `Needs a decision` (failed, stopped or ended jobs with commits that are not landed)
 - coordinator tabs
 
 Open groups replace individual member candidates with one line: `group <feature>: N member branches; the lead decides (limen group status <id>)`. Closed groups leave the inbox. Work outside groups keeps its ordinary candidate or decision row.

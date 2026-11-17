@@ -62,7 +62,7 @@ await writeFile(join(p.root, ".limen/finish-webhook.env"), routed);
 test("a done job pings only its author's target, with open checks and its whole final message in the handoff and wait", async () => {
 	const message = FINAL.text.repeat(20).replaceAll("Note check:", "Report:"); // past Linux's 128 KiB env-value limit
 	const task = join(p.parent, "long-task");
-	await writeFile(task, `Ticket: ${alice}\ncommit\nfinish\nfinish ${message.replaceAll("\n", "\\n")}`);
+	await writeFile(task, `Ticket: ${alice}\ncommit\nfinish ${message.replaceAll("\n", "\\n")}`);
 	const id = run(["spawn", "--label", "S7 alice", "--task-file", task]);
 	ids.push(id);
 	assert.equal(wait(id), "done");
@@ -80,7 +80,7 @@ test("a continuation from a subdirectory keeps the parent's config and author ro
 	const parent = ids[1] ?? "";
 	const id = run(["continue", parent, "say continued"], join(p.root, "spec"));
 	ids.push(id);
-	assert.equal(wait(id), "done");
+	assert.equal(wait(id), "ended");
 	await settled(id);
 	const urls = payloads().flatMap((ping) => (ping.body.jobId === id ? [ping.url] : []));
 	assert.deepEqual(urls, [URLS[0]]);
@@ -97,7 +97,7 @@ test("a failed job's ping reaches each target until it answers for good, and nev
 		{ match: "/busy", status: 503, upTo: 2, body: { error: "busy" } },
 		{ match: "/gone", status: 401, body: { error: `no automation for s7-secret-one at ${urls[2]}` } },
 	]);
-	const id = spawn(`Ticket: ${bob}\nfinish\nfinish ${FINAL.line}\nfail 3`, "S7 bob");
+	const id = spawn(`Ticket: ${bob}\nfinish ${FINAL.line}\nfail 3`, "S7 bob");
 	assert.equal(wait(id), "failed");
 	await settled(id);
 	const ping = payloads().find((sent) => sent.body.jobId === id)?.body;
@@ -131,7 +131,7 @@ test("a ping whose deliverer was killed mid-send goes out with the next limen co
 	await writeFile(join(p.root, ".limen/finish-webhook.env"), config);
 	await respond(p, [{ match: "/later", delayMs: 5_000, upTo: 1, body: {} }]);
 	const id = spawn("commit", "S7 crashed");
-	assert.equal(wait(id), "done");
+	assert.equal(wait(id), "ended");
 	await until(p.parent, () => requests(p).some((request) => request.url === url));
 	process.kill(Number(jobFile(p, id, "finish-webhook-lease")), "SIGKILL");
 	run(["jobs"]);
@@ -143,7 +143,7 @@ test("a ping whose deliverer was killed mid-send goes out with the next limen co
 });
 
 test("no secret or target URL leaves the request header, and nothing names the quiet job", () => {
-	assert.deepEqual([wait(quiet), requests(p).length], ["done", 12]);
+	assert.deepEqual([wait(quiet), requests(p).length], ["ended", 12]);
 	const sealed = (request: ReturnType<typeof requests>[number]) =>
 		request.url.startsWith("https://hooks.s7.test/") && SECRETS.includes(request.headers.authorization ?? "");
 	assert.ok(requests(p).every(sealed) && payloads().every((ping) => ping.body.jobId !== quiet));

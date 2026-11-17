@@ -119,7 +119,7 @@ after(() => p.cleanup().finally(() => socket.close()));
 
 let second = "";
 test("a live hosted job stays running while Herdr reports done, then after Herdr loses its agent row (88fd5ac)", async () => {
-	second = spawnJob(p, "block\nfinish\nfinish pi done", ["--tab", "--label", "F001 pi"], { env });
+	second = spawnJob(p, "block\nfinish pi done", ["--tab", "--label", "F001 pi"], { env });
 	await until(jobDir(p, second), () => existsSync(join(jobDir(p, second), "fake-blocked-1")));
 	const target = pane(second);
 	// Herdr says the agent is done (unseen idle); only the session or the process ending finishes a hosted job.
@@ -159,7 +159,7 @@ test("in Herdr a spawn with no mode flag runs detached under its --timeout; queu
 	assert.match(run.stdout, /\nqueued flagless: CPU 90% idle \(gate 25%\), memory 10% free \(gate 20%\), 0 ahead\n/);
 	const id = run.stdout.trim().split("\n").at(-1) ?? "";
 	await writeFile(reading, "{}");
-	assert.equal(waitJob(p, id, { env }), "done");
+	assert.equal(waitJob(p, id, { env }), "ended");
 	assert.equal(jobFile(p, id, "herdr/mode"), "watch", "a log-tail tab, not a hosted pane");
 	const receipts = ["herdr-start", "herdr-prompt"].map((name) => () => jobFile(p, id, `notify/${name}`));
 	await until(jobDir(p, id), () => receipts.every((receipt) => receipt().startsWith("attempt 1: delivered to")));

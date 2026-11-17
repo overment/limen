@@ -131,7 +131,7 @@ const labeled = multi || mapRaw !== undefined;
 const oneLine = (value, max) => value?.replace(/\s+/g, ' ').trim().slice(0, max) || undefined;
 const kind = /^(job|coordinator|lead|webhook)\.[a-z][a-z-]{0,31}$/.test(process.env.LIMEN_FINISH_KIND ?? '')
   ? process.env.LIMEN_FINISH_KIND
-  : ['done', 'failed', 'stopped'].includes(args[1]) ? `job.${args[1]}` : undefined;
+  : ['done', 'failed', 'stopped', 'ended'].includes(args[1]) ? `job.${args[1]}` : undefined;
 const fields = Object.entries({
   event: kind, plant: oneLine(process.env.LIMEN_FINISH_PLANT, 120), title: oneLine(args[0], 200),
   jobId: oneLine(process.env.LIMEN_FINISH_ID, 160), reason: oneLine(process.env.LIMEN_FINISH_REASON, 300),
@@ -147,8 +147,8 @@ try {
 // A lead step, a non-terminal event, or a done job with open note checks names its own next step.
 const next = (report.handoff ?? process.env.LIMEN_FINISH_HANDOFF)?.trim() || (args[1] === 'done'
   ? 'Job done. Next step: land it, or name the check that still blocks landing.'
-  : ['failed', 'stopped'].includes(args[1])
-    ? 'Job failed or stopped; inspect the job record before proceeding'
+  : ['failed', 'stopped', 'ended'].includes(args[1])
+    ? 'Job failed, stopped or ended without finish; inspect the job record before proceeding'
     : 'Unrecognized job status; inspect the job record before proceeding');
 // An ended job's final message follows whole: the coordinator a receiver wakes decides the next step from it.
 const message = report.message;

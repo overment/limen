@@ -11,6 +11,7 @@ export type Job = JobIdentity &
 		| { readonly phase: "done" }
 		| { readonly phase: "failed"; readonly error: string }
 		| { readonly phase: "stopped"; readonly reason: string }
+		| { readonly phase: "ended"; readonly reason: string }
 	);
 export type JobInput = {
 	readonly id: string;
@@ -22,8 +23,9 @@ export type JobInput = {
 	readonly lastOutputAt: Date;
 	readonly detail: string;
 };
-export type TerminalState = "done" | "failed" | "stopped";
-export const TERMINAL_STATES: readonly TerminalState[] = ["done", "failed", "stopped"];
+/** `done`: the agent called `finish`. `ended`: its engine ended in any other clean way, with no finish receipt. */
+export type TerminalState = "done" | "failed" | "stopped" | "ended";
+export const TERMINAL_STATES: readonly TerminalState[] = ["done", "failed", "stopped", "ended"];
 export const isTerminal = (state: string): state is TerminalState =>
 	(TERMINAL_STATES as readonly string[]).includes(state);
 /** A session ID that is safe as one path segment, for example under `notify/delivered/`. */
@@ -49,6 +51,7 @@ const PHASE_LABELS = {
 	done: "DONE",
 	failed: "FAILED",
 	stopped: "STOPPED",
+	ended: "ENDED",
 } as const satisfies Record<Job["phase"], string>;
 export function parseJob(input: JobInput): Job {
 	if (!input.id || !input.label || !input.branch) {
@@ -72,7 +75,8 @@ export function parseJob(input: JobInput): Job {
 		case "failed":
 			return { ...identity, phase: "failed", error: input.detail || "see log" };
 		case "stopped":
-			return { ...identity, phase: "stopped", reason: input.detail || "see log" };
+		case "ended":
+			return { ...identity, phase: input.state, reason: input.detail || "see log" };
 		default:
 			throw new Error(`job ${input.id} has unknown state ${JSON.stringify(input.state)}`);
 	}
@@ -254,10 +258,7 @@ function terminalDetail(job: Job): string {
 	if (job.phase === "failed") {
 		return job.error;
 	}
-	if (job.phase === "stopped") {
-		return job.reason;
-	}
-	return "";
+	return job.phase === "stopped" || job.phase === "ended" ? job.reason : "";
 }
 export function formatDuration(milliseconds: number): string {
 	const seconds = Math.max(0, Math.floor(milliseconds / 1_000));

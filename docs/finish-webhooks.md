@@ -267,14 +267,14 @@ Installing the helper alone does not opt in a project: inspect a newly spawned
 job's `finish-webhook-env` before expecting automatic delivery. A legacy home
 config is not a project opt-in, and historical jobs are not retrofitted.
 
-When an opted-in job ends, Limen sends its label, `done`/`failed`/`stopped`
+When an opted-in job ends, Limen sends its label, `done`/`failed`/`stopped`/`ended`
 state and branch. Each job rings once for its final state, even when another job
 finishes at the same Git tip. Sender failure never changes the job outcome or
 coordinator wake subscriptions. The job detail view repeats the state-derived
 handoff beside the finish receipt, including when webhook delivery is
 unconfigured or skipped.
 
-A configured `failed` or `stopped` job always sends, also when its `result` file
+A configured `failed`, `stopped` or `ended` job always sends, also when its `result` file
 is missing or empty. Its `reason` is the finish detail: the failed gate, for
 example `timeout after 5400000ms`, `hosted start failed: …`, or `group deadline
 or stop`. A `done` job's `reason` is the first text line of its `result`, without
@@ -290,7 +290,7 @@ after a failed or absent automatic send, never as a routine duplicate.
 ### Delivery queue
 
 Every plant ping is queued on disk before any send. This covers a job finish
-(`job.done`, `job.failed`, `job.stopped`, `job.timed-out`, `job.stalled`), the
+(`job.done`, `job.failed`, `job.stopped`, `job.ended`, `job.timed-out`, `job.stalled`), the
 `job.stalled` advisory while a job runs, `coordinator.idle`,
 `coordinator.blocked`, `coordinator.goal-done`, `coordinator.exited`, and
 `lead.step-done`. The queue entry is `finish-webhook-queue` (JSON) in the ping's
@@ -355,6 +355,7 @@ URL/AUTH pair needs no change. One event sends one ping.
 | `job.stalled` | `failed` | a detached job's tool stalls and the job ends | `stalled tool …` |
 | `job.stalled` | `stalled` | a hosted job's supervisor writes an idle, blocked, or errored advisory while the session stays open | the advisory line |
 | `job.stopped` | `stopped` | a job is stopped | the stop reason |
+| `job.ended` | `ended` | a job's engine ends without the `finish` receipt | the finish detail, for example `pi exited 0` |
 | `coordinator.idle` | `idle` | a coordinator turn ends, is not blocked, aborted or goal-done, and no running job it owns will wake it | `turn ended`, `last turn failed`, or `turn ended with 2 open todos; next: Land F781`, then `; last message: <first line>` |
 | `coordinator.blocked` | `blocked` | a turn ends with a blocked todo or a goal out of token budget, or an `ask` waits 60 seconds | the blocker, then the last message; or the question |
 | `coordinator.goal-done` | `goal-done` | an omp goal becomes complete, or a turn closes every todo while no owned job runs | the goal objective; or the last done todo, then the last message |
@@ -370,7 +371,7 @@ A sample `job.failed` body:
   "status": "failed",
   "branch": "limen/2026-10-05-f781-plant-webhook-events-1a2b3c4d",
   "finishEvent": "limen-finish-<sha256>",
-  "handoff": "Job failed or stopped; inspect the job record before proceeding",
+  "handoff": "Job failed, stopped or ended without finish; inspect the job record before proceeding",
   "event": "job.timed-out",
   "plant": "chilly",
   "title": "F781 plant webhook events",

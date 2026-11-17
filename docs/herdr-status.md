@@ -9,7 +9,7 @@ RUNNING job record (including workers in another Herdr workspace) with its tab,
 minutes since start, activity, and last tool. `Candidates to inspect` lists
 `done` jobs whose branch still has commits outside the checked-out branch; a
 clean exit is not approval, so inspect each one before you land it. `Needs a
-decision` lists `failed` or `stopped` jobs in the same position. A commit counts
+decision` lists `failed`, `stopped` or `ended` jobs in the same position. A commit counts
 as landed when it is an ancestor of the checked-out branch or a patch-equivalent
 copy of one there (cherry-pick, or through an integration branch).
 `limen prune --retire` deletes finished, failed, or stopped job records whose

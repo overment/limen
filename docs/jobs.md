@@ -40,14 +40,15 @@ Both routes carry the same completion facts: the task, branch and repository, st
 
 | State | Meaning |
 |---|---|
-| `done` | The run ended cleanly. The selected engine exited 0, or a hosted session ended, and the last stop reason was not `error` or `aborted`. |
+| `done` | The agent called `finish`, and the last stop reason was not `error` or `aborted`. The finish receipt is `session-ended` in the job record; only the `finish` tool writes it. A group member is done when its turn ends, because nobody types into it. |
+| `ended` | The engine ended cleanly without the finish receipt: it exited 0, a hosted session closed while idle, or Herdr lost the engine. `limen status` lists it under `Needs a decision`, and `limen land` refuses it. Continue it, review it, or accept it with a reason. A record that an older Limen wrote as `done` stays `done`. |
 | `failed` | The run had a provider error, and Limen records the reason. A limit also records `failed` (see [Limits](#limits)). A failed job keeps its worktree and transcript. |
 
 A `done` job whose final "Note check" leaves an item open is `done with open checks`. Limen keeps the `done` state and writes one line for each open item to `open-checks` in the job record: an item marked not proven, changed, dropped or broken, a proven item with no proof that its command ran in the session and no such file, or a check that was sent and not answered. The strict ticket check of `limen land` runs on the tickets the job's branch adds or changes, and each error it finds is one more open line, `ticket check: error …`, so a bad ticket shows when the job ends, not at its land. A command counts only when one recorded bash call ended with exit 0 and joined its simple commands with `&&` alone, and no pipe follows the command; any other call may have skipped it or hidden its failure, and the open line names the reason. The wake and the finish webhook's handoff list these lines and ask the coordinator to continue the job, start a review, or accept each item with a reason before it lands. `limen jobs` and `limen status` show the same state.
 
 Failed rows use the recorded `stop-reason`, not a later webhook or tab-close log line. Rate-limit rows show the HTTP status and approximate retry minutes; `jobs <id>` retains the full provider reason. Older records without `stop-reason` use the last `failed:` or `stopped:` log entry.
 
-**Neither state is approval.** Neither state means that the ticket is finished or that the branch is safe to merge, because `done` only means that the run exited cleanly. The coordinator reads the record, the diff, and the checks. Then, under the review policy of the project, it merges, or resumes a repair, or asks you.
+**Neither state is approval.** Neither state means that the ticket is finished or that the branch is safe to merge, because `done` only means that the agent called `finish`. The coordinator reads the record, the diff, and the checks. Then, under the review policy of the project, it merges, or resumes a repair, or asks you.
 
 ### Reviews
 
@@ -153,7 +154,7 @@ Limen copies the saved session into a new linked job. The new job keeps the work
 
 **Only committed branch contents come back.** Uncommitted files that prune removed are lost. Recovery is not possible without the branch or the transcript. Limen does not take over a branch that is checked out in a different place.
 
-**Every job can call `finish`.** A detached continuation of a hosted job keeps the hosted transcript, so the worker may call `finish` again. The handoff becomes the job result, and the job ends `done` when the engine exits. A later reply does not replace that handoff.
+**Every job can call `finish`.** A detached continuation of a hosted job keeps the hosted transcript, so the worker may call `finish` again. The handoff becomes the job result, and the job ends `done` when the engine exits. A run that exits without `finish` ends `ended`; a detached run gets the note check as one more turn first, and that check asks it to call `finish`. A later reply does not replace that handoff.
 
 ### Start queue
 

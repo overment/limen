@@ -44,7 +44,7 @@ test("keeper refuses a running job, then starts on a new branch at the candidate
 	assert.deepEqual([git(p.root, "branch", "--list", "limen/keeper-*"), jobFile(p, worker, "state")], ["", "running"]);
 
 	await release(jobDir(p, worker));
-	assert.equal(waitJob(p, worker), "done");
+	assert.equal(waitJob(p, worker), "ended");
 	const branch = jobFile(p, worker, "branch");
 	const tip = git(p.root, "rev-parse", branch);
 	assert.notEqual(tip, git(p.root, "rev-parse", "main"));
@@ -54,7 +54,7 @@ test("keeper refuses a running job, then starts on a new branch at the candidate
 	const keeperBranch = `limen/keeper-f001-${tip.slice(0, 7)}`;
 	assert.deepEqual([jobFile(p, keeper, "branch"), jobFile(p, keeper, "base")], [keeperBranch, tip]);
 	assert.ok(jobFile(p, keeper, "task.md").split("\n").includes(`Ticket: ${TICKET}`));
-	assert.deepEqual([git(p.root, "rev-parse", branch), waitJob(p, keeper)], [tip, "done"]);
+	assert.deepEqual([git(p.root, "rev-parse", branch), waitJob(p, keeper)], [tip, "ended"]);
 	const again = limen(p, ["keeper", TICKET, "--job", worker, ...ROUTE]);
 	assert.equal(again.status, 1);
 	assert.match(again.stderr, new RegExp(keeperBranch));

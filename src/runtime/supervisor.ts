@@ -19,6 +19,7 @@ import { syncLifecycle } from "../job/group-events.ts";
 import {
 	appendLimenLog,
 	atomicWrite,
+	cleanEnd,
 	finalizeJob,
 	isFailedStopReason,
 	recordCommits,
@@ -347,17 +348,17 @@ async function sampleToolStall(
 	// Think/tool transitions do not prove that an unavailable child observation recovered.
 	await noteHostedUncertainty(jobDir, bindable && !owned, child);
 }
-/** Finalizes the job: a requested stop wins, then a failed stop reason, then done. */
+/** Finalizes the job: a requested stop wins, then a failed stop reason, then done with a finish receipt, else ended. */
 async function finishHostedJob(jobDir: string, reason: string): Promise<void> {
 	const requested = await textFile(`${jobDir}/stop-requested`);
 	await writeHostedResult(jobDir);
 	const stopReason = requested ? "" : await textFile(`${jobDir}/stop-reason`);
 	const failedReason = isFailedStopReason(stopReason) ? stopReason : "";
-	await finalizeJob(
-		jobDir,
-		requested ? requestedTerminal(requested) : failedReason ? "failed" : "done",
-		requested || failedReason || reason,
-	);
+	if (requested || failedReason) {
+		await finalizeJob(jobDir, requested ? requestedTerminal(requested) : "failed", requested || failedReason);
+		return;
+	}
+	await finalizeJob(jobDir, await cleanEnd(jobDir), reason);
 }
 
 async function startHostedAgent(jobDir: string): Promise<string | undefined> {

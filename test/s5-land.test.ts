@@ -24,7 +24,7 @@ after(() => p.cleanup());
 
 // Each test spawns the jobs it needs, so no single test carries every spawn under npm test's per-test limit.
 function done(task: string, flags: readonly string[] = []): string {
-	const id = spawnJob(p, task, flags);
+	const id = spawnJob(p, `${task}\nfinish`, flags);
 	assert.equal(waitJob(p, id), "done");
 	return id;
 }
@@ -50,8 +50,9 @@ function refused(id: string, env: Readonly<Record<string, string>> = {}, flags: 
 	return run.stderr;
 }
 
-test("a running, an empty and a failed job are refused", async () => {
-	job.running = spawnJob(p, "commit\nblock");
+test("a running, an empty, a failed and an ended job are refused; status lists the ended one for a decision", async () => {
+	job.running = spawnJob(p, "commit\nblock\nfinish");
+	const ended = spawnJob(p, "commit"); // it exits 0 and never calls finish
 	job.empty = done("say nothing to commit");
 	job.failed = spawnJob(p, "commit\nfail 3", ["--label", "demo · F001"]);
 	assert.equal(waitJob(p, job.failed), "failed");
@@ -59,8 +60,9 @@ test("a running, an empty and a failed job are refused", async () => {
 	refused(job.running);
 	await release(jobDir(p, job.running));
 	assert.equal(waitJob(p, job.running), "done");
-	refused(job.empty);
-	refused(job.failed);
+	[job.empty, job.failed].map((id) => refused(id));
+	assert.deepEqual([waitJob(p, ended), /is ended; land requires a done job/.test(refused(ended))], ["ended", true]);
+	assert.match(limen(p, ["status"]).stdout, new RegExp(`decision \\(3\\):\n(.+\n)*.+\\(${ended}\\) · ended · `));
 });
 
 test("another target, a group member, a staged target and a dirty file in the merge are refused", async () => {
@@ -94,7 +96,7 @@ test("another target, a group member, a staged target and a dirty file in the me
 
 test("a bad ticket ends its job with open checks and is refused with the keeper command; so are test lines past the cap", async () => {
 	// The job changes its ticket to touch no known place and to carry an unknown field.
-	job.ticket = spawnJob(p, "block\ncommit");
+	job.ticket = spawnJob(p, "block\ncommit\nfinish");
 	const text = (await readFile(join(p.root, TICKET), "utf8")).replace("demo.place", "nope");
 	await writeFile(join(jobFile(p, job.ticket, "worktree"), TICKET), text.replace("opened", "size: big\nopened"));
 	await release(jobDir(p, job.ticket));

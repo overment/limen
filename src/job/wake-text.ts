@@ -76,6 +76,11 @@ export function completionWake(
 	const scout = state === "done" && !empty && text(join(job, "role")) === "scout";
 	const facts = empty ? "It produced nothing (0 tool calls, no commits)." : "";
 	let handoff = "The job failed or stopped; inspect the failure before deciding whether to resume work.";
+	if (state === "ended") {
+		handoff =
+			"The job ended without finish: its engine exited or was lost before the agent called finish. " +
+			"Land refuses it. Continue it, review it, or tell the user why you accept it.";
+	}
 	if (state === "done") {
 		handoff = scout
 			? "Scout done. Nothing to land: the final message is its evidence packet, leads and not facts."

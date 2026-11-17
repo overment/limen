@@ -16,6 +16,7 @@
 		done: { word: "done", live: false, rank: 6 },
 		failed: { word: "failed", live: false, rank: 7 },
 		stopped: { word: "stopped", live: false, rank: 8 },
+		ended: { word: "ended without finish", live: false, rank: 7 },
 	};
 	const esc = (s) =>
 		String(s ?? "").replace(
@@ -137,6 +138,8 @@
 				return `<b class="live-word">failed:</b> ${doing.replace(/^failed:?\s*/i, "") || "no reason given"}`;
 			case "stopped":
 				return /^stopped\b/i.test(j.doing) ? doing : `stopped${j.doing ? `: ${doing}` : ""}`;
+			case "ended":
+				return `<b class="live-word">ended without finish</b>${j.doing ? `: ${doing}` : ""}`;
 			default:
 				return doing;
 		}
@@ -149,7 +152,7 @@
 			parts.push(lostNote);
 		} else if (["working", "waiting", "starting"].includes(j.state)) {
 			parts.push(`last event ${age(j.lastEventAt)} ago`);
-		} else if (j.state === "failed" || j.state === "stopped") {
+		} else if (j.state === "failed" || j.state === "stopped" || j.state === "ended") {
 			parts.push(`${age(j.finishedAt || j.lastEventAt)} ago`);
 		}
 		return parts.join(" · ");
