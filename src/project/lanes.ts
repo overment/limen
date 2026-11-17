@@ -115,15 +115,7 @@ export async function closeTickets(
 	const repository = isGitRepository(root);
 	const folders = tickets.map((ticket) => dirname(ticket.path));
 	const tracked = repository ? trackedPaths(root, [...folders, BOARD]) : new Set<string>();
-	if (tracked.size) {
-		const busy = dirtyPaths(root).paths.filter(
-			(path) => tracked.has(path) || folders.some((from) => tracked.has(from) && path.startsWith(`${from}/`)),
-		);
-		if (busy.length) {
-			const named = tickets.map((ticket) => ticket.code).join(" ");
-			throw new Error(`uncommitted changes in ${busy.join(", ")}; commit them, then run limen ticket done ${named}`);
-		}
-	}
+	refuseBusy(root, tracked, folders, `limen ticket done ${tickets.map((ticket) => ticket.code).join(" ")}`);
 	const why = (path: string) => (repository ? `Git does not track ${path}` : `${root} is not a Git repository`);
 	const paths: string[] = [];
 	const uncommitted: string[] = [];
@@ -133,7 +125,7 @@ export async function closeTickets(
 		await mkdir(join(root, dirname(to)), { recursive: true });
 		await rename(join(root, from), join(root, to));
 		const file = join(root, to, "ticket.md");
-		await writeFile(file, withLanded(await readFile(file, "utf8"), today));
+		await writeFile(file, withFields(await readFile(file, "utf8"), { landed: today }));
 		moved.push(to);
 		if (tracked.has(from)) {
 			paths.push(from, to);
@@ -155,6 +147,64 @@ export async function closeTickets(
 	return { moved, commit: commitPaths(root, paths, message), uncommitted };
 }
 
+/**
+ * Sets a planned or active ticket's owner ask (`needs-adam` with today's `needs-adam-on`), or for an answer removes the
+ * ask and keeps the answer in the ticket's Notes. The ticket and the rebuilt board are one commit when Git tracks them.
+ */
+export async function setOwnerAsk(
+	root: string,
+	code: string,
+	change: { readonly ask: string } | { readonly answer: string; readonly at: string },
+	today = localDate(),
+): Promise<{ readonly ticket: TicketRecord; readonly commit?: string; readonly uncommitted: readonly string[] }> {
+	const ticket = (await readTickets(root)).tickets.find(
+		(each) => each.code === code && (each.lane === "planned" || each.lane === "active"),
+	);
+	if (!ticket || ("answer" in change && !ticket.needsAdam)) {
+		throw new Error(`no planned or active ticket ${code}${ticket ? " with an open ask" : ""} in ${root}`);
+	}
+	const tracked = isGitRepository(root) ? trackedPaths(root, [ticket.path, BOARD]) : new Set<string>();
+	refuseBusy(root, tracked, [], `limen ${"ask" in change ? "ask" : "answer"} again`);
+	const file = join(root, ticket.path);
+	const text = await readFile(file, "utf8");
+	if ("ask" in change) {
+		await writeFile(file, withFields(text, { "needs-adam": JSON.stringify(change.ask), "needs-adam-on": today }));
+	} else {
+		const cleared = withFields(text, { "needs-adam": null, "needs-adam-on": null });
+		await writeFile(
+			file,
+			withNote(cleared, `- ${change.at}, the owner answered "${ticket.needsAdam?.ask}": ${change.answer}`),
+		);
+	}
+	await writeBoard(root);
+	const paths = [ticket.path, BOARD].filter((path) => tracked.has(path));
+	const uncommitted = [ticket.path, BOARD]
+		.filter((path) => !tracked.has(path) && existsSync(join(root, path)))
+		.map((path) => `${path} stays uncommitted: Git does not track it`);
+	if (!paths.length || !dirtyPaths(root).paths.some((path) => paths.includes(path))) {
+		return { ticket, uncommitted };
+	}
+	const message = "ask" in change ? `Ask ${code}: ${change.ask}` : `Answer ${code}: ${change.answer}`;
+	return { ticket, commit: commitPaths(root, paths, message), uncommitted };
+}
+
+/** Adds one list line at the end of the `## Notes` section, adding the section at the end when there is none. */
+function withNote(text: string, line: string): string {
+	const lines = text.trimEnd().split("\n");
+	const start = lines.findIndex((each) => each.trim() === "## Notes");
+	if (start < 0) {
+		return `${lines.join("\n")}\n\n## Notes\n\n${line}\n`;
+	}
+	const next = lines.findIndex((each, index) => index > start && /^#{1,2}\s/.test(each));
+	let at = next < 0 ? lines.length : next;
+	while (at > start + 1 && !lines[at - 1]?.trim()) {
+		at -= 1;
+	}
+	// A list line straight after a paragraph would join it.
+	lines.splice(at, 0, ...(lines[at - 1]?.startsWith("- ") ? [line] : ["", line]));
+	return `${lines.join("\n")}\n`;
+}
+
 function replaceSection(text: string, heading: string, body: readonly string[], before: readonly string[]): string {
 	const lines = text.split("\n");
 	const block = [`## ${heading}`, "", ...body, ""];
@@ -172,14 +222,29 @@ function replaceSection(text: string, heading: string, body: readonly string[], 
 	return [...lines.slice(0, start), ...block, ...rest].join("\n");
 }
 
-/** Sets `landed` in the ticket's front matter, adding the front matter when the ticket has none. */
-function withLanded(text: string, date: string): string {
+/** Sets each field to its value, or removes it for null, adding the front matter when the ticket has none. */
+function withFields(text: string, fields: Readonly<Record<string, string | null>>): string {
 	const close = text.startsWith("---\n") ? text.indexOf("\n---", 3) : -1;
+	const set = Object.entries(fields)
+		.flatMap(([key, value]) => (value === null ? [] : [`\n${key}: ${value}`]))
+		.join("");
 	if (close < 0) {
-		return `---\nlanded: ${date}\n---\n\n${text}`;
+		return set ? `---${set}\n---\n\n${text}` : text;
 	}
-	const head = text.slice(0, close).replace(/\nlanded:.*$/m, "");
-	return `${head}\nlanded: ${date}${text.slice(close)}`;
+	const head = text.slice(0, close).replace(new RegExp(`\\n(?:${Object.keys(fields).join("|")}):.*$`, "gm"), "");
+	return `${head}${set}${text.slice(close)}`;
+}
+
+/** Tracked paths with uncommitted changes stop a write whose commit would take another session's edit with it. */
+function refuseBusy(root: string, tracked: ReadonlySet<string>, folders: readonly string[], retry: string): void {
+	const busy = tracked.size
+		? dirtyPaths(root).paths.filter(
+				(path) => tracked.has(path) || folders.some((from) => tracked.has(from) && path.startsWith(`${from}/`)),
+			)
+		: [];
+	if (busy.length) {
+		throw new Error(`uncommitted changes in ${busy.join(", ")}; commit them, then run ${retry}`);
+	}
 }
 
 function folder(ticket: TicketRecord): string {

@@ -4,37 +4,21 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { openQuestions } from "../src/commands/ask.ts";
 import { checkTickets, readTickets } from "../src/picture/tickets.ts";
 import { privatePlanningTask, ticketPointers } from "../src/project/planning.ts";
 
 const tickets: Record<string, string> = {
 	"active/F780-place":
 		"---\ntouches:\n  - plant.viewer\n  - plant.misspelled\nopened: 2026-10-06\n---\n# F780 · Place\n\n## Outcome\n\nAdam reads **one** page. It stays current.\n",
-	"active/F781-fields": `---
-touch: plant.viewer
-touches: plant.viewer
-opened: 2026-02-30
-needs-adam: "First line\\nsecond line"
-wrong: This is wrong.
-wrong-on: 2026-10-06
----
-# F781 · Fields
-`,
+	"active/F781-fields":
+		'---\ntouch: plant.viewer\ntouches: plant.viewer\nopened: 2026-02-30\nneeds-adam: "First line\\nsecond line"\nwrong: This is wrong.\nwrong-on: 2026-10-06\n---\n# F781 · Fields\n',
 	"active/F782-flags":
 		"---\nopened: 2026-10-06\nneeds-adam: Decide today.\nwrong-on: 2026-10-05\n---\n# F782 · Flags\n",
 	"active/F783-legacy": "# F783 Legacy ticket\n",
-	"active/F785-duplicate": `---
-touches:
-  - plant.viewer
-  - plant.viewer
-opened: 2026-10-06
-needs-adam: Keep the atlas?
-needs-adam-on: 2026-10-05
-wrong: The context is lost.
-wrong-on: 2026-10-04
----
-# F785 · Duplicate place
-`,
+	"active/F785-duplicate":
+		"---\ntouches:\n  - plant.viewer\n  - plant.viewer\nopened: 2026-10-06\nneeds-adam: Keep the atlas?\n" +
+		"needs-adam-on: 2026-10-05\nwrong: The context is lost.\nwrong-on: 2026-10-04\n---\n# F785 · Duplicate place\n",
 	"active/F786-unclosed": "---\ntouches:\n  - plant.viewer\n",
 	"active/F778-finish-signal": "---\ntouches:\n  - plant.viewer\nopened: 2026-10-06\n---\n# F778 · Finish signal\n",
 	"active/F778-job-done": "# F778 · Job done\n",
@@ -80,8 +64,11 @@ test("each ticket fault is reported at its own file and line with a fix, and the
 	assert.equal(byId.get("f780")?.purpose, "Adam reads one page.");
 	assert.deepEqual(byId.get("f780")?.touches, ["plant.viewer", "plant.misspelled"]);
 	assert.deepEqual(byId.get("f781")?.wrong, { problem: "This is wrong.", on: "2026-10-06" });
-	assert.deepEqual([byId.get("f781")?.needsAdam, byId.get("f783")?.title], [null, "Legacy ticket"]);
-	assert.deepEqual(byId.get("f785")?.needsAdam, { ask: "Keep the atlas?", on: "2026-10-05" });
+	assert.equal(byId.get("f783")?.title, "Legacy ticket");
+	assert.deepEqual(
+		(await openQuestions([root])).map((ask) => `${ask.id} ${ask.at} ${ask.text}`),
+		["F785 2026-10-05 Keep the atlas?"],
+	);
 });
 
 test("a Ticket: pointer is a token that ends in .md without its quote marks; another word after Ticket: is prose", async () => {

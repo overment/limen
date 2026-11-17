@@ -30,18 +30,25 @@ export async function complainCommand(args: readonly string[], cwd: string): Pro
 	if (!SESSION_ID.test(session)) {
 		throw new Error("complain requires PI_SESSION_ID; run it from the bash tool of a Pi session");
 	}
-	// The checkout the command runs in names the plant (the caller's own job worktree names its job's plant), so a job of
-	// one plant that complains in another plant's checkout writes there. Outside every checkout, the job's own plant.
-	const context = process.env.LIMEN_CONTEXT_ROOT;
-	const root = context && !isGitRepository(cwd) && !workspaceRoot(cwd) ? context : limenRoot(cwd);
+	const root = writerPlant(cwd);
 	const path = join(root, COMPLAINTS);
 	const head = `- ${localMinute(new Date())} · session ${session} · #limen #${basename(root).replace(/[^\w.-]/g, "-")} · `;
 	appendLines(path, sentences.map((sentence) => `${head}${sentence}\n`).join(""));
 	console.log(`appended ${sentences.length} line${sentences.length === 1 ? "" : "s"} to ${path}`);
 }
 
+/**
+ * The plant a log line goes to: the checkout the command runs in names it (the caller's own job worktree names its job's
+ * plant), so a job of one plant that writes in another plant's checkout writes there. Outside every checkout, the job's
+ * own plant.
+ */
+export function writerPlant(cwd: string): string {
+	const context = process.env.LIMEN_CONTEXT_ROOT;
+	return context && !isGitRepository(cwd) && !workspaceRoot(cwd) ? context : limenRoot(cwd);
+}
+
 /** `2026-11-15 19:31 Europe/Warsaw`: the seat's local time to the minute, and its zone. */
-function localMinute(at: Date): string {
+export function localMinute(at: Date): string {
 	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 	const parts = new Intl.DateTimeFormat("en-CA", {
 		timeZone: zone,
