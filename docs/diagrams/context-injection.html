@@ -301,7 +301,7 @@ Board (read-only): `spec/build.md` — consult before reporting work; do not edi
 					<p class="note">A job's note, as sent. The model sees it; the human does not (display: false). Added only when:</p>
 					<p class="if">Coordinator: the Human cue replaces the Agent cue, and the Ticket, Vision and Board lines go</p>
 					<pre class="q">Audience for this reply: human. Use that register. …
-When this reply hands control back with work in flight, end with a short overview: what is finished, what is running and which job has it, what is waiting on the owner.</pre>
+When this reply hands control back with work in flight, end with a short overview: what is finished, what is running and which job has it, and how many questions wait on the owner. Record each new question with `limen ask` first; name only the count.</pre>
 					<p class="if">The last turn stopped on an error</p>
 					<pre class="q">The previous turn failed with {{failure}} and nothing reached the human.</pre>
 					<p class="if">The prompt starts “Limen job ” (a wake, 5)</p>

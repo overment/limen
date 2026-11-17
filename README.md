@@ -127,6 +127,10 @@ Each Limen agent can record what it dislikes about the system it worked in: Lime
 
 Limen does not commit `spec/complain.md`. The owner reads it and decides what to do.
 
+## Questions for the owner
+
+A decision that waits on the owner goes in one list, not in an agent's last message. `limen ask "question" [--ticket FNNN]` records it: as the ticket's `needs-adam` ask, or as one line in the plant's `spec/asks.md`. `limen asks` lists every open question of every plant on the seat, oldest first, the same words once. `limen answer <id> "answer"` records the answer beside the question and sends one line to the asking coordinator when it still runs. Details: [Questions for the owner](docs/commands.md#questions-for-the-owner).
+
 ## Documentation
 
 | Topic | Guide |
