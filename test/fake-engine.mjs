@@ -35,6 +35,7 @@ const handlers = new Map();
 const tools = new Map();
 const commands = new Map();
 const queued = [];
+let refusals = /^refuse$/m.test(task) ? 1 : 0; // a script line `refuse`: Pi refuses the first steer after the call
 let idle = true;
 let turns = Promise.resolve();
 const fire = async (event, payload) => {
@@ -50,6 +51,7 @@ const context = {
 	cwd: process.cwd(),
 	ui,
 	isIdle: () => idle,
+	hasPendingMessages: () => false,
 	sessionManager: {
 		getSessionId: () => process.env.PI_SESSION_ID ?? "fake",
 		getSessionFile: () => join(dir, "session.jsonl"),
@@ -59,11 +61,13 @@ const context = {
 // A steer joins the running turn. Other messages queue; every message queued before a turn starts enters that turn,
 // and the turn gets one assistant reply, as Pi does with followUpMode "all". A hook's sendMessage enters as role custom.
 const deliver = (kind, text, as) => {
-	record({ event: as ?? kind, text });
+	const refused = as === "steer" && refusals-- > 0;
+	record({ event: refused ? "refused" : (as ?? kind), text });
+	const message = { role: kind === "message" ? "custom" : "user", content: [{ type: "text", text }] };
 	if (as === "steer") {
-		return;
+		return refused || setTimeout(() => fire("message_end", { message }), 10);
 	}
-	queued.push({ role: kind === "message" ? "custom" : "user", content: [{ type: "text", text }] });
+	queued.push(message);
 	if (queued.length === 1) {
 		turns = turns.then(() => turn(queued.splice(0), "ok"));
 	}
