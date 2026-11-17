@@ -2,6 +2,7 @@
 touches:
   - limen.commands
 opened: 2026-11-17
+landed: 2026-11-17
 ---
 
 # F971 · A land closes only the tickets its job names, and no job runs in a folder Limen did not make
