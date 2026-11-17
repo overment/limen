@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { closeHostedPane, hostedAgentStatus, stopHostedAgent } from "../integrations/herdr.ts";
+import { closeHostedPane, hostedAgentStatus, hostedForegroundPid, stopHostedAgent } from "../integrations/herdr.ts";
 import { SESSION_ID } from "../job/job.ts";
 import { resolveJob } from "../job/lookup.ts";
 import { appendLimenLog, finalizeJob, requestedTerminal } from "../job/record.ts";
@@ -80,7 +80,8 @@ export async function stopCommand(args: readonly string[], cwd: string): Promise
 }
 /**
  * A hosted job's owner ends it: the request is a file and the agent gets the stop keys. An engine that does not exit
- * within a third of the wait loses its pane, closed through Herdr. A job that its supervisor has not ended by the end
+ * within a third of the wait loses its pane, closed through Herdr, but only while the job's own engine runs in it:
+ * Herdr gives old pane IDs to other panes, also after its restart. A job that its supervisor has not ended by the end
  * of the wait is ended here.
  */
 async function stopHosted(jobDir: string, id: string, reason: string, hostedTarget: string): Promise<void> {
@@ -90,9 +91,11 @@ async function stopHosted(jobDir: string, id: string, reason: string, hostedTarg
 	}
 	const pid = Number(await text(`${jobDir}/pid`));
 	const pane = (await text(`${jobDir}/herdr/pane`)) || hostedTarget;
+	const engine = Number(await text(`${jobDir}/engine-process`));
 	const wait = Number(process.env.LIMEN_HOSTED_STOP_WAIT_MS) || 15_000;
 	const [closeAt, deadline] = [Date.now() + wait / 3, Date.now() + wait];
 	let closed = !pane;
+	let left = "";
 	while ((await text(`${jobDir}/state`)) === "running" && Date.now() < deadline) {
 		const dead = !Number.isSafeInteger(pid) || pid <= 0 || !processGroupAlive(pid);
 		if (dead && (!hostedTarget || hostedAgentStatus(hostedTarget) === "missing")) {
@@ -100,17 +103,27 @@ async function stopHosted(jobDir: string, id: string, reason: string, hostedTarg
 		}
 		if (!closed && Date.now() >= closeAt) {
 			closed = true;
-			await appendLimenLog(jobDir, `stop: the engine did not exit; closing pane ${pane}`);
-			closeHostedPane(pane);
+			left = await closeOwnPane(jobDir, pane, engine);
 		}
 		await new Promise((resolve) => setTimeout(resolve, 100));
 	}
 	if (!closed && (await text(`${jobDir}/state`)) === "running") {
-		closeHostedPane(pane);
+		left = await closeOwnPane(jobDir, pane, engine);
 	}
 	await finalizeJob(jobDir, requestedTerminal(reason), reason);
 	await markCallerDelivered(jobDir);
-	console.log(`${await text(`${jobDir}/state`)} ${id}: ${reason}`);
+	console.log(`${await text(`${jobDir}/state`)} ${id}: ${reason}${left ? `; ${left}` : ""}`);
+}
+/** Closes the pane when the job's own engine runs in it. Otherwise it leaves the pane alone and returns why. */
+async function closeOwnPane(jobDir: string, pane: string, engine: number): Promise<string> {
+	if (Number.isSafeInteger(engine) && engine > 0 && hostedForegroundPid(pane, engine) === "present") {
+		await appendLimenLog(jobDir, `stop: the engine did not exit; closing pane ${pane}`);
+		closeHostedPane(pane);
+		return "";
+	}
+	const line = `pane ${pane} left alone: the job's engine does not run in it`;
+	await appendLimenLog(jobDir, `stop: ${line}`);
+	return line;
 }
 /**
  * A record with no state: its spawn was cut off after it wrote the record and before the job started. The job ends

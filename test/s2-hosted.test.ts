@@ -153,6 +153,7 @@ test("recovery never adopts what a restarted Herdr runs in a job's pane: a job w
 	killed.map((pid) => process.kill(pid, "SIGKILL"));
 	await until(jobDir(p, id), () => !killed.some(alive));
 	assert.deepEqual([await limenAsync(["jobs"]), jobFile(p, id, "unfinished"), starts(id)], [0, "engine gone", 1]);
+	assert.match(jobFile(p, id, "log"), /herdr tab \S+ left open: another pi \(pid \d+\) runs in its pane/); // not closed
 	resumed.kill();
 });
 
@@ -165,8 +166,8 @@ test("in Herdr a spawn with no mode flag runs detached under its --timeout; queu
 	await writeFile(reading, "{}");
 	assert.equal(waitJob(p, id, { env }), "failed");
 	assert.equal(jobFile(p, id, "herdr/mode"), "watch", "a log-tail tab, not a hosted pane");
-	const receipts = ["herdr-start", "herdr-prompt"].map((name) => () => jobFile(p, id, `notify/${name}`));
-	await until(jobDir(p, id), () => receipts.every((receipt) => receipt().startsWith("attempt 1: delivered to")));
+	const ok = (name: string) => jobFile(p, id, `notify/${name}`).startsWith("attempt 1: delivered to");
+	await until(jobDir(p, id), () => ok("herdr-start") && ok("herdr-prompt") && /tab close/.test(jobFile(p, id, "log")));
 	const sent = [...named("agent", "prompt").map((args) => args[3] ?? ""), ...asked].filter((text) => text.includes(id));
 	assert.equal(sent.map((text) => text.includes(") started after ")).join(), "true,false", "each sent once");
 	assert.ok(asked.at(-1)?.includes(`Final message:\n${FINAL.text.repeat(12)}\n\n`), "whole, by socket");
@@ -244,7 +245,7 @@ test("limen highlight marks what Limen writes into Herdr; live panes and open ta
 		`--token limen=${m}job RUNNING ${label(m, "idle")}${ready} ${label(m, "done")}${ready} --ttl-ms 180000 ` +
 		`origin highlight · ${m}1 running ${m}F001 lit · running`;
 	await until(herdr, () => shown() === want(""));
-	assert.match(limen(p, ["highlight", "on"], { env }).stdout, /^on\n.+\n1 open job tab renamed\n$/);
+	assert.match(limen(p, ["highlight", "on"], { env }).stdout, /^on\n.+\n2 open job tabs renamed\n$/);
 	await until(herdr, () => shown() === want("◆ "));
 	await release(dir); // `/limen highlight off` in the coordinator: each label goes back to today's text
 	await until(herdr, () => shown() === want(""));

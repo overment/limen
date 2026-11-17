@@ -495,6 +495,13 @@ export async function settleJobTab(jobDir: string): Promise<void> {
 	if (!herdr) {
 		return skip(jobDir, "herdr is not available");
 	}
+	const foreign = await foreignTab(herdr, jobDir, place);
+	if (foreign) {
+		return appendFile(
+			`${jobDir}/log`,
+			`[limen ${new Date().toISOString()}] herdr tab ${place.tab} left open: ${foreign}\n`,
+		);
+	}
 	const closer = `import { closeJobTab } from ${JSON.stringify(import.meta.url)}; await closeJobTab(${JSON.stringify(herdr)}, ${JSON.stringify(jobDir)}, ${JSON.stringify(place.tab)});`;
 	try {
 		const child = spawn(process.execPath, ["--no-warnings", "--input-type=module", "--eval", closer], {
@@ -505,6 +512,38 @@ export async function settleJobTab(jobDir: string): Promise<void> {
 		child.unref();
 	} catch (error) {
 		await skip(jobDir, error instanceof Error ? error.message : String(error));
+	}
+}
+
+/**
+ * Why the recorded tab is not this job's to close, or "" when it is. Herdr gives old tab IDs to other tabs, so the tab
+ * is the job's only while its label is one Limen wrote for it (`<label> · …`). In a hosted job's pane, an engine that
+ * is not the job's own (`engine-process`), such as a session Herdr resumed after its restart, keeps the tab open.
+ */
+async function foreignTab(herdr: string, jobDir: string, place: HerdrPlace): Promise<string> {
+	let shown: unknown;
+	try {
+		shown = asRecord(asRecord(call(herdr, ["tab", "get", place.tab], 5_000)).tab).label;
+	} catch (error) {
+		return errorCode(error) === "tab_not_found" ? "" : "Herdr could not show it";
+	}
+	const label = (await text(`${jobDir}/label`)) || basename(jobDir);
+	if (typeof shown !== "string" || !unmarked(shown).startsWith(`${label} · `)) {
+		return `its label ${JSON.stringify(shown)} is not one Limen wrote for this job`;
+	}
+	const [kind, engine] = await Promise.all([text(`${jobDir}/engine`), text(`${jobDir}/engine-process`)]);
+	const other = paneForeground(place.pane).find(({ name, pid }) => name === (kind || "pi") && String(pid) !== engine);
+	return place.mode === "hosted" && other ? `another ${other.name} (pid ${other.pid}) runs in its pane` : "";
+}
+/** The foreground processes of a pane; none when Herdr cannot tell. */
+function paneForeground(pane: string): ReadonlyArray<{ readonly name: unknown; readonly pid: unknown }> {
+	const herdr = herdrBinary();
+	try {
+		const info = asRecord(asRecord(call(herdr ?? "", ["pane", "process-info", "--pane", pane], 2_000)).process_info);
+		const rows = Array.isArray(info.foreground_processes) ? info.foreground_processes.map(asRecord) : [];
+		return rows.map((row) => ({ name: row.name, pid: row.pid }));
+	} catch {
+		return [];
 	}
 }
 
