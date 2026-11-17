@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
-import { hostedAgentStatus, locateHostedAgent } from "../integrations/herdr.ts";
+import { hostedAgentStatus, hostedForegroundPid, locateHostedAgent } from "../integrations/herdr.ts";
 import { hostedAgentName } from "../job/job.ts";
 import { atomicWrite, textFile } from "../job/record.ts";
 import { processAlive, processInfo } from "./contain.ts";
@@ -63,6 +63,16 @@ export async function claimRecovery(jobDir: string): Promise<(() => Promise<void
 export async function engineGone(jobDir: string): Promise<boolean> {
 	const pid = Number(await textFile(`${jobDir}/engine-process`));
 	return Number.isSafeInteger(pid) && pid > 0 && !processAlive(pid);
+}
+
+/** The job's own engine still runs: its `engine-process` lives, and Herdr shows it in the job's pane or cannot tell. */
+export async function engineInPane(jobDir: string): Promise<boolean> {
+	const pid = Number(await textFile(`${jobDir}/engine-process`));
+	if (!(Number.isSafeInteger(pid) && pid > 0 && processAlive(pid))) {
+		return false;
+	}
+	const pane = (await textFile(`${jobDir}/herdr/pane`)) || (await textFile(`${jobDir}/herdr/agent`));
+	return !pane || hostedForegroundPid(pane, pid) !== "mismatch";
 }
 
 /** Unlike visibility, recovery requires a fresh concrete answer, not Herdr's last good status. */
