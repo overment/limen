@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { readOptional } from "../project/inherit.ts";
-import { type Gap, NOT_NAMED, type Run, sessionRuns, unproven } from "./session-commands.ts";
+import { type Gap, NOT_NAMED, type Run, sessionRuns, unproven, wroteFile } from "./session-commands.ts";
 
 // The agent writes the note in its job folder; the project may keep reminders beside its other Limen guidance.
 // Limen copies, logs and shows both, and never parses them. Adam approved the wording below as written (F950).
@@ -162,7 +162,16 @@ export function noteCheckOpen(jobDir: string): string[] {
 			runs ??= sessionRuns(jobDir);
 			return unproven(runs, name);
 		},
-		roots: [...(worktree ? [worktree] : []), jobDir, resolve(jobDir, "..", "..", "..")],
+		written: (name) => {
+			runs ??= sessionRuns(jobDir);
+			return wroteFile(runs, name);
+		},
+		// The worktree's `tmp/evidence` is the evidence folder a job keeps (in a plant, a link out of the worktree).
+		roots: [
+			...(worktree ? [worktree, join(worktree, "tmp", "evidence")] : []),
+			jobDir,
+			resolve(jobDir, "..", "..", ".."),
+		],
 	};
 	return items.flatMap((item) => openItem(item, seen)).map((line) => clip(line, 240));
 }
@@ -199,7 +208,12 @@ export function openChecks(jobDir: string): string[] {
 }
 
 type Marked = { readonly name: string; readonly mark: string; readonly said: string; evidence: string };
-type Seen = { readonly unproven: (name: string) => Gap | undefined; readonly roots: readonly string[] };
+type Seen = {
+	readonly unproven: (name: string) => Gap | undefined;
+	/** A passed bash call of the session wrote this file by redirection. */
+	readonly written: (name: string) => boolean;
+	readonly roots: readonly string[];
+};
 
 /** The lines under the first "Note check" heading, up to the next Markdown heading; undefined without one. */
 function noteCheckSection(result: string): string[] | undefined {
@@ -248,8 +262,9 @@ function openItem(item: Marked, seen: Seen): string[] {
 }
 
 /**
- * Empty when one backticked name is a command the session surely ran or a file that exists. Otherwise why not, for the
- * first name that a bash call names as a command, or else for the first name.
+ * Empty when one backticked name is a command the session surely ran, a file that exists, or a file that a passed bash
+ * call wrote by redirection. Otherwise why not, for the first name that a bash call names as a command, or else for
+ * the first name.
  */
 function missingEvidence(evidence: string, seen: Seen): string {
 	const named = [...evidence.matchAll(/`([^`\n]+)`/g)]
@@ -260,7 +275,7 @@ function missingEvidence(evidence: string, seen: Seen): string {
 	}
 	const gaps: Gap[] = [];
 	for (const name of named) {
-		const gap = fileExists(name, seen.roots) ? undefined : seen.unproven(name);
+		const gap = fileExists(name, seen.roots) || seen.written(name) ? undefined : seen.unproven(name);
 		if (!gap) {
 			return "";
 		}

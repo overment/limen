@@ -60,6 +60,18 @@ export function sessionRuns(jobDir: string): Run[] {
 	});
 }
 
+// A file that a simple command wrote by redirection: `> log`, `>> log`, `2> log`, `&> log`; never `2>&1`.
+const REDIRECT = /(?:^|\s)(?:\d|&)?>>?\s*([^\s&|;<>'"`]+)/g;
+
+/**
+ * True when a simple command that surely ran wrote `path` by redirection. The command may name it from another
+ * directory, so one path that ends with the other counts: `> /abs/tmp/evidence/a.log` wrote `tmp/evidence/a.log`.
+ */
+export function wroteFile(runs: readonly Run[], path: string): boolean {
+	const same = (target: string) => target === path || target.endsWith(`/${path}`) || path.endsWith(`/${target}`);
+	return runs.some(({ words, why }) => !why && [...words.matchAll(REDIRECT)].some(([, target = ""]) => same(target)));
+}
+
 /** Undefined when each simple command of `named` starts one that surely ran: `npm test -- --grep x` runs `npm test`. */
 export function unproven(runs: readonly Run[], named: string): Gap | undefined {
 	const wanted = pieces(named)
