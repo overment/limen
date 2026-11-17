@@ -4,6 +4,7 @@ touches:
   - limen.sessions.wake
   - limen.commands
 opened: 2026-11-17
+landed: 2026-11-17
 ---
 
 # F970 · A job is done only when its agent called finish, and a finished job never starts again
