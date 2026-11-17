@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { jobFeatures } from "../job/job.ts";
+import { commitFeatures, jobFeatures } from "../job/job.ts";
 import { resolveJob } from "../job/lookup.ts";
 import { readPicture } from "../picture/picture-build.ts";
 import { checkTickets, readTickets } from "../picture/tickets.ts";
@@ -61,17 +61,30 @@ export async function landCommand(args: readonly string[], cwd: string): Promise
 	if (parsed.keepOpen) {
 		return;
 	}
-	await closeLandedTickets(root, id, [...jobFeatures(label, id, job.task, subjects)]);
+	const named = [...jobFeatures(label, id, job.task)];
+	if (named.length) {
+		await closeLandedTickets(root, id, named);
+		return;
+	}
+	// Commit subjects only suggest: a branch that merged main carries other jobs' commits, and their tickets.
+	const candidates = [...commitFeatures(subjects)].join(", ");
+	const close = candidates
+		? `. Its commits name ${candidates}; close each one it finished: limen ticket done FNNN`
+		: "";
+	console.log(`land: ${id} names no ticket, so nothing closed${close}`);
 }
-/** The tickets the job works on leave active/ with the land; a ticket that cannot move says why and stays. */
+/** The tickets the job names leave active/ with the land; a ticket that cannot move says why and stays. */
 async function closeLandedTickets(root: string, id: string, features: readonly string[]): Promise<void> {
 	try {
 		const closed = await closeTickets(root, features, `landed by ${id}`);
 		for (const path of closed.moved) {
 			console.log(`land: closed ${path}${closed.commit ? ` in ${closed.commit}` : ""}; NOW and PROVEN regenerated`);
 		}
+		for (const line of closed.uncommitted) {
+			console.log(`land: ${line}`);
+		}
 		if (closed.moved.length === 0) {
-			console.log(`land: no active ticket for ${features.join(", ") || "this job"}; nothing closed`);
+			console.log(`land: no active ticket for ${features.join(", ")}; nothing closed`);
 		}
 	} catch (error) {
 		console.log(`land: tickets stay active: ${error instanceof Error ? error.message : String(error)}`);

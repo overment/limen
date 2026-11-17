@@ -41,10 +41,12 @@ test("each refusal exits 1, names its cause and leaves no job, worktree or branc
 	await mkdir(join(p.root, "spec/features/active/F002-draft"));
 	context.after(() => rm(join(p.root, "spec/features/active/F002-draft"), { recursive: true }));
 	await writeFile(join(p.root, draft), "# F002 · Not committed yet\n");
+	git(p.root, "worktree", "add", "-q", "-b", "hand", join(p.parent, "hand")); // a worktree Limen did not make
 	const clean = traces();
 	const omp = ["--engine", "omp", "--provider", "p", "--model", "m", "--thinking", "high"];
 	const refusals: ReadonlyArray<readonly [readonly string[], string, Record<string, string>?]> = [
 		[["spawn", `Implement F002. Ticket: ${draft}`], draft],
+		[["spawn", "--branch", "hand", "work"], `in ${join(p.parent, "hand")}, which Limen did not make; use --review`],
 		[["spawn", "--role", "coordinator", "work"], "coordinator"],
 		[["spawn", "--engine", "claude", "work"], "--engine"],
 		[["spawn", "--engine", "pi", "work"], "PATH", { PATH: "/usr/bin:/bin" }],
@@ -127,6 +129,8 @@ test("a detached job runs in its own worktree from the base with the exact task 
 	const detail = limen(p, ["jobs", id]).stdout;
 	assert.ok(detail.includes("model served p/other · requested pi-claude/claude-opus-5-5"), detail);
 	assert.ok(detail.includes("tokens 2 turns · input 2 · output 20 · cache read 200 · cache write 2,000"), detail);
+	const again = spawnJob(p, "say again", ["--branch", `limen/${id}`]); // a job's own worktree is reused
+	assert.deepEqual([waitJob(p, again), jobFile(p, again, "worktree")], ["done", tree]);
 });
 
 test("a workspace job works in one child repository", async () => {

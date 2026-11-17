@@ -359,6 +359,11 @@ export function commitList(cwd: string, base: string, branch: string): string | 
 	const result = git(cwd, ["log", "--oneline", `${base}..${branch}`]);
 	return result.status === 0 ? result.stdout.trimEnd() : undefined;
 }
+/** Those of `paths` (relative to the top of `cwd`'s repository) that are, or hold, a file Git tracks. */
+export function trackedPaths(cwd: string, paths: readonly string[]): ReadonlySet<string> {
+	const files = requireGit(cwd, ["ls-files", "-z", "--", ...paths]).stdout.split("\0");
+	return new Set(paths.filter((path) => files.some((file) => file === path || file.startsWith(`${path}/`))));
+}
 /** Commits only `paths`, as they are in the working tree, beside whatever else is staged or changed; returns the short SHA. */
 export function commitPaths(cwd: string, paths: readonly string[], message: string): string {
 	requireGit(cwd, ["add", "-A", "--", ...paths]);

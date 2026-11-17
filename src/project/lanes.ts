@@ -2,8 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { readTickets, type TicketRecord } from "../picture/tickets.ts";
-import { commitPaths, dirtyPaths, isGitRepository } from "./git.ts";
-import { planningSource } from "./planning.ts";
+import { commitPaths, dirtyPaths, isGitRepository, trackedPaths } from "./git.ts";
 import { ARCHIVE, type ArchiveRow, archiveRows } from "./series.ts";
 
 /** PROVEN names this many landed features; every month folder keeps a count line below them. */
@@ -95,34 +94,39 @@ export async function writeBoard(root: string): Promise<boolean> {
 }
 
 /**
- * Moves each named active ticket to `done/<month>/` with a `landed` date and rebuilds the board. In committed planning
- * the move and the board are one commit, `Close FNNN: <reason>`; a board or ticket another session is editing stops the
- * close before anything moves.
+ * Moves each named active ticket to `done/<month>/` with a `landed` date and rebuilds the board. Whatever Git tracks of
+ * the old folders and the board is one commit, `Close FNNN: <reason>`, whatever the planning source: a private plant
+ * can still track its tickets. `uncommitted` says, for each path left out, why. A board or ticket another session is
+ * editing stops the close before anything moves.
  */
 export async function closeTickets(
 	root: string,
 	codes: readonly string[],
 	reason: string,
 	today = localDate(),
-): Promise<{ readonly moved: readonly string[]; readonly commit?: string }> {
+): Promise<{ readonly moved: readonly string[]; readonly commit?: string; readonly uncommitted: readonly string[] }> {
 	const wanted = new Set(codes.map((code) => code.toUpperCase()));
 	const tickets = (await readTickets(root)).tickets.filter(
 		(ticket) => ticket.lane === "active" && wanted.has(ticket.code.toUpperCase()),
 	);
 	if (tickets.length === 0) {
-		return { moved: [] };
+		return { moved: [], uncommitted: [] };
 	}
-	const committed = planningSource(root) === "committed" && isGitRepository(root);
+	const repository = isGitRepository(root);
 	const folders = tickets.map((ticket) => dirname(ticket.path));
-	if (committed) {
+	const tracked = repository ? trackedPaths(root, [...folders, BOARD]) : new Set<string>();
+	if (tracked.size) {
 		const busy = dirtyPaths(root).paths.filter(
-			(path) => path === BOARD || folders.some((from) => path.startsWith(`${from}/`)),
+			(path) => tracked.has(path) || folders.some((from) => tracked.has(from) && path.startsWith(`${from}/`)),
 		);
 		if (busy.length) {
 			const named = tickets.map((ticket) => ticket.code).join(" ");
 			throw new Error(`uncommitted changes in ${busy.join(", ")}; commit them, then run limen ticket done ${named}`);
 		}
 	}
+	const why = (path: string) => (repository ? `Git does not track ${path}` : `${root} is not a Git repository`);
+	const paths: string[] = [];
+	const uncommitted: string[] = [];
 	const moved: string[] = [];
 	for (const from of folders) {
 		const to = `spec/features/done/${today.slice(0, 7)}/${basename(from)}`;
@@ -131,13 +135,24 @@ export async function closeTickets(
 		const file = join(root, to, "ticket.md");
 		await writeFile(file, withLanded(await readFile(file, "utf8"), today));
 		moved.push(to);
+		if (tracked.has(from)) {
+			paths.push(from, to);
+		} else {
+			uncommitted.push(`${to} stays uncommitted: ${why(from)}`);
+		}
 	}
-	const board = (await writeBoard(root)) ? [BOARD] : [];
-	if (!committed) {
-		return { moved };
+	if (await writeBoard(root)) {
+		if (tracked.has(BOARD)) {
+			paths.push(BOARD);
+		} else {
+			uncommitted.push(`${BOARD} stays uncommitted: ${why(BOARD)}`);
+		}
+	}
+	if (!paths.length) {
+		return { moved, uncommitted };
 	}
 	const message = `Close ${tickets.map((ticket) => ticket.code).join(", ")}: ${reason}`;
-	return { moved, commit: commitPaths(root, [...folders, ...moved, ...board], message) };
+	return { moved, commit: commitPaths(root, paths, message), uncommitted };
 }
 
 function replaceSection(text: string, heading: string, body: readonly string[], before: readonly string[]): string {

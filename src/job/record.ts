@@ -7,7 +7,7 @@ import { processAlive, processInfo } from "../runtime/contain.ts";
 import { jobMembership, saveJson, startGroupAdvance } from "./group-cabinet.ts";
 import { syncLifecycle } from "./group-events.ts";
 import { isTerminal, type TerminalState } from "./job.ts";
-import { noteCheckOpen } from "./task-note.ts";
+import { noteCheckOpen, ticketCheckOpen } from "./task-note.ts";
 
 // The job record is a directory of plain files. `state` is the commit point observers key on;
 // everything a reader needs must be durable before it flips to a terminal value.
@@ -44,7 +44,10 @@ export async function finalizeJob(
 	}
 	await recordCommits(jobDir).catch(() => {});
 	// A done the coordinator asked for (`done: <reason>`) already accepts what is open.
-	const open = state === "done" && !detail.startsWith("done:") ? noteCheckOpen(jobDir) : [];
+	const open =
+		state === "done" && !detail.startsWith("done:")
+			? [...noteCheckOpen(jobDir), ...(await ticketCheckOpen(jobDir))]
+			: [];
 	if (open.length) {
 		await atomicWrite(`${jobDir}/open-checks`, `${open.join("\n")}\n`);
 	}

@@ -1,6 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { jobFeatures } from "../job/job.ts";
+import { commitFeatures, jobFeatures } from "../job/job.ts";
 import { formatAge } from "../job/view.ts";
 import { readTickets } from "../picture/tickets.ts";
 import { commitList, limenRoot, unlandedBranches, workspaceRepository } from "../project/git.ts";
@@ -149,11 +149,12 @@ async function readJobs(root: string): Promise<BoardJob[]> {
 			// A running job has not recorded its commits yet; read the ones its branch holds beyond this checkout.
 			const log = state === "running" && branch ? (commitList(repository, "HEAD", branch) ?? "") : commits;
 			const subjects = log.split("\n").map((line) => line.replace(/^\S+ /, ""));
+			const named = jobFeatures(label, id, task);
 			return {
 				id,
 				label: label || id,
 				state,
-				features: jobFeatures(label, id, task, subjects),
+				features: named.size ? named : commitFeatures(subjects),
 				branch,
 				repository,
 				startedAt: Date.parse(started) || 0,

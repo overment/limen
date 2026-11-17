@@ -629,7 +629,26 @@ async function planWorktree(input: {
 	if (await liveJobUsesBranch(input.jobsRoot, branch, input.repo)) {
 		throw new Error(`branch ${branch} already has a live job`);
 	}
-	return existing ? { kind: "reuse", path: existing.path, branch } : { kind: "add-branch", path, branch };
+	if (!existing) {
+		return { kind: "add-branch", path, branch };
+	}
+	// A worktree a person or another tool made holds their work; a job there would write into it (F971).
+	if (!(await jobOwnsWorktree(input.jobsRoot, existing.path))) {
+		throw new Error(
+			`branch ${branch} is checked out in ${existing.path}, which Limen did not make; use --review to read it detached`,
+		);
+	}
+	return { kind: "reuse", path: existing.path, branch };
+}
+/** True when a job record's `worktree` file names `path`. */
+async function jobOwnsWorktree(jobsRoot: string, path: string): Promise<boolean> {
+	for (const entry of await readdir(jobsRoot, { withFileTypes: true })) {
+		const worktree = entry.isDirectory() ? await text(`${jobsRoot}/${entry.name}/worktree`) : "";
+		if (worktree && resolve(worktree) === resolve(path)) {
+			return true;
+		}
+	}
+	return false;
 }
 function executeWorktree(root: string, plan: WorktreePlan): string {
 	if (plan.kind === "detach") {

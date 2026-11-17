@@ -197,17 +197,20 @@ export function closedJobFeatures(label: string, id: string, closed: ReadonlySet
 	const named = [...new Set(`${label}\n${id}`.match(/\bF\d+\b/gi)?.map((feature) => feature.toUpperCase()))];
 	return named.every((feature) => closed.has(feature)) ? named : [];
 }
-/**
- * The features a job works on: those its label, ID or `Ticket:` pointers name. A job that names none works on the
- * `FNNN` that starts its commit subjects; a branch that merged main also carries other features' commits, so a named
- * feature wins. `limen land` closes these tickets and `limen board` lists the job under them.
- */
-export function jobFeatures(label: string, id: string, task: string, subjects: readonly string[]): ReadonlySet<string> {
+/** The features a job names: in its label, ID or `Ticket:` pointers. `limen land` closes only these tickets. */
+export function jobFeatures(label: string, id: string, task: string): ReadonlySet<string> {
 	const pointers = ticketPointers(task).map(({ path }) => /\b(F\d+)-/.exec(path)?.[1] ?? "");
-	const named = [...(`${label}\n${id}`.match(/\bF\d+\b/gi) ?? []), ...pointers];
-	const features = named.length ? named : subjects.map((subject) => /^(F\d+)\b/i.exec(subject)?.[1] ?? "");
-	return new Set(features.filter(Boolean).map((feature) => feature.toUpperCase()));
+	return upper([...(`${label}\n${id}`.match(/\bF\d+\b/gi) ?? []), ...pointers]);
 }
+/**
+ * The `FNNN` that start commit subjects. A branch that merged main also carries other features' commits, so these are
+ * candidates: `limen board` lists a job that names no feature under them, and `limen land` only prints them.
+ */
+export function commitFeatures(subjects: readonly string[]): ReadonlySet<string> {
+	return upper(subjects.map((subject) => /^(F\d+)\b/i.exec(subject)?.[1] ?? ""));
+}
+const upper = (features: readonly string[]): ReadonlySet<string> =>
+	new Set(features.filter(Boolean).map((feature) => feature.toUpperCase()));
 export function renderJob(job: Job, view: JobView): string {
 	const facts = [
 		`${view.openChecks ? "DONE WITH OPEN CHECKS" : PHASE_LABELS[job.phase]} ${job.label}`,

@@ -145,6 +145,9 @@ async function ticketDone(args: readonly string[], cwd: string): Promise<void> {
 	for (const path of closed.moved) {
 		console.log(`closed ${path}${closed.commit ? ` in ${closed.commit}` : ""}`);
 	}
+	for (const line of closed.uncommitted) {
+		console.log(line);
+	}
 	if (missing.length) {
 		throw new Error(`no active ticket for ${missing.join(", ")} in ${root}/spec/features/active/`);
 	}

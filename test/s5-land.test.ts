@@ -1,11 +1,10 @@
 // S5 · Land. One plant whose main already holds more test lines than its cap. Every refusal must exit 1 and leave main
 // where it was; the candidates that pass land by fast-forward and by merge beside another session's uncommitted file.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
-import { git, jobDir, jobFile, limen, type Plant, plant, release, spawnJob, TICKET, until, waitJob } from "./plant.ts";
+import { git, jobDir, jobFile, limen, type Plant, plant, release, spawnJob, TICKET, waitJob } from "./plant.ts";
 
 let p: Plant;
 let main: string;
@@ -31,7 +30,7 @@ function done(task: string, flags: readonly string[] = []): string {
 }
 
 // Each spawn prunes the worktrees of finished jobs, so a branch gets its extra commit in a worktree of its own.
-async function amend(id: string, files: Readonly<Record<string, string>>): Promise<void> {
+async function amend(id: string, files: Readonly<Record<string, string>>, subject = "candidate"): Promise<void> {
 	const worktree = join(p.parent, `amend-${id}`);
 	git(p.root, "worktree", "add", "-q", "--force", worktree, jobFile(p, id, "branch"));
 	for (const [path, text] of Object.entries(files)) {
@@ -39,7 +38,7 @@ async function amend(id: string, files: Readonly<Record<string, string>>): Promi
 		await writeFile(join(worktree, path), text);
 	}
 	git(worktree, "add", "-A");
-	git(worktree, "commit", "-q", "-m", "candidate");
+	git(worktree, "commit", "-q", "-m", subject);
 	git(p.root, "worktree", "remove", "--force", worktree);
 }
 
@@ -51,18 +50,12 @@ function refused(id: string, env: Readonly<Record<string, string>> = {}, flags: 
 	return run.stderr;
 }
 
-/** The files a job's branch adds on top of main. */
-function changed(id: string): string[] {
-	return git(p.root, "diff", "--name-only", `main...${jobFile(p, id, "branch")}`).split("\n");
-}
-
 test("a running, an empty and a failed job are refused", async () => {
 	job.running = spawnJob(p, "commit\nblock");
 	job.empty = done("say nothing to commit");
 	job.failed = spawnJob(p, "commit\nfail 3", ["--label", "demo · F001"]);
 	assert.equal(waitJob(p, job.failed), "failed");
 	assert.match(limen(p, ["board"]).stdout, /`F001-demo` \(🟠 ACTIVE\)[^\n]*\n {2}- last job failed: demo · F001/);
-	await until(jobDir(p, job.running), () => existsSync(join(jobDir(p, job.running), "fake-blocked-1")));
 	refused(job.running);
 	await release(jobDir(p, job.running));
 	assert.equal(waitJob(p, job.running), "done");
@@ -90,51 +83,54 @@ test("another target, a group member, a staged target and a dirty file in the me
 	await writeFile(join(p.root, "staged.txt"), "staged\n");
 	git(p.root, "add", "staged.txt");
 	assert.match(refused(job.a), /staged\.txt/);
-	git(p.root, "rm", "-q", "--cached", "staged.txt");
-	await rm(join(p.root, "staged.txt"));
+	git(p.root, "rm", "-qf", "staged.txt");
 
-	const [file = ""] = changed(job.a);
+	const [file = ""] = git(p.root, "diff", "--name-only", `main...${jobFile(p, job.a, "branch")}`).split("\n");
 	await writeFile(join(p.root, file), "another session\n");
 	assert.ok(refused(job.a).includes(file));
 	assert.equal(await readFile(join(p.root, file), "utf8"), "another session\n");
 	await rm(join(p.root, file));
 });
 
-test("a ticket that fails the strict check is refused with the keeper command", async () => {
-	// The job files a ticket that touches no known place.
-	job.ticket = done("commit");
-	const ticket = TICKET.replace("F001-demo", "F002-bad");
-	await amend(job.ticket, {
-		[ticket]: (await readFile(join(p.root, TICKET), "utf8")).replace("demo.place", "nope").replaceAll("F001", "F002"),
-	});
+test("a bad ticket ends its job with open checks and is refused with the keeper command; so are test lines past the cap", async () => {
+	// The job changes its ticket to touch no known place and to carry an unknown field.
+	job.ticket = spawnJob(p, "block\ncommit");
+	const text = (await readFile(join(p.root, TICKET), "utf8")).replace("demo.place", "nope");
+	await writeFile(join(jobFile(p, job.ticket, "worktree"), TICKET), text.replace("opened", "size: big\nopened"));
+	await release(jobDir(p, job.ticket));
+	assert.equal(waitJob(p, job.ticket), "done");
+	assert.match(jobFile(p, job.ticket, "open-checks"), /^ticket check: error \S+:4: unknown ticket field "size"; fix/m);
 	const stderr = refused(job.ticket);
-	assert.ok(stderr.includes(`${ticket}:3`), stderr);
-	assert.ok(stderr.includes(`limen keeper ${ticket} --job ${job.ticket}`), stderr);
-});
-
-test("a branch that adds test lines past the cap is refused and names the numbers", async () => {
+	assert.ok(stderr.includes(`${TICKET}:3`), stderr);
+	assert.ok(stderr.includes(`limen keeper ${TICKET} --job ${job.ticket}`), stderr);
 	await amend(job.running, { "test/new.test.ts": lines(1) });
 	// main holds 8 lines, the cap is 5, the branch adds 1: 9 lines, 1 to remove.
 	assert.match(refused(job.running), /\b9\b[^\n]*\b5\b[^\n]*\b1\b/);
 });
 
-test("a done job fast-forwards without --yes off a TTY, a landed branch is deleted, and a merge lands beside an uncommitted file and closes its ticket", async () => {
+test("a done job fast-forwards without --yes off a TTY, a landed branch is deleted, and a merge lands beside an uncommitted file and closes its ticket in private planning too; ticket done names what it leaves uncommitted", async () => {
 	// B starts from the same main as A and removes test lines, leaving test/ still over the cap.
 	job.b = done("commit", ["--label", "demo · F001"]);
 	await amend(job.b, { "test/old.test.ts": lines(6) });
+	await amend(job.a, { "a1.txt": "" }, "F001 another job's commit");
+	await amend(job.a, { "a2.txt": "" }, "F009 one more");
 	const a = git(p.root, "rev-parse", jobFile(p, job.a, "branch"));
-	limen(p, ["land", job.a]);
+	assert.match(limen(p, ["land", job.a]).stdout, /names no ticket, so nothing closed\. Its commits name F009, F001;/);
 	assert.equal(git(p.root, "rev-parse", "main"), a);
 	await writeFile(join(p.root, "draft.txt"), "another session drafts\n");
 	const status = git(p.root, "status", "--porcelain");
 	const b = git(p.root, "rev-parse", jobFile(p, job.b, "branch"));
-	limen(p, ["land", job.b, "--yes"]);
+	await writeFile(join(p.root, ".limen/planning-source"), "private\n");
+	assert.match(limen(p, ["land", job.b, "--yes"]).stdout, /land: closed \S+F001-demo in \w+;/);
 	assert.equal(git(p.root, "branch", "--list", jobFile(p, job.a, "branch"), jobFile(p, job.b, "branch")), "");
 	assert.deepEqual(git(p.root, "log", "-1", "--format=%P", "main^").split(" "), [a, b]);
 	assert.equal(git(p.root, "show", "main:test/old.test.ts"), lines(6).trim());
 	assert.equal(git(p.root, "status", "--porcelain"), status);
 	const board = git(p.root, "show", "main:spec/build.md");
 	assert.match(board, /Current[^#]*## NOW\n\n<!--.*-->\n\n## [\s\S]*`F001-demo` \(🟢 PROVEN\).*landed \d/);
+	await mkdir(join(p.root, "spec/features/active/F004-x"));
+	await writeFile(join(p.root, "spec/features/active/F004-x/ticket.md"), "# F004 · x\n");
+	assert.match(limen(p, ["ticket", "done", "F004"]).stdout, /F004-x stays uncommitted: Git does not track \S+-x$/m);
 });
 
 test("a land that conflicts beside an uncommitted file aborts and leaves the checkout as it was", async () => {
