@@ -1,5 +1,6 @@
 import { readdirSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
 import { readOptional } from "../project/inherit.ts";
 
 // Which shell commands a job's session surely ran, so a "Note check" line marked proven can name one as its evidence.
@@ -34,8 +35,12 @@ export const NOT_NAMED = "no shell call names it as a command";
 type Piece = { readonly words: string; readonly sep: string };
 type Call = { readonly command: string; ok: boolean };
 type Message = { role?: unknown; toolCallId?: unknown; toolName?: unknown; isError?: unknown; content?: unknown };
-/** One simple command of a recorded bash call; `why` is empty when the call proves that it ran. */
-export type Run = { readonly words: string; readonly why: string };
+/**
+ * One simple command of a recorded bash call; `why` is empty when the call proves that it ran. `cwd` is the call's
+ * working folder, the session's; `dir` is the folder the command ran in, moved by a `cd` before it in the same call.
+ * Either is empty when Limen cannot tell.
+ */
+export type Run = { readonly words: string; readonly why: string; readonly cwd: string; readonly dir: string };
 /** A command of a named chain that no call proves, and why. */
 export type Gap = { readonly command: string; readonly why: string };
 
@@ -45,17 +50,26 @@ export type Gap = { readonly command: string; readonly why: string };
  */
 export function sessionRuns(jobDir: string): Run[] {
 	const omp = readOptional(join(jobDir, "engine"))?.trim() === "omp";
-	return transcripts(jobDir).flatMap((lines) => {
+	return transcripts(jobDir).flatMap(({ cwd, lines }) => {
 		let kept = "";
 		return bashCalls(lines).flatMap(({ command, ok }) => {
 			const parts = pieces(command);
 			const held = kept && `an earlier call in OMP's persistent shell holds \`${kept}\``;
 			const why = (ok ? "" : "its shell call did not end with exit 0") || held || chainWhy(command, parts);
 			kept ||= omp ? keptWord(command, parts) : "";
-			return parts.map(({ words }, index) => ({
-				words: words.replace(PREFIX, ""),
-				why: why || (PIPES.has(parts[index + 1]?.sep ?? "") ? "a `|` follows it and hides its exit status" : ""),
-			}));
+			// OMP's shell keeps the folder of an earlier call; only Pi's fresh shell starts in the session's folder.
+			const start = omp ? "" : cwd;
+			let dir = start;
+			return parts.map(({ words }, index) => {
+				const run = {
+					words: words.replace(PREFIX, ""),
+					why: why || (PIPES.has(parts[index + 1]?.sep ?? "") ? "a `|` follows it and hides its exit status" : ""),
+					cwd: start,
+					dir,
+				};
+				dir = movedTo(dir, run.words);
+				return run;
+			});
 		});
 	});
 }
@@ -64,12 +78,37 @@ export function sessionRuns(jobDir: string): Run[] {
 const REDIRECT = /(?:^|\s)(?:\d|&)?>>?\s*([^\s&|;<>'"`]+)/g;
 
 /**
- * True when a simple command that surely ran wrote `path` by redirection. The command may name it from another
- * directory, so one path that ends with the other counts: `> /abs/tmp/evidence/a.log` wrote `tmp/evidence/a.log`.
+ * True when a simple command that surely ran wrote `path` by redirection: the written path, made absolute against the
+ * folder the command ran in, is `path` made absolute against the call's working folder. No suffix match: `> a.log`
+ * proves `a.log`, not `x/a.log`. An unknown folder proves only an absolute path.
  */
 export function wroteFile(runs: readonly Run[], path: string): boolean {
-	const same = (target: string) => target === path || target.endsWith(`/${path}`) || path.endsWith(`/${target}`);
-	return runs.some(({ words, why }) => !why && [...words.matchAll(REDIRECT)].some(([, target = ""]) => same(target)));
+	const absolute = (dir: string, name: string) => {
+		const expanded = name.replace(/^~(?=\/)/, homedir());
+		return isAbsolute(expanded) ? resolve(expanded) : dir && resolve(dir, expanded);
+	};
+	return runs.some(
+		({ words, why, cwd, dir }) =>
+			!why &&
+			[...words.matchAll(REDIRECT)].some(([, target = ""]) => {
+				const written = absolute(dir, target);
+				return Boolean(written) && written === absolute(cwd, path);
+			}),
+	);
+}
+
+/** The folder after a simple command: `cd <dir>` moves it; any other `cd`, `pushd` or `popd` makes it unknown. */
+function movedTo(dir: string, words: string): string {
+	const [name = "", target, ...rest] = words.split(" ");
+	if (name !== "cd" && name !== "pushd" && name !== "popd") {
+		return dir;
+	}
+	const plain = name === "cd" && target && !rest.length && /^[\w@%+,./:~=-]+$/.test(target) && target !== "-";
+	if (!plain) {
+		return "";
+	}
+	const expanded = target.replace(/^~(?=\/|$)/, homedir());
+	return isAbsolute(expanded) ? expanded : dir && resolve(dir, expanded);
 }
 
 /** Undefined when each simple command of `named` starts one that surely ran: `npm test -- --grep x` runs `npm test`. */
@@ -118,7 +157,8 @@ function recorded(line: string): Message {
 	}
 }
 
-function transcripts(jobDir: string): string[][] {
+/** Each transcript's working folder, from its session line, and its tool call and tool result lines. */
+function transcripts(jobDir: string): Array<{ readonly cwd: string; readonly lines: string[] }> {
 	const dir = join(jobDir, "session");
 	let files: string[] = [];
 	try {
@@ -126,11 +166,23 @@ function transcripts(jobDir: string): string[][] {
 	} catch {
 		// A job without a transcript ran no command Limen can see.
 	}
-	return files.map((file) =>
-		(readOptional(join(dir, file)) ?? "")
-			.split("\n")
-			.filter((line) => line.includes('"toolCall"') || line.includes('"toolResult"')),
-	);
+	return files.map((file) => {
+		const all = (readOptional(join(dir, file)) ?? "").split("\n");
+		return {
+			cwd: sessionFolder(all[0] ?? ""),
+			lines: all.filter((line) => line.includes('"toolCall"') || line.includes('"toolResult"')),
+		};
+	});
+}
+
+/** The `cwd` of a transcript's first line, `{"type":"session",…}`; empty when it has none. */
+function sessionFolder(line: string): string {
+	try {
+		const header = JSON.parse(line);
+		return header?.type === "session" && typeof header.cwd === "string" && isAbsolute(header.cwd) ? header.cwd : "";
+	} catch {
+		return "";
+	}
 }
 
 /** Why exit 0 of this call proves nothing; empty when it is one chain of plain commands joined by `&&` or a pipe. */

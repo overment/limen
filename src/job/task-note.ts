@@ -16,6 +16,8 @@ export const COMPLAINTS = "spec/complain.md";
 // One "Note check" line: `<check>: <mark>`, then the evidence or the gap. Proven and followed close an item.
 const MARKED = /^(.+?):\s*(not proven|proven|changed|dropped|followed|broken)\b[\s.,;:]*(.*)$/i;
 const SHOWN = 10;
+// A `:line`, `:line-line` or `#anchor` after a cited file names a place in it.
+const LOCATION = /(?::\d+)+(?:-\d+)?$|#.*$/;
 const FORMAT = [
 	"Write a plan, not a task copy or a result log. Use plain technical English. Aim for six lines in three parts:",
 	'- Done means: two to four end checks. Each line states what must be true, then "Shown by:" and the command or ' +
@@ -164,7 +166,7 @@ export function noteCheckOpen(jobDir: string): string[] {
 		},
 		written: (name) => {
 			runs ??= sessionRuns(jobDir);
-			return wroteFile(runs, name);
+			return wroteFile(runs, name.replace(LOCATION, ""));
 		},
 		// The worktree's `tmp/evidence` is the evidence folder a job keeps (in a plant, a link out of the worktree).
 		roots: [
@@ -287,7 +289,7 @@ function missingEvidence(evidence: string, seen: Seen): string {
 
 /** A path as written, or relative to one of `roots`; a `:line` or `#anchor` suffix is ignored. */
 function fileExists(name: string, roots: readonly string[]): boolean {
-	const path = name.replace(/^~(?=\/)/, homedir()).replace(/(?::\d+)+(?:-\d+)?$|#.*$/, "");
+	const path = name.replace(/^~(?=\/)/, homedir()).replace(LOCATION, "");
 	return (isAbsolute(path) ? [path] : roots.map((root) => resolve(root, path))).some((each) => existsSync(each));
 }
 
