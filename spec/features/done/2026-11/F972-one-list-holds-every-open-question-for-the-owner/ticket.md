@@ -2,6 +2,7 @@
 touches:
   - limen.commands
 opened: 2026-11-17
+landed: 2026-11-17
 ---
 
 # F972 · One list holds every open question for the owner
