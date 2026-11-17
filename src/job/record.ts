@@ -6,7 +6,7 @@ import { commitList, headCommit } from "../project/git.ts";
 import { processAlive, processInfo } from "../runtime/contain.ts";
 import { jobMembership, saveJson, startGroupAdvance } from "./group-cabinet.ts";
 import { syncLifecycle } from "./group-events.ts";
-import { isTerminal, type TerminalState } from "./job.ts";
+import { isTerminal, type TerminalState, UNFINISHED } from "./job.ts";
 import { noteCheckOpen, ticketCheckOpen } from "./task-note.ts";
 
 // The job record is a directory of plain files. `state` is the commit point observers key on;
@@ -34,12 +34,31 @@ export function isFailedStopReason(reason: string): boolean {
 export const requestedTerminal = (reason: string): "done" | "stopped" =>
 	reason.startsWith("done:") ? "done" : "stopped";
 /**
- * A clean end is `done` only with the finish receipt: `session-ended`, which only the `finish` tool writes. Any other
- * clean end (an exit, a lost engine, an idle close) is `ended`. A group member is the exception: nobody types into it,
- * so its round ends with its turn, and its group reads the result.
+ * How a run ended with no stop and no failed stop reason. `turn`: its last turn ended and the engine exited or Limen
+ * closed the idle session. `exited`: the supervisor saw the hosted engine end. `lost`: the reaper found its supervisor
+ * and its engine gone.
  */
-export async function cleanEnd(jobDir: string): Promise<"done" | "ended"> {
-	return (await textFile(`${jobDir}/session-ended`)) || (await textFile(`${jobDir}/group`)) ? "done" : "ended";
+export type CleanEnd = "turn" | "exited" | "lost";
+/**
+ * A clean end is `done` only with the finish receipt: `session-ended`, which only the `finish` tool writes. Two kinds
+ * of job end without it by design and read `done` as before. A group member's round ends with its turn: nobody types
+ * into it. A team coordinator (role `coordinator`, only `limen group start` makes one) also ends when its tab closes.
+ * Any other clean end is `failed`, and `unfinished` holds why, so the wake, `status` and `land` can say that its work
+ * may be complete. No new state: a coordinator session that still runs an older wake hook knows `failed`.
+ */
+export async function finalizeClean(jobDir: string, how: CleanEnd, detail: string): Promise<void> {
+	const receipt = Boolean(await textFile(`${jobDir}/session-ended`));
+	const member = how === "turn" && Boolean(await textFile(`${jobDir}/group`));
+	const coordinator = how !== "lost" && (await textFile(`${jobDir}/role`)) === "coordinator";
+	if (receipt || member || coordinator) {
+		await finalizeJob(jobDir, "done", detail);
+		return;
+	}
+	if (isTerminal(await textFile(`${jobDir}/state`))) {
+		return;
+	}
+	await atomicWrite(`${jobDir}/unfinished`, `${UNFINISHED[how]}\n`);
+	await finalizeJob(jobDir, "failed", `${UNFINISHED[how]}: ${detail}`);
 }
 export async function finalizeJob(
 	jobDir: string,

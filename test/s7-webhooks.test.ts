@@ -80,7 +80,7 @@ test("a continuation from a subdirectory keeps the parent's config and author ro
 	const parent = ids[1] ?? "";
 	const id = run(["continue", parent, "say continued"], join(p.root, "spec"));
 	ids.push(id);
-	assert.equal(wait(id), "ended");
+	assert.equal(wait(id), "failed");
 	await settled(id);
 	const urls = payloads().flatMap((ping) => (ping.body.jobId === id ? [ping.url] : []));
 	assert.deepEqual(urls, [URLS[0]]);
@@ -131,7 +131,7 @@ test("a ping whose deliverer was killed mid-send goes out with the next limen co
 	await writeFile(join(p.root, ".limen/finish-webhook.env"), config);
 	await respond(p, [{ match: "/later", delayMs: 5_000, upTo: 1, body: {} }]);
 	const id = spawn("commit", "S7 crashed");
-	assert.equal(wait(id), "ended");
+	assert.equal(wait(id), "failed");
 	await until(p.parent, () => requests(p).some((request) => request.url === url));
 	process.kill(Number(jobFile(p, id, "finish-webhook-lease")), "SIGKILL");
 	run(["jobs"]);
@@ -143,7 +143,7 @@ test("a ping whose deliverer was killed mid-send goes out with the next limen co
 });
 
 test("no secret or target URL leaves the request header, and nothing names the quiet job", () => {
-	assert.deepEqual([wait(quiet), requests(p).length], ["ended", 12]);
+	assert.deepEqual([wait(quiet), requests(p).length], ["failed", 12]);
 	const sealed = (request: ReturnType<typeof requests>[number]) =>
 		request.url.startsWith("https://hooks.s7.test/") && SECRETS.includes(request.headers.authorization ?? "");
 	assert.ok(requests(p).every(sealed) && payloads().every((ping) => ping.body.jobId !== quiet));

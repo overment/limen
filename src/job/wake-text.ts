@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ticketPointers } from "../project/planning.ts";
-import { producedNothing } from "./job.ts";
+import { producedNothing, unfinishedStep } from "./job.ts";
 import { openChecks } from "./task-note.ts";
 import { claimSlots, deliveryExists } from "./wake-delivery.ts";
 
@@ -65,7 +65,9 @@ export function completionWake(
 	const task = firstSentence(text(join(job, "task.md")));
 	// A done job whose final "Note check" left items open is not a plain done; the lead says so and lists them.
 	const open = state === "done" ? openChecks(job) : [];
-	const shown = open.length ? "done with open checks" : state;
+	// A failed job that ended without `finish` is no crash: its work may be complete (`unfinished`).
+	const unfinished = state === "failed" ? text(join(job, "unfinished")) : "";
+	const shown = open.length ? "done with open checks" : unfinished ? `failed (${unfinished})` : state;
 	const said = task
 		? `Limen job ${JSON.stringify(label)}: ${task}\nis ${shown} (${id}) on branch ${branch}${location}.`
 		: `Limen job ${JSON.stringify(label)} is ${shown} (${id}) on branch ${branch}${location}.`;
@@ -76,10 +78,8 @@ export function completionWake(
 	const scout = state === "done" && !empty && text(join(job, "role")) === "scout";
 	const facts = empty ? "It produced nothing (0 tool calls, no commits)." : "";
 	let handoff = "The job failed or stopped; inspect the failure before deciding whether to resume work.";
-	if (state === "ended") {
-		handoff =
-			"The job ended without finish: its engine exited or was lost before the agent called finish. " +
-			"Land refuses it. Continue it, review it, or tell the user why you accept it.";
+	if (unfinished) {
+		handoff = `${unfinishedStep(unfinished, id)} Land refuses it until it is done.`;
 	}
 	if (state === "done") {
 		handoff = scout
@@ -101,6 +101,10 @@ export function completionWake(
 		instruction =
 			routeInstruction ??
 			`Inspect the job record, branch diff and commits, log/session, and relevant checks. ${land} If a check blocks landing, name that check and resume a focused fix. ${keeperHint(job, id)} After it lands, continue with the next item on the board. Keep the user informed; ask only when genuine product ambiguity, a scope or risk tradeoff, or an irreversible action needs a human decision.`;
+	}
+	if (unfinished) {
+		instruction =
+			"Read its final message and the branch diff. Keep the user informed; ask only when a genuine product decision needs them.";
 	}
 	if (scout) {
 		instruction =

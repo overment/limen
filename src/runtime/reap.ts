@@ -141,9 +141,9 @@ export async function reapDeadJobs(
 			if (hosted && (await recoveryTarget(jobDir)) !== "missing") {
 				continue;
 			}
-			// A hosted job whose supervisor and engine are both gone ends as its engine did: done only with a finish receipt.
+			// A hosted job whose supervisor and engine are both gone: done only with a finish receipt, else failed.
 			if (hosted) {
-				await finishHostedJob(jobDir, "hosted supervisor and engine lost");
+				await finishHostedJob(jobDir, "lost", "hosted supervisor and engine lost");
 			} else {
 				await finalizeJob(jobDir, "failed", "process group gone");
 			}

@@ -104,7 +104,7 @@ export function noteCheck(jobDir: string, finishTool: boolean): string {
 		"Do not repeat a run-once check or run a forbidden check to clear the note. " +
 			"Report any remaining gap without claiming completion.",
 		complaintStep(resolve(jobDir, "..", "..", ".."), "Do not mention this step in your final message."),
-		// Only `finish` records done; a run that exits without it ends as `ended`.
+		// Only `finish` records done; a run that exits without it fails as ended without finish.
 		`Then call finish${finishTool ? " again" : ""}. Its handoff is that whole final message, with the "Note check".`,
 	].join("\n");
 }

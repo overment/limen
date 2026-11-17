@@ -99,7 +99,7 @@ test("a detached job runs in its own worktree from the base with the exact task 
 	}
 	assert.deepEqual(readFileSync(index), bytes);
 	await release(dir);
-	assert.deepEqual([waitJob(p, id), readFileSync(join(dir, "task.md"), "utf8")], ["ended", task]);
+	assert.deepEqual([waitJob(p, id), readFileSync(join(dir, "task.md"), "utf8")], ["failed", task]);
 	assert.equal(readFileSync(join(dir, "fake-task.txt"), "utf8"), task);
 	const argv: string[] = json(join(dir, "fake-argv.json"));
 	assert.ok(!argv.some((value) => value.includes("say all done")), "the task stays out of argv");
@@ -127,7 +127,7 @@ test("a detached job runs in its own worktree from the base with the exact task 
 	assert.ok(detail.includes("model served p/other · requested pi-claude/claude-opus-5-5"), detail);
 	assert.ok(detail.includes("tokens 2 turns · input 2 · output 20 · cache read 200 · cache write 2,000"), detail);
 	const again = spawnJob(p, "say again", ["--branch", `limen/${id}`]); // a job's own worktree is reused
-	assert.deepEqual([waitJob(p, again), jobFile(p, again, "worktree")], ["ended", tree]);
+	assert.deepEqual([waitJob(p, again), jobFile(p, again, "worktree")], ["failed", tree]);
 });
 
 test("a workspace job works in one child repository", async () => {
@@ -135,7 +135,7 @@ test("a workspace job works in one child repository", async () => {
 	await Promise.all(["api", "web"].map((name) => repository(join(workspace, name))));
 	assert.equal(limen(p, ["workspace", "init"], { cwd: workspace }).status, 0);
 	const id = spawnJob(p, "commit", ["--repo", "api", "--engine", "pi"], { cwd: workspace });
-	assert.equal(waitJob(p, id, { cwd: workspace }), "ended");
+	assert.equal(waitJob(p, id, { cwd: workspace }), "failed");
 	assert.equal(readFileSync(join(workspace, ".limen/jobs", id, "repo"), "utf8"), "api\n");
 	assert.match(limen(p, ["jobs", id], { cwd: workspace }).stdout, /\n {2}spawned-by user \S+, parent .+ \(pid \d+\)\n/);
 	assert.equal(git(join(workspace, "api"), "rev-list", "--count", `main..limen/${id}`), "1");

@@ -511,7 +511,7 @@ function jobRecord(loaded: LoadedJob, facts: JobFacts): JobRecord {
 		...(recordedTools !== undefined ? { toolCalls: recordedTools } : {}),
 		...(empty ? { producedNothing: true } : {}),
 		...(fields.lastTool ? { lastTool: displayed(fields.lastTool, detailed) } : {}),
-		...(job.phase !== "running" && job.phase !== "done" && reason && reason !== "see log" ? { reason } : {}),
+		...((job.phase === "failed" || job.phase === "stopped") && reason && reason !== "see log" ? { reason } : {}),
 		...(evidence.openChecks ? { reason: "done with open checks" } : {}),
 		elapsedMs: observedAt - facts.startedAt.getTime(),
 		silentMs: observedAt - logStat.mtimeMs,
@@ -549,7 +549,7 @@ function recordedEvidence(loaded: LoadedJob, diffstat: string): Partial<JobRecor
 function stopSummary(line: string): string {
 	const reason = line
 		.replace(/^\[limen [^\]]*\]\s*/, "")
-		.replace(/^(error|failed|stopped|ended):\s*/, "")
+		.replace(/^(error|failed|stopped):\s*/, "")
 		.replace(/\s+/g, " ");
 	if (!/\b429\b/.test(reason) || !/rate_limit_error|rate limit/i.test(reason)) {
 		return reason;
@@ -631,7 +631,7 @@ async function readLog(path: string): Promise<{ tail: string; detail: string }> 
 			const overflow = bytes.byteLength > 4_096;
 			const slice = overflow ? bytes.subarray(bytes.byteLength - 4_096) : bytes;
 			const tail = overflow ? slice.toString("utf8").replace(/^[^\n]*\n?/, "…\n") : slice.toString();
-			return { tail, detail: lines.findLast((line) => /^\[limen [^\]]*\] (failed|stopped|ended):/.test(line)) ?? "" };
+			return { tail, detail: lines.findLast((line) => /^\[limen [^\]]*\] (failed|stopped):/.test(line)) ?? "" };
 		} finally {
 			await handle.close();
 		}

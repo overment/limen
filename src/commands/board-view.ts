@@ -21,6 +21,8 @@ interface BoardJob {
 	readonly repository: string;
 	readonly startedAt: number;
 	readonly finishedAt: number;
+	/** Why a failed job ended without `finish`; "" for any other job. */
+	readonly unfinished: string;
 }
 
 export async function boardCommand(args: readonly string[], cwd: string): Promise<void> {
@@ -82,6 +84,10 @@ async function withJobs(board: string, jobs: readonly BoardJob[]): Promise<strin
 			return [line];
 		}
 		const ended = `${last.label} (\`${last.id}\`, ${formatAge(now - last.finishedAt)})`;
+		if (last.unfinished) {
+			const step = `limen continue ${last.id} "Call finish with your handoff."`;
+			return [line, `  - last job ${last.unfinished}: ${ended}; its work may be complete: ${step}`];
+		}
 		if (last.state !== "done") {
 			return [line, `  - last job ${last.state}: ${ended}`];
 		}
@@ -135,16 +141,25 @@ async function readJobs(root: string): Promise<BoardJob[]> {
 	return Promise.all(
 		ids.map(async (id) => {
 			const dir = join(jobsRoot, id);
-			const [state = "", label = "", task = "", commits = "", branch = "", repo = "", started = "", finished = ""] =
-				await Promise.all([
-					shownState(dir),
-					...["label", "task.md", "commits", "branch", "repo", "started-at", "finished-at"].map((name) =>
-						readFile(join(dir, name), "utf8").then(
-							(value) => value.trim(),
-							() => "",
-						),
+			const [
+				state = "",
+				label = "",
+				task = "",
+				commits = "",
+				branch = "",
+				repo = "",
+				started = "",
+				finished = "",
+				left = "",
+			] = await Promise.all([
+				shownState(dir),
+				...["label", "task.md", "commits", "branch", "repo", "started-at", "finished-at", "unfinished"].map((name) =>
+					readFile(join(dir, name), "utf8").then(
+						(value) => value.trim(),
+						() => "",
 					),
-				]);
+				),
+			]);
 			const repository = repo ? workspaceRepository(root, repo) : root;
 			// A running job has not recorded its commits yet; read the ones its branch holds beyond this checkout.
 			const log = state === "running" && branch ? (commitList(repository, "HEAD", branch) ?? "") : commits;
@@ -159,6 +174,7 @@ async function readJobs(root: string): Promise<BoardJob[]> {
 				repository,
 				startedAt: Date.parse(started) || 0,
 				finishedAt: Date.parse(finished) || 0,
+				unfinished: state === "failed" ? left : "",
 			};
 		}),
 	);

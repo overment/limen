@@ -50,7 +50,7 @@ function refused(id: string, env: Readonly<Record<string, string>> = {}, flags: 
 	return run.stderr;
 }
 
-test("a running, an empty, a failed and an ended job are refused; status lists the ended one for a decision", async () => {
+test("a running, an empty and a failed job are refused; a job without finish is failed, and status and land name its next step", async () => {
 	job.running = spawnJob(p, "commit\nblock\nfinish");
 	const ended = spawnJob(p, "commit"); // it exits 0 and never calls finish
 	job.empty = done("say nothing to commit");
@@ -61,8 +61,9 @@ test("a running, an empty, a failed and an ended job are refused; status lists t
 	await release(jobDir(p, job.running));
 	assert.equal(waitJob(p, job.running), "done");
 	[job.empty, job.failed].map((id) => refused(id));
-	assert.deepEqual([waitJob(p, ended), /is ended; land requires a done job/.test(refused(ended))], ["ended", true]);
-	assert.match(limen(p, ["status"]).stdout, new RegExp(`decision \\(3\\):\n(.+\n)*.+\\(${ended}\\) · ended · `));
+	const step = `limen continue ${ended} "Call finish with your handoff."`;
+	assert.deepEqual([waitJob(p, ended), refused(ended).includes(`may be complete. \`${step}`)], ["failed", true]);
+	assert.ok(limen(p, ["status"]).stdout.includes(`${ended}) · failed: ended without finish; its work may be complete`));
 });
 
 test("another target, a group member, a staged target and a dirty file in the merge are refused", async () => {

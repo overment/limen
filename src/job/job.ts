@@ -11,7 +11,6 @@ export type Job = JobIdentity &
 		| { readonly phase: "done" }
 		| { readonly phase: "failed"; readonly error: string }
 		| { readonly phase: "stopped"; readonly reason: string }
-		| { readonly phase: "ended"; readonly reason: string }
 	);
 export type JobInput = {
 	readonly id: string;
@@ -23,11 +22,20 @@ export type JobInput = {
 	readonly lastOutputAt: Date;
 	readonly detail: string;
 };
-/** `done`: the agent called `finish`. `ended`: its engine ended in any other clean way, with no finish receipt. */
-export type TerminalState = "done" | "failed" | "stopped" | "ended";
-export const TERMINAL_STATES: readonly TerminalState[] = ["done", "failed", "stopped", "ended"];
+export type TerminalState = "done" | "failed" | "stopped";
+export const TERMINAL_STATES: readonly TerminalState[] = ["done", "failed", "stopped"];
 export const isTerminal = (state: string): state is TerminalState =>
 	(TERMINAL_STATES as readonly string[]).includes(state);
+/** Why a clean end without the finish receipt failed; readers name its next step from this. */
+export const UNFINISHED = { turn: "ended without finish", exited: "engine gone", lost: "engine gone" } as const;
+/** The next step for a job that ended without `finish`, or "" for any other job. */
+export function unfinishedStep(reason: string, id: string): string {
+	return reason
+		? `It ${reason === UNFINISHED.turn ? "ended" : "lost its engine"} without finish; its work may be complete. ` +
+				`\`limen continue ${id} "Call finish with your handoff."\` takes it (one model turn); ` +
+				"or review the branch and tell the owner."
+		: "";
+}
 /** A session ID that is safe as one path segment, for example under `notify/delivered/`. */
 export const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 export type Pulse = "starting" | "queued" | "think" | "tool" | "wait" | "dead";
@@ -51,7 +59,6 @@ const PHASE_LABELS = {
 	done: "DONE",
 	failed: "FAILED",
 	stopped: "STOPPED",
-	ended: "ENDED",
 } as const satisfies Record<Job["phase"], string>;
 export function parseJob(input: JobInput): Job {
 	if (!input.id || !input.label || !input.branch) {
@@ -75,8 +82,7 @@ export function parseJob(input: JobInput): Job {
 		case "failed":
 			return { ...identity, phase: "failed", error: input.detail || "see log" };
 		case "stopped":
-		case "ended":
-			return { ...identity, phase: input.state, reason: input.detail || "see log" };
+			return { ...identity, phase: "stopped", reason: input.detail || "see log" };
 		default:
 			throw new Error(`job ${input.id} has unknown state ${JSON.stringify(input.state)}`);
 	}
@@ -258,7 +264,10 @@ function terminalDetail(job: Job): string {
 	if (job.phase === "failed") {
 		return job.error;
 	}
-	return job.phase === "stopped" || job.phase === "ended" ? job.reason : "";
+	if (job.phase === "stopped") {
+		return job.reason;
+	}
+	return "";
 }
 export function formatDuration(milliseconds: number): string {
 	const seconds = Math.max(0, Math.floor(milliseconds / 1_000));

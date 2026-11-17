@@ -114,7 +114,7 @@ test("stop, timeout, the tool cap and a stalled tool each end a job once and wak
 	await until(jobDir(p, ids.stopped), () => existsSync(join(jobDir(p, ids.stopped), "fake-blocked-1")));
 	assert.equal(limen(p, ["stop", ids.stopped, "test stop"]).status, 0);
 	const states = Object.fromEntries(Object.entries(ids).map(([name, id]) => [name, waitJob(p, id)]));
-	assert.deepEqual(states, { stopped: "stopped", timeout: "failed", cap: "failed", stall: "failed", kept: "ended" });
+	assert.deepEqual(states, { stopped: "stopped", timeout: "failed", cap: "failed", stall: "failed", kept: "failed" });
 	assert.equal(jobFile(p, ids.timeout, "log").match(/steered: 1 min left before the timeout: /g)?.length, 1);
 	assert.match(jobFile(p, ids.stall, "log"), /timeout is not a limit.*timed out after 1 s.*CPU-idle child for 2s/s);
 	assert.doesNotMatch(jobFile(p, ids.kept, "log"), /prepare failed/);
@@ -130,7 +130,7 @@ test("wakes of jobs that end while muted arrive after /limen on, in one turn, ea
 	await release(coord, 1);
 	await until(coord, () => existsSync(join(coord, "fake-blocked-2")));
 	const muted = [job("say one", "m one"), job("say two", "m two")];
-	assert.equal(muted.map((id) => waitJob(p, id)).join(), "ended,ended"); // clean exits with no finish receipt
+	assert.equal(muted.map((id) => waitJob(p, id)).join(), "failed,failed"); // clean exits, no finish receipt
 	await release(coord, 2);
 	await delivered(muted);
 	const on = engineEvents(coord).findIndex((e) => e.event === "notify" && e.text?.startsWith("limen wake on"));
@@ -138,6 +138,8 @@ test("wakes of jobs that end while muted arrive after /limen on, in one turn, ea
 	const heard = muted.map((id) => wakes(coord, id));
 	// Before 7e43d23 the batched turn confirmed only its last wake, and the first was injected again.
 	assert.equal(heard.map((list) => list.length).join(), "1,1");
+	const named = /\(ended without finish\) .*\n\nIt ended without finish; .*limen continue /s;
+	assert.ok(named.test(`${heard[0]?.[0]?.text}`) && named.test(`${heard[1]?.[0]?.text}`), "the next step is named");
 	assert.ok(Math.min(...heard.map(([wake]) => wake?.index ?? -1)) > on, "muted wakes arrive after /limen on");
 	// The first idle inject opens a turn; the second joins it as a follow-up, so both enter one turn.
 	assert.equal(heard.map(([wake]) => wake?.event).join(), "user,followUp");
@@ -150,7 +152,7 @@ test("limen watch and unwatch move a job's wake to another session", async () =>
 	assert.equal(limen(p, ["watch", moved], { env: { PI_SESSION_ID: "other" } }).status, 0);
 	assert.equal(limen(p, ["unwatch", moved], { env: { PI_SESSION_ID: "coord" } }).status, 0);
 	await release(jobDir(p, moved));
-	assert.equal(waitJob(p, moved), "ended");
+	assert.equal(waitJob(p, moved), "failed");
 	await delivered([moved], "other");
 	// The coord session visits jobs in id order in one sweep; a misrouted wake for `moved` lands before the barrier's.
 	await delivered([job("say ok", "y barrier")]);
@@ -187,12 +189,12 @@ test("a held gate queues jobs by priority and a rule's start priority holds the 
 	sessions[0]?.kill("SIGSTOP"); // The quick job ends while its listener sleeps, before its start notice.
 	assert.match(limen(p, ["rule", "end", "week"]).stdout, /^rule week ended/);
 	await writeFile(pipe, "{}"); // timed, the head again, samples once more
-	assert.equal(waitJob(p, timed), "ended");
+	assert.equal(waitJob(p, timed), "failed");
 	sessions[0]?.kill("SIGCONT");
 	const noticed = (id: string) => existsSync(join(jobDir(p, id), "notify/delivered/_start.coord"));
 	await until(jobDir(p, later), () => noticed(later) && noticed(urgent));
 	await Promise.all([later, urgent].map((id) => release(jobDir(p, id))));
-	assert.equal([later, urgent, stopped].map((id) => waitJob(p, id)).join(), "ended,ended,stopped");
+	assert.equal([later, urgent, stopped].map((id) => waitJob(p, id)).join(), "failed,failed,stopped");
 	const started = (id: string) => /\[limen (\S+)\] start queue: started/.exec(jobFile(p, id, "log"))?.[1] ?? "";
 	assert.ok(started(urgent) < started(timed) && started(timed) < started(later), "priority, then queue time");
 	assert.equal(jobFile(p, stopped, "log").match(/\] stopped:/g)?.length, 1, "a queued stop finalizes once");
@@ -209,7 +211,7 @@ test("a job whose session is gone puts no report into another session, only one 
 	await until(jobDir(p, landed), () => existsSync(join(jobDir(p, landed), "fake-blocked-1")));
 	git(p.root, "merge", "-q", jobFile(p, landed, "branch")); // another coordinator landed it before it ended
 	await release(jobDir(p, landed));
-	assert.equal(waitJob(p, landed), "ended");
+	assert.equal(waitJob(p, landed), "failed");
 	const line = "[limen] 1 finished job of another session waits in `limen status`; its report stays there.";
 	const said = () => engineEvents(owner).filter((event) => event.text === line).length;
 	await delivered([job("say after", "z after", [], { PI_SESSION_ID: "owner" })], "owner"); // swept after f landed

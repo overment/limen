@@ -61,7 +61,7 @@ function continuePruned(parent: string, tree: string, follow: string, head: stri
 	const run = limen(p, ["continue", parent, follow]);
 	const id = run.status === 0 ? (run.stdout.trim().split("\n").at(-1) ?? "") : assert.fail(run.stderr);
 	const task = `${head}Ticket: ${join(tree, OWN)}`;
-	assert.deepEqual([jobFile(p, id, "task.md"), waitJob(p, id)], [task, "ended"]);
+	assert.deepEqual([jobFile(p, id, "task.md"), waitJob(p, id)], [task, "failed"]);
 	const pruned = limen(p, ["prune"]).stdout;
 	assert.ok(pruned.includes(`pruned ${tree} (job `) && !existsSync(tree), pruned);
 	return id;
@@ -75,7 +75,7 @@ test("spawn returns before --prepare; prune keeps live, nested and starting work
 	await until(p.parent, () => existsSync(prepared) && readFileSync(prepared, "utf8").endsWith("\n"));
 	const halfTree = readFileSync(prepared, "utf8").trim();
 	const [landed = "", unmerged = "", picked = ""] = ["commit", "commit", "commit"].map((task) => spawnJob(p, task));
-	assert.equal([landed, unmerged, picked].map((id) => waitJob(p, id)).join(), "ended,ended,ended");
+	assert.equal([landed, unmerged, picked].map((id) => waitJob(p, id)).join(), "failed,failed,failed");
 	const lost = spawnJob(p, "say lost", ["--prepare", 'rm -rf "$PWD"']);
 	assert.equal(waitJob(p, lost), "failed");
 	assert.ok(jobFile(p, lost, "log").includes(`failed: worktree ${jobFile(p, lost, "worktree")} `));
@@ -111,9 +111,9 @@ test("spawn returns before --prepare; prune keeps live, nested and starting work
 	const wrong = [...dropped.filter(existsSync), ...kept.filter((path) => !existsSync(path))];
 	assert.deepEqual(wrong, [], "prune kept a dropped path or removed a kept one");
 	await writeFile(gate, "go\n");
-	assert.equal(waitJob(p, half), "ended");
+	assert.equal(waitJob(p, half), "failed");
 	await release(nestedDir);
-	assert.equal(waitJob(p, nested, { cwd: liveTree }), "ended");
+	assert.equal(waitJob(p, nested, { cwd: liveTree }), "failed");
 	for (const args of [`jobs ${child}`, `steer ${child} hi`, `stop ${child} s9`, `wait ${child}`]) {
 		assert.equal(limen(p, args.split(" "), own).status, 0, args);
 	}
@@ -138,7 +138,7 @@ test("spawn returns before --prepare; prune keeps live, nested and starting work
 	const left = [landed, picked, unmerged, live].map((id) => existsSync(jobDir(p, id)));
 	assert.equal(`${left}|${git(p.root, "branch", "--list", landedRef, pickedRef)}`, "false,false,true,true|");
 	await release(jobDir(p, live));
-	assert.equal(waitJob(p, live), "ended");
+	assert.equal(waitJob(p, live), "failed");
 });
 
 test("a killed wrapper is reaped at once and a stopped job leaves no escaped child; each wakes the coordinator once", async () => {
@@ -152,7 +152,6 @@ test("a killed wrapper is reaped at once and a stopped job leaves no escaped chi
 	const listed = limen(p, ["jobs", killed], { env: { LIMEN_REAP_CONFIRM_MS: "1" } });
 	assert.deepEqual([listed.status, jobFile(p, killed, "state")], [0, "failed"], listed.stderr);
 	await release(jobDir(p, killed));
-
 	const stopped = spawnJob(p, "orphan\nblock", [], { env });
 	await until(jobDir(p, stopped), () => existsSync(join(jobDir(p, stopped), "fake-blocked-1")));
 	const orphan = Number(jobFile(p, stopped, "fake-orphan"));
@@ -161,7 +160,6 @@ test("a killed wrapper is reaped at once and a stopped job leaves no escaped chi
 	assert.deepEqual([stop.status, jobFile(p, stopped, "state")], [0, "stopped"], stop.stderr);
 	const named = !alive(orphan) || jobFile(p, stopped, "cleanup").includes(`${orphan} `);
 	assert.ok(named, `orphan ${orphan} survived stop unnamed`);
-
 	const coordinator = join(p.parent, "coordinator");
 	await mkdir(coordinator);
 	await writeFile(join(coordinator, "task.md"), "block\n");
@@ -169,7 +167,7 @@ test("a killed wrapper is reaped at once and a stopped job leaves no escaped chi
 	const session = spawn(join(p.bin, "pi"), args, { cwd: p.root, env: { ...p.env, ...env }, stdio: "ignore" });
 	// A later job's wake orders the count: a duplicate for either earlier job would have arrived before it.
 	const last = spawnJob(p, "say last", [], { env });
-	assert.equal(waitJob(p, last), "ended");
+	assert.equal(waitJob(p, last), "failed");
 	await until(coordinator, () => wakes(coordinator, last) > 0);
 	assert.deepEqual([wakes(coordinator, killed), wakes(coordinator, stopped)], [1, 1]);
 	await release(coordinator);

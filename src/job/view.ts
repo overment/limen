@@ -1,4 +1,4 @@
-import { formatDuration, isTerminal, type Job, type Pulse } from "./job.ts";
+import { formatDuration, type Job, type Pulse } from "./job.ts";
 
 export type JobRecord = {
 	readonly id: string;
@@ -43,7 +43,6 @@ export type StateTally = {
 	readonly done: number;
 	readonly failed: number;
 	readonly stopped: number;
-	readonly ended: number;
 	readonly invalid: number;
 };
 export type Paint = (style: "dim" | "bold" | "red" | "green" | "yellow", text: string) => string;
@@ -79,9 +78,9 @@ export function formatAge(milliseconds: number): string {
 	return `${Math.floor(hours / 24)}d ago`;
 }
 export function tallyStates(states: readonly string[]): StateTally {
-	const tally = { total: states.length, running: 0, done: 0, failed: 0, stopped: 0, ended: 0, invalid: 0 };
+	const tally = { total: states.length, running: 0, done: 0, failed: 0, stopped: 0, invalid: 0 };
 	for (const state of states) {
-		if (state === "running" || isTerminal(state)) {
+		if (state === "running" || state === "done" || state === "failed" || state === "stopped") {
 			tally[state] += 1;
 		} else {
 			tally.invalid += 1;
@@ -273,7 +272,7 @@ function flags(record: JobRecord): string[] {
 }
 function cabinetLine(tally: StateTally, hint: boolean, paint: Paint): string {
 	const parts = [paint("dim", `${tally.total} ${tally.total === 1 ? "job" : "jobs"}`)];
-	for (const phase of ["running", "done", "failed", "stopped", "ended"] as const) {
+	for (const phase of ["running", "done", "failed", "stopped"] as const) {
 		if (tally[phase]) {
 			parts.push(paint("dim", `${tally[phase]} ${phase}`));
 		}

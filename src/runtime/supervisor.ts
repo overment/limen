@@ -20,7 +20,8 @@ import { formatDuration } from "../job/job.ts";
 import {
 	appendLimenLog,
 	atomicWrite,
-	cleanEnd,
+	type CleanEnd,
+	finalizeClean,
 	finalizeJob,
 	isFailedStopReason,
 	recordCommits,
@@ -224,16 +225,12 @@ async function sampleHostedAgent(
 			changed = await waker.wait(until(QUIET_MIN_MS));
 			continue;
 		}
-		let reason = await sessionEndReason(jobDir, watch, status, sessionEnded);
+		const exited = await sessionEndReason(jobDir, watch, status, sessionEnded);
 		const activity = await textFile(`${jobDir}/activity`);
 		if (Date.now() - (watch.toolWatch.lastSampleAt ?? 0) >= 3_000) {
 			await sampleToolStall(jobDir, watch, engine, bindable, activity);
 		}
-		if (!reason) {
-			reason = await noteHostedIdle(jobDir, status, watch.idle);
-		}
-		if (reason) {
-			await finishHostedJob(jobDir, reason);
+		if (await endHostedJob(jobDir, exited, status, watch.idle)) {
 			return;
 		}
 		await noteHostedSilence(jobDir, activity, watch.idle);
@@ -361,8 +358,23 @@ async function sampleToolStall(
 	// Think/tool transitions do not prove that an unavailable child observation recovered.
 	await noteHostedUncertainty(jobDir, bindable && !owned, child);
 }
-/** Finalizes the job: a requested stop wins, then a failed stop reason, then done with a finish receipt, else ended. */
-export async function finishHostedJob(jobDir: string, reason: string): Promise<void> {
+/** Ends the job when its engine exited, or else when Limen closes its idle session. True when it ended. */
+async function endHostedJob(
+	jobDir: string,
+	exited: string | undefined,
+	status: HostedAgentStatus,
+	idle: HostedIdleWatch,
+): Promise<boolean> {
+	const closed = exited ? undefined : await noteHostedIdle(jobDir, status, idle);
+	if (exited) {
+		await finishHostedJob(jobDir, "exited", exited);
+	} else if (closed) {
+		await finishHostedJob(jobDir, "turn", closed);
+	}
+	return Boolean(exited || closed);
+}
+/** Finalizes the job: a requested stop wins, then a failed stop reason, then a clean end (`finalizeClean`). */
+export async function finishHostedJob(jobDir: string, how: CleanEnd, reason: string): Promise<void> {
 	const requested = await textFile(`${jobDir}/stop-requested`);
 	await writeHostedResult(jobDir);
 	const stopReason = requested ? "" : await textFile(`${jobDir}/stop-reason`);
@@ -371,7 +383,7 @@ export async function finishHostedJob(jobDir: string, reason: string): Promise<v
 		await finalizeJob(jobDir, requested ? requestedTerminal(requested) : "failed", requested || failedReason);
 		return;
 	}
-	await finalizeJob(jobDir, await cleanEnd(jobDir), reason);
+	await finalizeClean(jobDir, how, reason);
 }
 
 async function startHostedAgent(jobDir: string): Promise<string | undefined> {

@@ -118,7 +118,7 @@ export async function inspectFinishWebhook(jobDir: string): Promise<string> {
 		lines.push(`handoff: ${OPEN_HANDOFF} (open-checks lists them)`);
 	} else if (state === "done") {
 		lines.push("handoff: Job done. Next step: land it, or name the check that still blocks landing.");
-	} else if (state === "failed" || state === "stopped" || state === "ended") {
+	} else if (state === "failed" || state === "stopped") {
 		lines.push(`handoff: ${state}; inspect failure before proceeding`);
 	}
 	const [first, second, third] = (await textFile(`${jobDir}/finish-webhook-author`)).split("\n");

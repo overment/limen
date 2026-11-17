@@ -32,7 +32,7 @@ type PiApi = {
  * Once per job, before the finish, the agent gets its task note to check: the first `finish` call answers with the
  * check, and a detached run that ends without `finish` gets it as one more turn. Pi gives that turn from 1.2.0
  * (`agent_before_settle`), omp through `session_stop`. A hosted run ends at each owner message, so only `finish` asks.
- * `session-ended` is the finish receipt: without it a clean end records `ended`, not `done`.
+ * `session-ended` is the finish receipt: without it a clean end records `failed` (ended without finish), not `done`.
  */
 export default function limenFinish(pi: PiApi): void {
 	const root = process.env.LIMEN_CONTEXT_ROOT;

@@ -64,7 +64,7 @@ export default function limenHosted(pi: PiApi): void {
 				return;
 			}
 			const state = release ? "" : readFileSync(join(jobDir, "state"), "utf8").trim();
-			const body = ["running", "done", "failed", "stopped", "ended"].includes(state)
+			const body = ["running", "done", "failed", "stopped"].includes(state)
 				? `job ${state.toUpperCase()}`
 				: "job state unknown";
 			// A change of the highlight switch is a change of the labels, so this pane follows it within a second.
