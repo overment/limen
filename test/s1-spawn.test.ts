@@ -139,8 +139,7 @@ test("a workspace job works in one child repository", async () => {
 	assert.equal(limen(p, ["workspace", "init"], { cwd: workspace }).status, 0);
 	const id = spawnJob(p, "commit", ["--repo", "api", "--engine", "pi"], { cwd: workspace });
 	assert.equal(waitJob(p, id, { cwd: workspace }), "ended");
-	const dir = join(workspace, ".limen/jobs", id);
-	assert.equal(readFileSync(join(dir, "repo"), "utf8"), "api\n");
+	assert.equal(readFileSync(join(workspace, ".limen/jobs", id, "repo"), "utf8"), "api\n");
 	assert.match(limen(p, ["jobs", id], { cwd: workspace }).stdout, /\n {2}spawned-by user \S+, parent .+ \(pid \d+\)\n/);
 	assert.equal(git(join(workspace, "api"), "rev-list", "--count", `main..limen/${id}`), "1");
 	assert.equal(git(join(workspace, "web"), "branch", "--list", `limen/${id}`), "");

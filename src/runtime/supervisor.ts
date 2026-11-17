@@ -41,7 +41,7 @@ import {
 import { noteHostedUncertainty } from "./hosted-uncertainty.ts";
 import { setUpJob, worktreeMissing } from "./job-setup.ts";
 import { jobFolderWaker, QUIET_MAX_MS, QUIET_MIN_MS, type Waker } from "./quiet-poll.ts";
-import { prepareRecoveredOwner } from "./recovery.ts";
+import { engineGone, prepareRecoveredOwner } from "./recovery.ts";
 import { observeToolStall, type ToolStallWatch } from "./stalled-tool.ts";
 import { assistantStopReason, assistantText } from "./stream.ts";
 import { readWorkerExtensions } from "./worker-extensions.ts";
@@ -311,7 +311,7 @@ async function followHostedAgent(
 	watch.unknownStreak = 0;
 	return true;
 }
-/** Why the session is over: it said so, or the agent stayed missing and its bound process is gone. */
+/** Why the session is over: it said so, its engine exited, or the agent stayed missing and its bound process is gone. */
 async function sessionEndReason(
 	jobDir: string,
 	watch: HostedWatch,
@@ -322,6 +322,10 @@ async function sessionEndReason(
 	const boundAlive = bound && (await hostedIdentityObservation(bound)) !== "mismatch";
 	if (sessionEnded) {
 		return hostedTerminalReason(status, true);
+	}
+	// A pane that Herdr restored after its restart may run the session again; that is not this job's engine.
+	if (await engineGone(jobDir)) {
+		return "hosted engine exited";
 	}
 	return watch.missingStreak >= 3 && !boundAlive ? hostedTerminalReason(status, false) : undefined;
 }
@@ -349,7 +353,7 @@ async function sampleToolStall(
 	await noteHostedUncertainty(jobDir, bindable && !owned, child);
 }
 /** Finalizes the job: a requested stop wins, then a failed stop reason, then done with a finish receipt, else ended. */
-async function finishHostedJob(jobDir: string, reason: string): Promise<void> {
+export async function finishHostedJob(jobDir: string, reason: string): Promise<void> {
 	const requested = await textFile(`${jobDir}/stop-requested`);
 	await writeHostedResult(jobDir);
 	const stopReason = requested ? "" : await textFile(`${jobDir}/stop-reason`);

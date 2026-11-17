@@ -56,8 +56,20 @@ export async function claimRecovery(jobDir: string): Promise<(() => Promise<void
 	}
 }
 
+/**
+ * The engine that the job's own hosted hook recorded in `engine-process` has exited. After a Herdr restart the pane
+ * can run the same session again in a process that Herdr started; that is not the job's engine, and the job is over.
+ */
+export async function engineGone(jobDir: string): Promise<boolean> {
+	const pid = Number(await textFile(`${jobDir}/engine-process`));
+	return Number.isSafeInteger(pid) && pid > 0 && !processAlive(pid);
+}
+
 /** Unlike visibility, recovery requires a fresh concrete answer, not Herdr's last good status. */
 export async function recoveryTarget(jobDir: string): Promise<string | "missing" | "unknown"> {
+	if (await engineGone(jobDir)) {
+		return "missing";
+	}
 	const name = (await textFile(`${jobDir}/agent-name`)) || hostedAgentName(basename(jobDir));
 	const target = (await textFile(`${jobDir}/herdr/agent`)) || (await textFile(`${jobDir}/herdr/pane`)) || name;
 	const status = hostedAgentStatus(target, "fresh");
@@ -85,6 +97,10 @@ export async function recoveryTarget(jobDir: string): Promise<string | "missing"
 }
 
 export async function recoverHostedOwner(jobDir: string): Promise<void> {
+	// A job in a terminal state is never launched again.
+	if ((await textFile(`${jobDir}/state`)) !== "running") {
+		return;
+	}
 	const id = basename(jobDir);
 	// The detached candidate claims in its own process, so a dead caller can never strand
 	// a launch-to-handshake ownership transfer. Losing candidates exit without a handshake.

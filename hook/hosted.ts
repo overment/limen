@@ -134,6 +134,8 @@ export default function limenHosted(pi: PiApi): void {
 			rmSync(join(jobDir, "engine-session"), { force: true });
 		}
 		write("activity", "think");
+		// The job's own engine: once it exits the job is over, whatever runs in its pane after a Herdr restart.
+		write("engine-process", String(process.pid));
 		log(`[limen ${new Date().toISOString()}] hosted reporter attached`);
 		const binary = herdrBinary();
 		if (metadataTimer) {

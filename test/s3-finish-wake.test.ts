@@ -138,8 +138,7 @@ test("wakes of jobs that end while muted arrive after /limen on, in one turn, ea
 	const heard = muted.map((id) => wakes(coord, id));
 	// Before 7e43d23 the batched turn confirmed only its last wake, and the first was injected again.
 	assert.equal(heard.map((list) => list.length).join(), "1,1");
-	const afterOn = heard.every(([wake]) => (wake?.index ?? -1) > on);
-	assert.ok(afterOn, "muted wakes arrive only after /limen on");
+	assert.ok(Math.min(...heard.map(([wake]) => wake?.index ?? -1)) > on, "muted wakes arrive after /limen on");
 	// The first idle inject opens a turn; the second joins it as a follow-up, so both enter one turn.
 	assert.equal(heard.map(([wake]) => wake?.event).join(), "user,followUp");
 });
@@ -154,8 +153,7 @@ test("limen watch and unwatch move a job's wake to another session", async () =>
 	assert.equal(waitJob(p, moved), "ended");
 	await delivered([moved], "other");
 	// The coord session visits jobs in id order in one sweep; a misrouted wake for `moved` lands before the barrier's.
-	const barrier = job("say ok", "y barrier");
-	await delivered([barrier]);
+	await delivered([job("say ok", "y barrier")]);
 	assert.deepEqual([wakes(other, moved).length, wakes(coord, moved).length], [1, 0]);
 });
 
