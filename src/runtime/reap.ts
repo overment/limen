@@ -3,7 +3,7 @@ import { hostedAgentAlive } from "../integrations/herdr.ts";
 import { finalizeJob, textFile } from "../job/record.ts";
 import { type ProcessQueryOutcome, processAlive, processGroupAlive, processInfo } from "./contain.ts";
 import { claimRecovery, recoverHostedOwner, recoveryTarget } from "./recovery.ts";
-import { writeHostedResult } from "./supervisor.ts";
+import { finishHostedJob } from "./supervisor.ts";
 
 export const STARTUP_GRACE_MS = 10 * 60_000;
 export async function liveJob(jobDir: string, now = Date.now()): Promise<boolean> {
@@ -141,10 +141,12 @@ export async function reapDeadJobs(
 			if (hosted && (await recoveryTarget(jobDir)) !== "missing") {
 				continue;
 			}
+			// A hosted job whose supervisor and engine are both gone: done only with a finish receipt, else failed.
 			if (hosted) {
-				await writeHostedResult(jobDir);
+				await finishHostedJob(jobDir, "lost", "hosted supervisor and engine lost");
+			} else {
+				await finalizeJob(jobDir, "failed", "process group gone");
 			}
-			await finalizeJob(jobDir, "failed", hosted ? "hosted supervisor lost" : "process group gone");
 			seen.delete(id);
 		} finally {
 			await release();

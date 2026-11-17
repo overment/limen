@@ -24,7 +24,7 @@ after(() => p.cleanup());
 
 // Each test spawns the jobs it needs, so no single test carries every spawn under npm test's per-test limit.
 function done(task: string, flags: readonly string[] = []): string {
-	const id = spawnJob(p, task, flags);
+	const id = spawnJob(p, `${task}\nfinish`, flags);
 	assert.equal(waitJob(p, id), "done");
 	return id;
 }
@@ -50,8 +50,9 @@ function refused(id: string, env: Readonly<Record<string, string>> = {}, flags: 
 	return run.stderr;
 }
 
-test("a running, an empty and a failed job are refused", async () => {
-	job.running = spawnJob(p, "commit\nblock");
+test("a running, an empty and a failed job are refused; a job without finish is failed, and status and land name its next step", async () => {
+	job.running = spawnJob(p, "commit\nblock\nfinish");
+	const ended = spawnJob(p, "commit"); // it exits 0 and never calls finish
 	job.empty = done("say nothing to commit");
 	job.failed = spawnJob(p, "commit\nfail 3", ["--label", "demo · F001"]);
 	assert.equal(waitJob(p, job.failed), "failed");
@@ -59,8 +60,10 @@ test("a running, an empty and a failed job are refused", async () => {
 	refused(job.running);
 	await release(jobDir(p, job.running));
 	assert.equal(waitJob(p, job.running), "done");
-	refused(job.empty);
-	refused(job.failed);
+	[job.empty, job.failed].map((id) => refused(id));
+	const step = `limen continue ${ended} "Call finish with your handoff."`;
+	assert.deepEqual([waitJob(p, ended), refused(ended).includes(`may be complete. \`${step}`)], ["failed", true]);
+	assert.ok(limen(p, ["status"]).stdout.includes(`${ended}) · failed: ended without finish; its work may be complete`));
 });
 
 test("another target, a group member, a staged target and a dirty file in the merge are refused", async () => {
@@ -69,7 +72,6 @@ test("another target, a group member, a staged target and a dirty file in the me
 	git(p.root, "branch", "other");
 	refused(job.a, {}, ["--onto", "other", "--yes"]);
 	assert.equal(git(p.root, "rev-parse", "other"), main);
-
 	// A member of a group whose cabinet names it asks to land its own team's job: only the land rule stops it.
 	const record = jobDir(p, job.a);
 	await mkdir(join(p.root, ".limen/groups/g1"), { recursive: true });
@@ -79,12 +81,10 @@ test("another target, a group member, a staged target and a dirty file in the me
 	refused(job.a, { LIMEN_GROUP_ID: "g1", LIMEN_TEAM_ID: "t1", LIMEN_JOB_ID: job.a, LIMEN_CONTEXT_ROOT: p.root });
 	await rm(join(p.root, ".limen/groups"), { recursive: true });
 	await Promise.all([join(record, "group"), join(record, "team")].map((path) => rm(path)));
-
 	await writeFile(join(p.root, "staged.txt"), "staged\n");
 	git(p.root, "add", "staged.txt");
 	assert.match(refused(job.a), /staged\.txt/);
 	git(p.root, "rm", "-qf", "staged.txt");
-
 	const [file = ""] = git(p.root, "diff", "--name-only", `main...${jobFile(p, job.a, "branch")}`).split("\n");
 	await writeFile(join(p.root, file), "another session\n");
 	assert.ok(refused(job.a).includes(file));
@@ -94,7 +94,7 @@ test("another target, a group member, a staged target and a dirty file in the me
 
 test("a bad ticket ends its job with open checks and is refused with the keeper command; so are test lines past the cap", async () => {
 	// The job changes its ticket to touch no known place and to carry an unknown field.
-	job.ticket = spawnJob(p, "block\ncommit");
+	job.ticket = spawnJob(p, "block\ncommit\nfinish");
 	const text = (await readFile(join(p.root, TICKET), "utf8")).replace("demo.place", "nope");
 	await writeFile(join(jobFile(p, job.ticket, "worktree"), TICKET), text.replace("opened", "size: big\nopened"));
 	await release(jobDir(p, job.ticket));

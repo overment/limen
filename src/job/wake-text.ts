@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ticketPointers } from "../project/planning.ts";
-import { producedNothing } from "./job.ts";
+import { producedNothing, unfinishedStep } from "./job.ts";
 import { openChecks } from "./task-note.ts";
 import { claimSlots, deliveryExists } from "./wake-delivery.ts";
 
@@ -47,10 +47,10 @@ export function jobEnding(job: string): string {
 	return sections.join("\n\n");
 }
 /**
- * How a completion wake travels. `fallback`: a busy coordinator's wake reaches another session. `instruction`: a route's
- * own landing words (the Herdr prompt to an OMP coordinator). `session`: the Pi session that receives the wake.
+ * How a completion wake travels. `instruction`: a route's own landing words (the Herdr prompt to an OMP coordinator).
+ * `session`: the Pi session that receives the wake.
  */
-type CompletionRoute = { readonly fallback?: boolean; readonly instruction?: string; readonly session?: string };
+type CompletionRoute = { readonly instruction?: string; readonly session?: string };
 export function completionWake(
 	job: string,
 	label: string,
@@ -60,12 +60,14 @@ export function completionWake(
 	repo: string,
 	route: CompletionRoute = {},
 ): string {
-	const { fallback = false, instruction: routeInstruction } = route;
+	const { instruction: routeInstruction } = route;
 	const location = repo ? ` in repository ${repo}` : "";
 	const task = firstSentence(text(join(job, "task.md")));
 	// A done job whose final "Note check" left items open is not a plain done; the lead says so and lists them.
 	const open = state === "done" ? openChecks(job) : [];
-	const shown = open.length ? "done with open checks" : state;
+	// A failed job that ended without `finish` is no crash: its work may be complete (`unfinished`).
+	const unfinished = state === "failed" ? text(join(job, "unfinished")) : "";
+	const shown = open.length ? "done with open checks" : unfinished ? `failed (${unfinished})` : state;
 	const said = task
 		? `Limen job ${JSON.stringify(label)}: ${task}\nis ${shown} (${id}) on branch ${branch}${location}.`
 		: `Limen job ${JSON.stringify(label)} is ${shown} (${id}) on branch ${branch}${location}.`;
@@ -76,6 +78,9 @@ export function completionWake(
 	const scout = state === "done" && !empty && text(join(job, "role")) === "scout";
 	const facts = empty ? "It produced nothing (0 tool calls, no commits)." : "";
 	let handoff = "The job failed or stopped; inspect the failure before deciding whether to resume work.";
+	if (unfinished) {
+		handoff = `${unfinishedStep(unfinished, id)} Land refuses it until it is done.`;
+	}
 	if (state === "done") {
 		handoff = scout
 			? "Scout done. Nothing to land: the final message is its evidence packet, leads and not facts."
@@ -97,6 +102,10 @@ export function completionWake(
 			routeInstruction ??
 			`Inspect the job record, branch diff and commits, log/session, and relevant checks. ${land} If a check blocks landing, name that check and resume a focused fix. ${keeperHint(job, id)} After it lands, continue with the next item on the board. Keep the user informed; ask only when genuine product ambiguity, a scope or risk tradeoff, or an irreversible action needs a human decision.`;
 	}
+	if (unfinished) {
+		instruction =
+			"Read its final message and the branch diff. Keep the user informed; ask only when a genuine product decision needs them.";
+	}
 	if (scout) {
 		instruction =
 			"Read the packet's top finding once at its path before you act on it, and treat an unlabeled finding as guessed. Then decide and make the change yourself, or put the packet in a worker handoff under `Helper packet (leads, not facts):`. Keep the user informed; ask only when a genuine product decision needs them.";
@@ -104,10 +113,6 @@ export function completionWake(
 	if (empty) {
 		instruction =
 			"Inspect the job record and log/session to understand why, then resume focused work if the ticket remains open. Keep the user informed; ask only when genuine product ambiguity, a scope or risk tradeoff, or an irreversible action needs a human decision.";
-	}
-	if (fallback) {
-		instruction =
-			"The subscribed coordinator is busy. Do not spawn, stop, steer, or land on behalf of another coordinator unless the human asks.";
 	}
 	return joinWake(lead, jobEnding(job), [facts, handoff].filter(Boolean).join("\n\n"), instruction);
 }
@@ -139,16 +144,14 @@ export function advisoryWake(
 	branch: string,
 	repo: string,
 	advisory: string,
-	fallback: boolean,
 ): string {
 	const location = repo ? ` in repository ${repo}` : "";
 	const task = firstSentence(text(join(job, "task.md")));
 	const lead = task
 		? `Limen job ${JSON.stringify(label)}: ${task}\nis still running (${id}) on branch ${branch}${location}: ${advisory}.`
 		: `Limen job ${JSON.stringify(label)} is still running (${id}) on branch ${branch}${location}: ${advisory}.`;
-	const instruction = fallback
-		? "The subscribed coordinator is busy. Do not spawn, stop, or steer on this wake unless the human asks."
-		: "Inspect the job record and continue the loop; steer; or open the tab and exit if you mean the session to end.";
+	const instruction =
+		"Inspect the job record and continue the loop; steer; or open the tab and exit if you mean the session to end.";
 	return joinWake(lead, jobEnding(job), "", instruction);
 }
 function joinWake(lead: string, ending: string, facts: string, instruction: string): string {

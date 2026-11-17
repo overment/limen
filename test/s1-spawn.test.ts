@@ -90,7 +90,6 @@ test("a detached job runs in its own worktree from the base with the exact task 
 	const tree = jobFile(p, id, "worktree");
 	assert.deepEqual([git(tree, "branch", "--show-current"), git(tree, "rev-parse", "HEAD")], [`limen/${id}`, base]);
 	await rm(join(dir, "spawner")); // `jobs` below reads the picture's link to the spawner job, `spawned-by`, alone.
-
 	// Plain `git status` on stale stat data rewrites the index under the worker's own `git add` (43c01cf).
 	const index = join(git(tree, "rev-parse", "--absolute-git-dir"), "index");
 	await utimes(join(tree, "README.md"), new Date(0), new Date(0));
@@ -99,9 +98,8 @@ test("a detached job runs in its own worktree from the base with the exact task 
 		assert.equal(limen(p, read).status, 0, read.join(" "));
 	}
 	assert.deepEqual(readFileSync(index), bytes);
-
 	await release(dir);
-	assert.deepEqual([waitJob(p, id), readFileSync(join(dir, "task.md"), "utf8")], ["done", task]);
+	assert.deepEqual([waitJob(p, id), readFileSync(join(dir, "task.md"), "utf8")], ["failed", task]);
 	assert.equal(readFileSync(join(dir, "fake-task.txt"), "utf8"), task);
 	const argv: string[] = json(join(dir, "fake-argv.json"));
 	assert.ok(!argv.some((value) => value.includes("say all done")), "the task stays out of argv");
@@ -118,7 +116,6 @@ test("a detached job runs in its own worktree from the base with the exact task 
 	assert.ok(shown.stdout.includes(commits[0]?.slice(0, 7) ?? "?"), shown.stdout);
 	assert.ok(shown.stdout.includes("all done"), shown.stdout);
 	assert.ok(shown.stdout.includes(`\n  spawned-by job ${caller.LIMEN_JOB_ID}\n`), shown.stdout);
-
 	// A served model other than the requested one shows both; a turn copied from a parent session is not counted.
 	const usage = { input: 1, output: 10, cacheRead: 100, cacheWrite: 1000 };
 	const turn = (timestamp: string, model: string) =>
@@ -130,7 +127,7 @@ test("a detached job runs in its own worktree from the base with the exact task 
 	assert.ok(detail.includes("model served p/other · requested pi-claude/claude-opus-5-5"), detail);
 	assert.ok(detail.includes("tokens 2 turns · input 2 · output 20 · cache read 200 · cache write 2,000"), detail);
 	const again = spawnJob(p, "say again", ["--branch", `limen/${id}`]); // a job's own worktree is reused
-	assert.deepEqual([waitJob(p, again), jobFile(p, again, "worktree")], ["done", tree]);
+	assert.deepEqual([waitJob(p, again), jobFile(p, again, "worktree")], ["failed", tree]);
 });
 
 test("a workspace job works in one child repository", async () => {
@@ -138,9 +135,8 @@ test("a workspace job works in one child repository", async () => {
 	await Promise.all(["api", "web"].map((name) => repository(join(workspace, name))));
 	assert.equal(limen(p, ["workspace", "init"], { cwd: workspace }).status, 0);
 	const id = spawnJob(p, "commit", ["--repo", "api", "--engine", "pi"], { cwd: workspace });
-	assert.equal(waitJob(p, id, { cwd: workspace }), "done");
-	const dir = join(workspace, ".limen/jobs", id);
-	assert.equal(readFileSync(join(dir, "repo"), "utf8"), "api\n");
+	assert.equal(waitJob(p, id, { cwd: workspace }), "failed");
+	assert.equal(readFileSync(join(workspace, ".limen/jobs", id, "repo"), "utf8"), "api\n");
 	assert.match(limen(p, ["jobs", id], { cwd: workspace }).stdout, /\n {2}spawned-by user \S+, parent .+ \(pid \d+\)\n/);
 	assert.equal(git(join(workspace, "api"), "rev-list", "--count", `main..limen/${id}`), "1");
 	assert.equal(git(join(workspace, "web"), "branch", "--list", `limen/${id}`), "");

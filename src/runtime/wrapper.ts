@@ -6,6 +6,7 @@ import { jobMembership } from "../job/group-cabinet.ts";
 import {
 	appendLimenLog,
 	atomicWrite,
+	finalizeClean,
 	finalizeJob,
 	isFailedStopReason,
 	requestedTerminal,
@@ -404,8 +405,11 @@ export async function runInternalJob(): Promise<void> {
 		if (seen.assistant && !(await textFile(`${jobDir}/result`))) {
 			await atomicWrite(`${jobDir}/result`, `${seen.assistant}\n`).catch(() => {});
 		}
-		const failedReason = isFailedStopReason(seen.stop) ? seen.stop : "";
-		await finalizeJob(jobDir, failedReason ? "failed" : "done", failedReason || `${profile.id} exited 0`);
+		if (isFailedStopReason(seen.stop)) {
+			await finalizeJob(jobDir, "failed", seen.stop);
+		} else {
+			await finalizeClean(jobDir, "turn", `${profile.id} exited 0`);
+		}
 	} else {
 		await finalizeJob(jobDir, "failed", `worker exited with code ${result.code ?? "unknown"}`);
 	}

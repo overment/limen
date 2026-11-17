@@ -26,6 +26,16 @@ export type TerminalState = "done" | "failed" | "stopped";
 export const TERMINAL_STATES: readonly TerminalState[] = ["done", "failed", "stopped"];
 export const isTerminal = (state: string): state is TerminalState =>
 	(TERMINAL_STATES as readonly string[]).includes(state);
+/** Why a clean end without the finish receipt failed; readers name its next step from this. */
+export const UNFINISHED = { turn: "ended without finish", exited: "engine gone", lost: "engine gone" } as const;
+/** The next step for a job that ended without `finish`, or "" for any other job. */
+export function unfinishedStep(reason: string, id: string): string {
+	return reason
+		? `It ${reason === UNFINISHED.turn ? "ended" : "lost its engine"} without finish; its work may be complete. ` +
+				`\`limen continue ${id} "Call finish with your handoff."\` takes it (one model turn); ` +
+				"or review the branch and tell the owner."
+		: "";
+}
 /** A session ID that is safe as one path segment, for example under `notify/delivered/`. */
 export const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 export type Pulse = "starting" | "queued" | "think" | "tool" | "wait" | "dead";

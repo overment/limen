@@ -16,9 +16,12 @@ import {
 } from "../integrations/herdr.ts";
 import { jobMembership, ownsLiveChildren } from "../job/group-cabinet.ts";
 import { syncLifecycle } from "../job/group-events.ts";
+import { formatDuration } from "../job/job.ts";
 import {
 	appendLimenLog,
 	atomicWrite,
+	type CleanEnd,
+	finalizeClean,
 	finalizeJob,
 	isFailedStopReason,
 	recordCommits,
@@ -40,7 +43,7 @@ import {
 import { noteHostedUncertainty } from "./hosted-uncertainty.ts";
 import { setUpJob, worktreeMissing } from "./job-setup.ts";
 import { jobFolderWaker, QUIET_MAX_MS, QUIET_MIN_MS, type Waker } from "./quiet-poll.ts";
-import { prepareRecoveredOwner } from "./recovery.ts";
+import { engineGone, prepareRecoveredOwner } from "./recovery.ts";
 import { observeToolStall, type ToolStallWatch } from "./stalled-tool.ts";
 import { assistantStopReason, assistantText } from "./stream.ts";
 import { readWorkerExtensions } from "./worker-extensions.ts";
@@ -49,6 +52,7 @@ const PACKAGE_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const HOSTED_UNKNOWN_SAMPLES = 5;
 const DEFAULT_HOSTED_START_MS = 5_000;
 export const DEFAULT_HOSTED_IDLE_MS = 60_000;
+export const DEFAULT_HOSTED_SILENT_MS = 10 * 60_000;
 export const DEFAULT_STALL_RERING_MS = 15 * 60_000;
 // The pane label of a published stall is sent again when its text changes, and at least this often.
 const STALL_REPORT_REFRESH_MS = 60_000;
@@ -60,10 +64,16 @@ export type HostedIdleWatch = {
 	shown?: { readonly duration: string; readonly pane: string; readonly at: number };
 	/** The clean or dirty answer for the job's worktree; a cache that runs Git only after a change. */
 	tree?: WorktreeCache;
+	/** The job log's mtime when this supervisor published a silent model call; a later write means output again. */
+	silentLogAt?: number;
 };
 function hostedIdleMs(): number {
 	const raw = Number(process.env.LIMEN_HOSTED_IDLE_MS);
 	return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_HOSTED_IDLE_MS;
+}
+function hostedSilentMs(): number {
+	const raw = Number(process.env.LIMEN_HOSTED_SILENT_MS);
+	return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_HOSTED_SILENT_MS;
 }
 function stallReringMs(): number {
 	const raw = Number(process.env.LIMEN_STALL_RERING_MS);
@@ -215,18 +225,15 @@ async function sampleHostedAgent(
 			changed = await waker.wait(until(QUIET_MIN_MS));
 			continue;
 		}
-		let reason = await sessionEndReason(jobDir, watch, status, sessionEnded);
+		const exited = await sessionEndReason(jobDir, watch, status, sessionEnded);
 		const activity = await textFile(`${jobDir}/activity`);
 		if (Date.now() - (watch.toolWatch.lastSampleAt ?? 0) >= 3_000) {
 			await sampleToolStall(jobDir, watch, engine, bindable, activity);
 		}
-		if (!reason) {
-			reason = await noteHostedIdle(jobDir, status, watch.idle);
-		}
-		if (reason) {
-			await finishHostedJob(jobDir, reason);
+		if (await endHostedJob(jobDir, exited, status, watch.idle)) {
 			return;
 		}
+		await noteHostedSilence(jobDir, activity, watch.idle);
 		const settled =
 			!changed && status === previous && watch.missingStreak + watch.unknownStreak === 0 && waker.watching();
 		previous = status;
@@ -310,7 +317,7 @@ async function followHostedAgent(
 	watch.unknownStreak = 0;
 	return true;
 }
-/** Why the session is over: it said so, or the agent stayed missing and its bound process is gone. */
+/** Why the session is over: it said so, its engine exited, or the agent stayed missing and its bound process is gone. */
 async function sessionEndReason(
 	jobDir: string,
 	watch: HostedWatch,
@@ -321,6 +328,10 @@ async function sessionEndReason(
 	const boundAlive = bound && (await hostedIdentityObservation(bound)) !== "mismatch";
 	if (sessionEnded) {
 		return hostedTerminalReason(status, true);
+	}
+	// A pane that Herdr restored after its restart may run the session again; that is not this job's engine.
+	if (await engineGone(jobDir)) {
+		return "hosted engine exited";
 	}
 	return watch.missingStreak >= 3 && !boundAlive ? hostedTerminalReason(status, false) : undefined;
 }
@@ -347,17 +358,32 @@ async function sampleToolStall(
 	// Think/tool transitions do not prove that an unavailable child observation recovered.
 	await noteHostedUncertainty(jobDir, bindable && !owned, child);
 }
-/** Finalizes the job: a requested stop wins, then a failed stop reason, then done. */
-async function finishHostedJob(jobDir: string, reason: string): Promise<void> {
+/** Ends the job when its engine exited, or else when Limen closes its idle session. True when it ended. */
+async function endHostedJob(
+	jobDir: string,
+	exited: string | undefined,
+	status: HostedAgentStatus,
+	idle: HostedIdleWatch,
+): Promise<boolean> {
+	const closed = exited ? undefined : await noteHostedIdle(jobDir, status, idle);
+	if (exited) {
+		await finishHostedJob(jobDir, "exited", exited);
+	} else if (closed) {
+		await finishHostedJob(jobDir, "turn", closed);
+	}
+	return Boolean(exited || closed);
+}
+/** Finalizes the job: a requested stop wins, then a failed stop reason, then a clean end (`finalizeClean`). */
+export async function finishHostedJob(jobDir: string, how: CleanEnd, reason: string): Promise<void> {
 	const requested = await textFile(`${jobDir}/stop-requested`);
 	await writeHostedResult(jobDir);
 	const stopReason = requested ? "" : await textFile(`${jobDir}/stop-reason`);
 	const failedReason = isFailedStopReason(stopReason) ? stopReason : "";
-	await finalizeJob(
-		jobDir,
-		requested ? requestedTerminal(requested) : failedReason ? "failed" : "done",
-		requested || failedReason || reason,
-	);
+	if (requested || failedReason) {
+		await finalizeJob(jobDir, requested ? requestedTerminal(requested) : "failed", requested || failedReason);
+		return;
+	}
+	await finalizeClean(jobDir, how, reason);
 }
 
 async function startHostedAgent(jobDir: string): Promise<string | undefined> {
@@ -515,6 +541,33 @@ export async function noteHostedIdle(
 		await publishHostedStall(jobDir, watch, stallLine(errored, stop, status, count, duration));
 	}
 	await ringHostedStall(jobDir, watch, now, duration);
+}
+/**
+ * One advisory per silence: the model call of a hosted job (activity `think`) wrote nothing to the job log for the
+ * silent limit. `limen jobs` shows the same silence. The advisory goes when the log moves again or the call ends.
+ */
+async function noteHostedSilence(jobDir: string, activity: string, watch: HostedIdleWatch): Promise<void> {
+	const advisory = await textFile(`${jobDir}/advisory`);
+	const logAt = await stat(`${jobDir}/log`).then(
+		(value) => value.mtimeMs,
+		() => Date.now(),
+	);
+	if (advisory.startsWith("silent")) {
+		// A recovered supervisor takes a standing silence as it finds it.
+		watch.silentLogAt ??= logAt;
+		if (activity !== "think" || logAt !== watch.silentLogAt) {
+			delete watch.silentLogAt;
+			await clearHostedAdvisory(jobDir);
+		}
+		return;
+	}
+	if (advisory || activity !== "think" || Date.now() - logAt < hostedSilentMs()) {
+		return;
+	}
+	const line = `silent ${formatDuration(Date.now() - logAt)}: the model call gave no output, session still open`;
+	await atomicWrite(`${jobDir}/advisory`, `${line}\n`);
+	await appendLimenLog(jobDir, `advisory: ${line}`);
+	watch.silentLogAt = (await stat(`${jobDir}/log`)).mtimeMs;
 }
 function treeState(watch: HostedIdleWatch, tree: string): "clean" | "dirty" | "none" {
 	return watch.tree ? watch.tree.read(tree) : worktreeState(tree);

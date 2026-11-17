@@ -1,9 +1,11 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { hostedAgentStatus, stopHostedAgent } from "../integrations/herdr.ts";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
+import { closeHostedPane, hostedAgentStatus, hostedForegroundPid, stopHostedAgent } from "../integrations/herdr.ts";
 import { SESSION_ID } from "../job/job.ts";
 import { resolveJob } from "../job/lookup.ts";
 import { appendLimenLog, finalizeJob, requestedTerminal } from "../job/record.ts";
+import { pruneWorktrees, removeWorktree } from "../project/git.ts";
 import {
 	containEscapedDescendants,
 	discoverEscapedDescendants,
@@ -11,18 +13,23 @@ import {
 	signalProcessGroup,
 	waitForProcessGroup,
 } from "../runtime/contain.ts";
+import { startingJob } from "../runtime/reap.ts";
 export async function stopCommand(args: readonly string[], cwd: string): Promise<void> {
 	const query = args[0];
 	if (!query) {
 		throw new Error("stop requires a job id");
 	}
 	const { id, jobDir } = await resolveJob(cwd, query, "control");
-	const state = (await readFile(`${jobDir}/state`, "utf8")).trim();
+	const state = await text(`${jobDir}/state`);
+	const reason = args.slice(1).join(" ").trim() || "stopped by request";
+	if (!state) {
+		await stopUnstarted(jobDir, id, reason);
+		return;
+	}
 	if (state !== "running") {
 		console.log(`${id} is already ${state}`);
 		return;
 	}
-	const reason = args.slice(1).join(" ").trim() || "stopped by request";
 	await appendLimenLog(jobDir, `stop requested: ${reason}`);
 	const hostedTarget = await text(`${jobDir}/herdr/agent`);
 	if (hostedTarget || (await text(`${jobDir}/hosted`))) {
@@ -71,28 +78,82 @@ export async function stopCommand(args: readonly string[], cwd: string): Promise
 	await markCallerDelivered(jobDir);
 	console.log(`${requestedTerminal(reason)} ${id}: ${reason}`);
 }
-/** A hosted job's owner ends it: the request is a file, the agent is told, and this waits for the owner to finish. */
+/**
+ * A hosted job's owner ends it: the request is a file and the agent gets the stop keys. An engine that does not exit
+ * within a third of the wait loses its pane, closed through Herdr, but only while the job's own engine runs in it:
+ * Herdr gives old pane IDs to other panes, also after its restart. A job that its supervisor has not ended by the end
+ * of the wait is ended here.
+ */
 async function stopHosted(jobDir: string, id: string, reason: string, hostedTarget: string): Promise<void> {
 	await writeFile(`${jobDir}/stop-requested`, `${reason}\n`);
 	if (hostedTarget) {
 		stopHostedAgent(hostedTarget);
 	}
 	const pid = Number(await text(`${jobDir}/pid`));
-	const deadline = Date.now() + (Number(process.env.LIMEN_HOSTED_STOP_WAIT_MS) || 15_000);
+	const pane = (await text(`${jobDir}/herdr/pane`)) || hostedTarget;
+	const engine = Number(await text(`${jobDir}/engine-process`));
+	const wait = Number(process.env.LIMEN_HOSTED_STOP_WAIT_MS) || 15_000;
+	const [closeAt, deadline] = [Date.now() + wait / 3, Date.now() + wait];
+	let closed = !pane;
+	let left = "";
 	while ((await text(`${jobDir}/state`)) === "running" && Date.now() < deadline) {
 		const dead = !Number.isSafeInteger(pid) || pid <= 0 || !processGroupAlive(pid);
 		if (dead && (!hostedTarget || hostedAgentStatus(hostedTarget) === "missing")) {
-			await finalizeJob(jobDir, requestedTerminal(reason), reason);
 			break;
+		}
+		if (!closed && Date.now() >= closeAt) {
+			closed = true;
+			left = await closeOwnPane(jobDir, pane, engine);
 		}
 		await new Promise((resolve) => setTimeout(resolve, 100));
 	}
-	const ended = await text(`${jobDir}/state`);
-	if (ended === "running") {
-		throw new Error(`${id} agent is still up; closing the tab ends it`);
+	if (!closed && (await text(`${jobDir}/state`)) === "running") {
+		left = await closeOwnPane(jobDir, pane, engine);
+	}
+	await finalizeJob(jobDir, requestedTerminal(reason), reason);
+	await markCallerDelivered(jobDir);
+	console.log(`${await text(`${jobDir}/state`)} ${id}: ${reason}${left ? `; ${left}` : ""}`);
+}
+/** Closes the pane when the job's own engine runs in it. Otherwise it leaves the pane alone and returns why. */
+async function closeOwnPane(jobDir: string, pane: string, engine: number): Promise<string> {
+	if (Number.isSafeInteger(engine) && engine > 0 && hostedForegroundPid(pane, engine) === "present") {
+		await appendLimenLog(jobDir, `stop: the engine did not exit; closing pane ${pane}`);
+		closeHostedPane(pane);
+		return "";
+	}
+	const line = `pane ${pane} left alone: the job's engine does not run in it`;
+	await appendLimenLog(jobDir, `stop: ${line}`);
+	return line;
+}
+/**
+ * A record with no state: its spawn was cut off after it wrote the record and before the job started. The job ends
+ * failed and its half-made worktree goes. While the spawn still runs it can still start the job, so stop refuses.
+ */
+async function stopUnstarted(jobDir: string, id: string, reason: string): Promise<void> {
+	if (await startingJob(jobDir)) {
+		const spawner = await text(`${jobDir}/starting`);
+		throw new Error(`${id} is still starting: its spawn runs as pid ${spawner}; stop it after the spawn returns`);
+	}
+	await finalizeJob(jobDir, "failed", `stopped before its spawn started it: ${reason}`);
+	const worktree = await text(`${jobDir}/worktree`);
+	const repo = await text(`${jobDir}/repo`);
+	const root = resolve(jobDir, "..", "..", "..");
+	const repository = repo ? join(root, repo) : root;
+	if (worktree && existsSync(worktree)) {
+		try {
+			removeWorktree(repository, worktree);
+		} catch {
+			// Git never registered it: only a folder in the plant's worktree folder is removed.
+			if (dirname(worktree) === join(dirname(repository), `.${basename(repository)}-limen-worktrees`)) {
+				await rm(worktree, { recursive: true, force: true });
+			}
+		}
+		pruneWorktrees(repository);
 	}
 	await markCallerDelivered(jobDir);
-	console.log(`${ended} ${id}: ${reason}`);
+	console.log(
+		`failed ${id}: stopped before its spawn started it: ${reason}${existsSync(worktree) ? "" : "; worktree removed"}`,
+	);
 }
 async function markCallerDelivered(jobDir: string): Promise<void> {
 	const session = process.env.PI_SESSION_ID?.trim();

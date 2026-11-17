@@ -223,13 +223,21 @@ async function scanJob(scan: Scan, id: string): Promise<void> {
 			id,
 			label: job.label || id,
 			// Open note checks need a decision before the branch is a candidate.
-			state: job.state === "done" && existsSync(`${dir}/open-checks`) ? "done with open checks" : job.state,
+			state: await finishedState(dir, id, job.state),
 			branch: job.branch,
 			repo: job.repo,
 		});
 	}
 }
 
+/** Open note checks and an end without `finish` need a decision before the branch is a candidate. */
+async function finishedState(dir: string, id: string, state: string): Promise<string> {
+	const unfinished = state === "failed" ? await text(`${dir}/unfinished`) : "";
+	if (unfinished) {
+		return `failed: ${unfinished}; its work may be complete: limen continue ${id} "Call finish with your handoff."`;
+	}
+	return state === "done" && existsSync(`${dir}/open-checks`) ? "done with open checks" : state;
+}
 /** Panes, tabs and worktrees that belong to workers, so the coordinator list can leave them out. */
 function noteJobPanes(scan: Scan, job: JobFiles): void {
 	if (job.pane) {

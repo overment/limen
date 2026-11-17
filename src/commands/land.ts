@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { commitFeatures, jobFeatures } from "../job/job.ts";
+import { commitFeatures, jobFeatures, unfinishedStep } from "../job/job.ts";
 import { resolveJob } from "../job/lookup.ts";
 import { readPicture } from "../picture/picture-build.ts";
 import { checkTickets, readTickets } from "../picture/tickets.ts";
@@ -105,7 +105,8 @@ async function readDoneJob(
 		text(`${jobDir}/task.md`),
 	]);
 	if (state !== "done") {
-		throw new Error(`job ${id} is ${state || "missing"}; land requires a done job`);
+		const step = unfinishedStep(state === "failed" ? await text(`${jobDir}/unfinished`) : "", id);
+		throw new Error(`job ${id} is ${state || "missing"}; land requires a done job${step ? `. ${step}` : ""}`);
 	}
 	if (!branch || !base) {
 		throw new Error(`job ${id} has no recorded ${branch ? "base" : "branch"}`);

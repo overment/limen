@@ -34,6 +34,7 @@ import {
 	refuseOmp,
 	resolveSpawnEngine,
 } from "../runtime/engine.ts";
+import { engineInPane } from "../runtime/recovery.ts";
 import { jobPriority, parsePriority, queuedLine } from "../runtime/start-queue.ts";
 import { normalizeWorkerExtensions, readWorkerExtensions } from "../runtime/worker-extensions.ts";
 import { launchWrapper } from "../runtime/wrapper.ts";
@@ -325,6 +326,13 @@ async function readParentJob(
 	const parentState = await text(`${parentDir}/state`);
 	if (!isTerminal(parentState)) {
 		throw new Error(`job ${parentId} is ${parentState || "stateless"}; continue needs a finished job`);
+	}
+	// A second agent in the same worktree would race the first: a Herdr restart can resume a finished job's agent.
+	if (await engineInPane(parentDir)) {
+		const pane = await text(`${parentDir}/herdr/pane`);
+		throw new Error(
+			`job ${parentId} is ${parentState}, but its agent still runs in pane ${pane}; close that pane first`,
+		);
 	}
 	const worktree = await text(`${parentDir}/worktree`);
 	if (!worktree) {

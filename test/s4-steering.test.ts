@@ -100,7 +100,7 @@ test("a worker's session holds each steer once and in order, a refused one too; 
 	writeFileSync(join(dir, "steer/ready"), `${spawnSync("true").pid}\n`); // the hook's session is gone: no steer
 	assert.match(limen(p, ["steer", parent, "lost"]).stderr, /not reached: no live session/);
 	await release(dir);
-	assert.equal(waitJob(p, parent), "done");
+	assert.equal(waitJob(p, parent), "failed");
 	// The engine has exited, so every delivery it will ever get is recorded; each asks to log a change in the note.
 	const note = new RegExp(`\\n\\n\\[limen\\] If this steer changes .* in \\S+/jobs/${parent}/note\\.md\\. .*$`);
 	const delivered = steers(dir).map((text) => text?.replace(note, " +note"));
@@ -127,7 +127,7 @@ test("continue resumes the parent's session, linked, with its extensions or a re
 	const continued = (flags: readonly string[]) => {
 		const run = limen(p, ["continue", parent, "say next", "--detached", ...flags]);
 		const id = run.stdout.trim().split("\n").at(-1) ?? "";
-		assert.equal(waitJob(p, id), "done");
+		assert.equal(waitJob(p, id), "failed");
 		return id;
 	};
 	writeFileSync(join(jobDir(p, parent), "note.md"), "- Done means: now.\n");

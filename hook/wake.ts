@@ -23,22 +23,19 @@ import {
 import { resendQueuedPings } from "../src/integrations/webhook-queue.ts";
 import { closedFeatures, closedJobFeatures, derivePulse, isTerminal, type Pulse, SESSION_ID } from "../src/job/job.ts";
 import { openChecks } from "../src/job/task-note.ts";
+import { noteKind } from "../src/job/view.ts";
 import {
 	CLAIM_STALE_MS,
 	claimDelivery,
 	claimMarker,
-	claimSlots,
-	completionSlots,
 	completionStopped,
 	confirmClaim,
 	type DeliveryCallbacks,
-	deliveredSlots,
 	deliveryExists,
 	deliveryLeft,
 	enrollLegacyRunning,
 	fallbackDueAt,
 	oldEnoughForFallback,
-	receiptFamily,
 	recordUnconfirmed,
 	recoverClaims,
 	refreshClaim,
@@ -84,6 +81,10 @@ type PiApi = {
 	): void;
 	on(event: "agent_before_settle", handler: (event: SettleEvent) => object | undefined): void;
 	sendUserMessage(content: string, options?: { readonly deliverAs: "steer" | "followUp" }): Promise<void> | void;
+	sendMessage(
+		message: { readonly customType: string; readonly content: string; readonly display: boolean },
+		options: { readonly deliverAs: "nextTurn" },
+	): Promise<void> | void;
 	registerCommand?(
 		name: string,
 		options: {
@@ -155,6 +156,11 @@ export default function limenWake(pi: PiApi): void {
 	const fallbackDue = new Map<string, number>();
 	// Fallbacks settled only because this session owns no job; a new subscription anywhere reopens them.
 	const unowned = new Set<string>();
+	// Other sessions' finished jobs past their grace: this sweep's, and those this session already heard counted.
+	let orphans: string[] = [];
+	const told = new Set<string>();
+	// Finished jobs whose branch this session already asked Git about; a landed one is marked `_landed`.
+	const landChecked = new Set<string>();
 	let refreshTicks = 0;
 	// The sorted jobs listing. An event naming a record it lacks, a top-level event, or the cache timer reads it again.
 	let listing: { readonly ids: readonly string[]; readonly known: ReadonlySet<string> } | undefined;
@@ -332,7 +338,7 @@ export default function limenWake(pi: PiApi): void {
 		}
 		if (left === "fallback" && !sessionOwns(jobs)) {
 			unowned.add(id);
-		} else if (left === "fallback") {
+		} else if (left === "fallback" && !told.has(id) && !orphans.includes(id)) {
 			// A due fallback stays open while the session is busy or muted; one inside its grace waits for its due time.
 			const due = fallbackDueAt(job);
 			if (due <= Date.now()) {
@@ -481,8 +487,7 @@ export default function limenWake(pi: PiApi): void {
 			activeDeliveries.delete(claim);
 		},
 	});
-	const sendCompletion = (jobs: string, id: string, state: string, delivery: "own" | "fallback"): boolean => {
-		const fallback = delivery === "fallback";
+	const sendCompletion = (jobs: string, id: string, state: string): boolean => {
 		if (!session) {
 			return false;
 		}
@@ -490,14 +495,8 @@ export default function limenWake(pi: PiApi): void {
 		const label = text(join(job, "label")) || id;
 		const branch = text(join(job, "branch"));
 		const repo = text(join(job, "repo"));
-		const slot = fallback ? "_fallback" : sessionId;
-		if (!fallback && deliveryExists(job, sessionId)) {
-			return false;
-		}
-		if (
-			fallback &&
-			(completionSlots(deliveredSlots(job)).length > 0 || session.isIdle() !== true || muted || !sessionOwns(jobs))
-		) {
+		const slot = sessionId;
+		if (deliveryExists(job, sessionId)) {
 			return false;
 		}
 		// A stopped delivery sends nothing, so it never builds the wake text.
@@ -518,23 +517,14 @@ export default function limenWake(pi: PiApi): void {
 			if (!isTerminal(stateOf(jobs, id)) || !routable(job)) {
 				return false;
 			}
-			// Read claims before delivered records: rename moves atomically between them, so one side is always visible.
-			if (fallback) {
-				return (
-					session?.isIdle() === true &&
-					!muted &&
-					sessionOwns(jobs) &&
-					completionSlots(claimSlots(job)).every((claim) => claim === "_fallback") &&
-					completionSlots(deliveredSlots(job)).length === 0
-				);
-			}
+			// A fallback that an older Limen claimed or delivered still counts as the delivery.
 			return (
 				subscribed(job, sessionId) &&
 				!existsSync(join(job, "notify", "claims", "_fallback")) &&
 				!existsSync(join(job, "notify", "delivered", "_fallback"))
 			);
 		};
-		const message = completionWake(job, label, state, id, branch, repo, { fallback, session: sessionId });
+		const message = completionWake(job, label, state, id, branch, repo, { session: sessionId });
 		const routed = claimDelivery(
 			job,
 			slot,
@@ -560,10 +550,8 @@ export default function limenWake(pi: PiApi): void {
 		}
 		return routed;
 	};
-	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: split pending: wake advisory delivery
-	// biome-ignore lint/complexity/noExcessiveLinesPerFunction: same split as the line above
-	const sendAdvisory = (jobs: string, id: string, delivery: "own" | "fallback"): boolean => {
-		const fallback = delivery === "fallback";
+	// biome-ignore lint/complexity/noExcessiveLinesPerFunction: split pending: wake advisory delivery
+	const sendAdvisory = (jobs: string, id: string): boolean => {
 		if (!session) {
 			return false;
 		}
@@ -581,27 +569,14 @@ export default function limenWake(pi: PiApi): void {
 		}
 		const advisory = uncertainty ? hostedUncertaintyText(uncertainty) : genuine;
 		const family = genuine ? "_advisory" : "_uncertainty";
-		const slots = (names: readonly string[]) => names.filter((name) => receiptFamily(name) === family);
 		const label = text(join(job, "label")) || id;
 		const branch = text(join(job, "branch"));
 		const repo = text(join(job, "repo"));
-		const slot = `${family}.${fallback ? "_fallback" : sessionId}`;
-		if (!fallback && deliveryExists(job, slot)) {
+		const slot = `${family}.${sessionId}`;
+		if (deliveryExists(job, slot)) {
 			return false;
 		}
-		if (
-			fallback &&
-			(slots(deliveredSlots(job)).length > 0 || session.isIdle() !== true || muted || !sessionOwns(jobs))
-		) {
-			return false;
-		}
-		const kind = uncertainty
-			? "ownership observation unavailable"
-			: advisory.startsWith("blocked")
-				? "blocked"
-				: advisory.startsWith("errored:")
-					? "errored"
-					: "idle";
+		const kind = uncertainty ? "ownership observation unavailable" : noteKind(advisory);
 		const blocked = () => {
 			try {
 				session?.ui.notify(
@@ -631,24 +606,20 @@ export default function limenWake(pi: PiApi): void {
 			} else if (!text(join(job, "advisory"))) {
 				return false;
 			}
-			if (fallback) {
-				return (
-					session?.isIdle() === true &&
-					!muted &&
-					sessionOwns(jobs) &&
-					slots(claimSlots(job)).every((claim) => claim === `${family}._fallback`) &&
-					slots(deliveredSlots(job)).length === 0
-				);
-			}
+			// A fallback that an older Limen claimed or delivered still counts as the delivery.
 			return (
 				subscribed(job, sessionId) &&
 				!existsSync(join(job, "notify", "claims", `${family}._fallback`)) &&
 				!existsSync(join(job, "notify", "delivered", `${family}._fallback`))
 			);
 		};
-		const message = uncertainty
-			? `Limen job ${JSON.stringify(label)} (${id}) on branch ${branch}: ${advisory}. The job was running at dispatch. Inspect the saved observation; do not infer a timeout or stop authority from it.`
-			: advisoryWake(job, label, id, branch, repo, advisory, fallback);
+		let message = advisoryWake(job, label, id, branch, repo, advisory);
+		if (uncertainty) {
+			message = `Limen job ${JSON.stringify(label)} (${id}) on branch ${branch}: ${advisory}. The job was running at dispatch. Inspect the saved observation; do not infer a timeout or stop authority from it.`;
+		} else if (kind === "silent") {
+			// One line: a silence is news, not a report. The job runs on.
+			message = `Limen job ${JSON.stringify(label)} (${id}) on branch ${branch}: ${advisory}.`;
+		}
 		const routed = claimDelivery(
 			job,
 			slot,
@@ -738,10 +709,9 @@ export default function limenWake(pi: PiApi): void {
 			if (!existsSync(join(job, stamp))) {
 				return;
 			}
+			// Another session's job is its own business: no report of it enters this session.
 			if (own) {
-				sendAdvisory(jobs, id, "own");
-			} else if (oldEnoughForFallback(job, join(job, stamp))) {
-				sendAdvisory(jobs, id, "fallback");
+				sendAdvisory(jobs, id);
 			}
 			return;
 		}
@@ -749,10 +719,29 @@ export default function limenWake(pi: PiApi): void {
 			notifyHerdr(job, id, state, label, branch, sessionId);
 		}
 		if (own) {
-			sendCompletion(jobs, id, state, "own");
-		} else if (oldEnoughForFallback(job)) {
-			sendCompletion(jobs, id, state, "fallback");
+			sendCompletion(jobs, id, state);
+		} else if (oldEnoughForFallback(job) && sessionOwns(jobs) && !told.has(id) && !orphans.includes(id)) {
+			orphans.push(id);
 		}
+	};
+	// A fallback carries no report: the jobs stay in `limen status`, and this session hears one line with their count.
+	const tellWaiting = () => {
+		if (!orphans.length) {
+			return;
+		}
+		const line =
+			orphans.length === 1
+				? "1 finished job of another session waits in `limen status`; its report stays there."
+				: `${orphans.length} finished jobs of other sessions wait in \`limen status\`; their reports stay there.`;
+		for (const id of orphans) {
+			told.add(id);
+		}
+		orphans = [];
+		const content = `[limen] ${line}`;
+		// nextTurn: the line waits for this session's next turn and starts none.
+		void Promise.resolve()
+			.then(() => pi.sendMessage({ customType: "limen-waiting", content, display: true }, { deliverAs: "nextTurn" }))
+			.catch(() => dropFooter("sendMessage failed"));
 	};
 	const confirmDeliveries = () => {
 		for (const pending of pendingDeliveries.values()) {
@@ -816,6 +805,7 @@ export default function limenWake(pi: PiApi): void {
 				}
 			}
 			await reapDeadJobs(jobs, firstDead, Date.now(), running);
+			await markLanded(jobs, ids, sessionId, landChecked);
 			if (!active || generation !== sessionGeneration) {
 				return;
 			}
@@ -832,6 +822,7 @@ export default function limenWake(pi: PiApi): void {
 				// Observing can claim or deliver, so the verdict is read again.
 				settle(jobs, id, deliveryLeft(job, sessionId));
 			}
+			tellWaiting();
 			await updateStatus(
 				jobs,
 				running.filter((id) => stateOf(jobs, id) === "running"),
@@ -1237,6 +1228,32 @@ async function finishedJobs(jobs: string, tab: string | undefined, session: stri
 		}
 	}
 	return candidates.filter(({ id }) => !landed.has(id));
+}
+/**
+ * A finished job whose branch already landed owes no wake to any session: it gets the delivered slot `_landed`. Git is
+ * asked once per job and session, and only for a job with commits that still owes a delivery here.
+ */
+async function markLanded(jobs: string, ids: readonly string[], session: string, checked: Set<string>): Promise<void> {
+	const root = dirname(dirname(jobs));
+	const owed = ids.filter((id) => {
+		const job = join(jobs, id);
+		const ask = !checked.has(id) && isTerminal(stateOf(jobs, id)) && deliveryLeft(job, session) !== "nothing";
+		return ask && text(join(job, "commits")) !== "" && text(join(job, "branch")) !== "";
+	});
+	for (const [repo, group] of Map.groupBy(owed, (id) => text(join(jobs, id, "repo")))) {
+		try {
+			const branch = (id: string) => text(join(jobs, id, "branch"));
+			const unlanded = await unlandedBranches(repo ? join(root, repo) : root, group.map(branch));
+			for (const id of group.filter((each) => !unlanded.has(branch(each)))) {
+				mkdirSync(join(jobs, id, "notify", "delivered", "_landed"), { recursive: true });
+			}
+		} catch {
+			// Git state unknown: the wake goes as before.
+		}
+		for (const id of group) {
+			checked.add(id);
+		}
+	}
 }
 async function pulseOf(jobs: string, id: string): Promise<Pulse> {
 	const pid = Number(text(join(jobs, id, "pid")));

@@ -19,16 +19,14 @@ const fs = require("node:fs"), path = require("node:path"), { spawn } = require(
 const args = process.argv.slice(2), file = path.join(__dirname, "state.json");
 fs.appendFileSync(path.join(__dirname, "calls.jsonl"), JSON.stringify(args) + "\\n");
 if (args[0] === "--version") { console.log("0.0.0-test"); process.exit(0); }
-const state = JSON.parse(fs.readFileSync(file, "utf8"));
+const state = JSON.parse(fs.readFileSync(file, "utf8")), flag = (name) => args[args.indexOf(name) + 1];
 const save = () => { fs.writeFileSync(file + process.pid, JSON.stringify(state)); fs.renameSync(file + process.pid, file); };
 const ok = (result) => { console.log(JSON.stringify({ result })); process.exit(0); };
 const fail = (code) => { console.log(JSON.stringify({ error: { code, message: code } })); process.exit(1); };
-const flag = (name) => args[args.indexOf(name) + 1];
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const engine = (pane) => (state.procs[pane] && alive(state.procs[pane].pid) ? state.procs[pane] : undefined);
 const stop = (pane) => { const running = engine(pane); if (running) process.kill(running.pid, "SIGTERM"); };
-const [noun, verb, target] = args;
-switch (noun + " " + verb) {
+const [noun, verb, target] = args; switch (noun + " " + verb) {
 	case "workspace list": ok({ workspaces: state.workspaces });
 	case "workspace create": state.workspaces.push({ workspace_id: "w" + (state.workspaces.length + 1), label: flag("--label") });
 		save(); ok({ workspace: state.workspaces.at(-1) });
@@ -49,8 +47,7 @@ switch (noun + " " + verb) {
 		const base = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(HERDR_|LIMEN_(?!HOME|HERDR|HUNK))/.test(key)));
 		const env = { ...base, ...tab.env, HERDR_PANE_ID: pane };
 		const binary = env.PATH.split(":").map((dir) => path.join(dir, kind)).find((candidate) => fs.existsSync(candidate));
-		const child = spawn(binary, args.slice(args.indexOf("--") + 1), { cwd: tab.cwd, env, detached: true, stdio: "ignore" });
-		child.unref();
+		const child = spawn(binary, args.slice(args.indexOf("--") + 1), { cwd: tab.cwd, env, detached: true, stdio: "ignore" }); child.unref();
 		state.procs[pane] = { pid: child.pid, kind }; state.agents[pane] = { name: target, status: "done" }; save();
 		ok({ agent: { pane_id: pane, name: target } });
 	}
@@ -64,15 +61,10 @@ switch (noun + " " + verb) {
 }
 `;
 
-let p: Plant;
-let herdr: string;
-let env: Record<string, string>;
+let p: Plant, herdr: string, env: Record<string, string>;
 const COORDINATOR = "coord:p0";
 const calls = (): string[][] =>
-	readFileSync(join(herdr, "calls.jsonl"), "utf8")
-		.trim()
-		.split("\n")
-		.map((line) => JSON.parse(line) as string[]);
+	JSON.parse(`[${readFileSync(join(herdr, "calls.jsonl"), "utf8").trim().split("\n").join()}]`);
 const named = (noun: string, verb: string) => calls().filter((args) => args[0] === noun && args[1] === verb);
 // Herdr's socket API, served here, takes a prompt too long for one argument; as with `agent prompt`, no turn starts.
 const asked: string[] = [];
@@ -88,7 +80,7 @@ const engineArgv = (pane: string): string[] => {
 };
 const pane = (id: string) => jobFile(p, id, "herdr/pane");
 const starts = (id: string) => jobFile(p, id, "log").match(/hosted supervisor started/g)?.length ?? 0;
-type Fake = { agents: Record<string, { status: string }>; tabs: Record<string, { label?: string }> };
+type Fake = { agents: Record<string, { status: string }>; tabs: Record<string, { label?: string }>; procs: object };
 const state = () => JSON.parse(readFileSync(join(herdr, "state.json"), "utf8")) as Fake;
 const saveState = async (next: unknown) => {
 	await writeFile(join(herdr, "state.tmp"), JSON.stringify(next));
@@ -119,7 +111,7 @@ after(() => p.cleanup().finally(() => socket.close()));
 
 let second = "";
 test("a live hosted job stays running while Herdr reports done, then after Herdr loses its agent row (88fd5ac)", async () => {
-	second = spawnJob(p, "block\nfinish\nfinish pi done", ["--tab", "--label", "F001 pi"], { env });
+	second = spawnJob(p, "block\nfinish pi done", ["--tab", "--label", "F001 pi"], { env });
 	await until(jobDir(p, second), () => existsSync(join(jobDir(p, second), "fake-blocked-1")));
 	const target = pane(second);
 	// Herdr says the agent is done (unseen idle); only the session or the process ending finishes a hosted job.
@@ -152,6 +144,19 @@ test("two competing sweeps start exactly one replacement for a killed hosted sup
 	assert.deepEqual([starts(second), jobFile(p, second, "log").includes("failed:")], [2, false], "one replacement");
 });
 
+test("recovery never adopts what a restarted Herdr runs in a job's pane: a job whose engine is gone fails as engine gone", async () => {
+	const id = spawnJob(p, "block", ["--tab", "--label", "F001 restart"], { env });
+	await until(jobDir(p, id), () => existsSync(join(jobDir(p, id), "fake-blocked-1")));
+	const resumed = spawn("sleep", ["60"]); // Herdr's restart resumed the session in a process of its own
+	await saveState({ ...state(), procs: { ...state().procs, [pane(id)]: { pid: resumed.pid, kind: "pi" } } });
+	const killed = ["pid", "engine-process"].map((name) => Number(jobFile(p, id, name)));
+	killed.map((pid) => process.kill(pid, "SIGKILL"));
+	await until(jobDir(p, id), () => !killed.some(alive));
+	assert.deepEqual([await limenAsync(["jobs"]), jobFile(p, id, "unfinished"), starts(id)], [0, "engine gone", 1]);
+	assert.match(jobFile(p, id, "log"), /herdr tab \S+ left open: another pi \(pid \d+\) runs in its pane/); // not closed
+	resumed.kill();
+});
+
 test("in Herdr a spawn with no mode flag runs detached under its --timeout; queued, it tells its pane once that it started", async () => {
 	const reading = join(p.parent, "start-reading.json");
 	await writeFile(reading, '{"cpuIdle":90,"memoryFree":10}');
@@ -159,10 +164,10 @@ test("in Herdr a spawn with no mode flag runs detached under its --timeout; queu
 	assert.match(run.stdout, /\nqueued flagless: CPU 90% idle \(gate 25%\), memory 10% free \(gate 20%\), 0 ahead\n/);
 	const id = run.stdout.trim().split("\n").at(-1) ?? "";
 	await writeFile(reading, "{}");
-	assert.equal(waitJob(p, id, { env }), "done");
+	assert.equal(waitJob(p, id, { env }), "failed");
 	assert.equal(jobFile(p, id, "herdr/mode"), "watch", "a log-tail tab, not a hosted pane");
-	const receipts = ["herdr-start", "herdr-prompt"].map((name) => () => jobFile(p, id, `notify/${name}`));
-	await until(jobDir(p, id), () => receipts.every((receipt) => receipt().startsWith("attempt 1: delivered to")));
+	const ok = (name: string) => jobFile(p, id, `notify/${name}`).startsWith("attempt 1: delivered to");
+	await until(jobDir(p, id), () => ok("herdr-start") && ok("herdr-prompt") && /tab close/.test(jobFile(p, id, "log")));
 	const sent = [...named("agent", "prompt").map((args) => args[3] ?? ""), ...asked].filter((text) => text.includes(id));
 	assert.equal(sent.map((text) => text.includes(") started after ")).join(), "true,false", "each sent once");
 	assert.ok(asked.at(-1)?.includes(`Final message:\n${FINAL.text.repeat(12)}\n\n`), "whole, by socket");
@@ -240,7 +245,7 @@ test("limen highlight marks what Limen writes into Herdr; live panes and open ta
 		`--token limen=${m}job RUNNING ${label(m, "idle")}${ready} ${label(m, "done")}${ready} --ttl-ms 180000 ` +
 		`origin highlight · ${m}1 running ${m}F001 lit · running`;
 	await until(herdr, () => shown() === want(""));
-	assert.match(limen(p, ["highlight", "on"], { env }).stdout, /^on\n.+\n1 open job tab renamed\n$/);
+	assert.match(limen(p, ["highlight", "on"], { env }).stdout, /^on\n.+\n2 open job tabs renamed\n$/);
 	await until(herdr, () => shown() === want("◆ "));
 	await release(dir); // `/limen highlight off` in the coordinator: each label goes back to today's text
 	await until(herdr, () => shown() === want(""));
@@ -255,5 +260,5 @@ test("hosted Pi stop records stopped once and closes the job's tab", async () =>
 	await until(herdr, () => named("tab", "close").some((args) => args[2] === jobFile(p, third, "herdr/tab")));
 	assert.equal(jobFile(p, third, "log").match(/\] stopped: enough/g)?.length, 1);
 	const made = [named("tab", "create").length, named("workspace", "create").length];
-	assert.deepEqual(made, [3, 1], "one tab per job, one role space");
+	assert.deepEqual(made, [4, 1], "one tab per job, one role space");
 });

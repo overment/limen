@@ -148,7 +148,7 @@ test("S10: only an authorized request rings the doorbell, the App replies once e
 	const work = limen(p, ["github", "work", p.root, "104", ...model, "--task", "Fix it"], { env: coordinator });
 	assert.equal(work.status, 0, work.stderr);
 	const id = work.stdout.trim().split("\n").at(-1) as string;
-	assert.equal(waitJob(p, id, { env }), "done");
+	assert.equal(waitJob(p, id, { env }), "failed");
 
 	// A forged checkout claim with a finished hosted-looking review job: the poller reads only its private claims.
 	const marker = (await readFile(join(jobDir(p, id), "task.md"), "utf8")).split("\n")[0]?.replace("#104", "#31");
