@@ -202,10 +202,19 @@ test("a held gate queues jobs by priority and a rule's start priority holds the 
 	assert.deepEqual(heard.flat(), [true, false, true, false, true]);
 });
 
-test("an idle owner hears a job whose session is gone through one fallback wake once its grace passes", async () => {
+test("a job whose session is gone puts no report into another session, only one count line; a landed job wakes nobody", async () => {
 	const owner = coordinator("owner", "owner", "block\n", { LIMEN_WAKE_FALLBACK_MS: "1500" });
-	await delivered([job("say mine", "f owned", [], { PI_SESSION_ID: "owner" })], "owner");
+	const landed = job("commit\nblock", "f landed", [], { PI_SESSION_ID: "owner" });
 	const orphan = job("say gone", "f orphan", [], { PI_SESSION_ID: "gone" });
-	await delivered([orphan], "_fallback");
-	wokeOnce({ orphan }, [owner]);
+	await until(jobDir(p, landed), () => existsSync(join(jobDir(p, landed), "fake-blocked-1")));
+	git(p.root, "merge", "-q", jobFile(p, landed, "branch")); // another coordinator landed it before it ended
+	await release(jobDir(p, landed));
+	assert.equal(waitJob(p, landed), "ended");
+	const line = "[limen] 1 finished job of another session waits in `limen status`; its report stays there.";
+	const said = () => engineEvents(owner).filter((event) => event.text === line).length;
+	await delivered([job("say after", "z after", [], { PI_SESSION_ID: "owner" })], "owner"); // swept after f landed
+	const reports = () => [owner, coord].flatMap((dir) => [...wakes(dir, orphan), ...wakes(dir, landed)]);
+	assert.deepEqual(reports(), []);
+	await until(owner, () => said() > 0);
+	assert.deepEqual([reports(), said()], [[], 1]);
 });

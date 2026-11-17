@@ -21,7 +21,8 @@ export function deliveryLeft(job: string, session: string): "nothing" | "open" |
 	if (!isTerminal(text(join(job, "state")))) {
 		return "open";
 	}
-	if (existsSync(join(job, "group")) || !routable(job)) {
+	// `_landed`: the branch landed before anyone heard the job, so no session needs its wake.
+	if (existsSync(join(job, "group")) || !routable(job) || existsSync(join(job, "notify", "delivered", "_landed"))) {
 		return "nothing";
 	}
 	const delivered = deliveredSlots(job);
@@ -289,10 +290,12 @@ export function subscribeSession(job: string, session: string): void {
 		// Already subscribed.
 	}
 }
-export function oldEnoughForFallback(job: string, stamp = join(job, "finished-at")): boolean {
-	return Date.now() >= fallbackDueAt(job, stamp);
+/** Another session's finished job is counted to this one only after its owner had this grace to hear it. */
+export function oldEnoughForFallback(job: string): boolean {
+	return Date.now() >= fallbackDueAt(job);
 }
-export function fallbackDueAt(job: string, stamp = join(job, "finished-at")): number {
+export function fallbackDueAt(job: string): number {
+	const stamp = join(job, "finished-at");
 	const finished = Date.parse(text(stamp));
 	const since = Number.isFinite(finished) ? finished : statSync(existsSync(stamp) ? stamp : join(job, "state")).mtimeMs;
 	return since + fallbackGraceMs();

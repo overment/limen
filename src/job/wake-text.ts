@@ -47,10 +47,10 @@ export function jobEnding(job: string): string {
 	return sections.join("\n\n");
 }
 /**
- * How a completion wake travels. `fallback`: a busy coordinator's wake reaches another session. `instruction`: a route's
- * own landing words (the Herdr prompt to an OMP coordinator). `session`: the Pi session that receives the wake.
+ * How a completion wake travels. `instruction`: a route's own landing words (the Herdr prompt to an OMP coordinator).
+ * `session`: the Pi session that receives the wake.
  */
-type CompletionRoute = { readonly fallback?: boolean; readonly instruction?: string; readonly session?: string };
+type CompletionRoute = { readonly instruction?: string; readonly session?: string };
 export function completionWake(
 	job: string,
 	label: string,
@@ -60,7 +60,7 @@ export function completionWake(
 	repo: string,
 	route: CompletionRoute = {},
 ): string {
-	const { fallback = false, instruction: routeInstruction } = route;
+	const { instruction: routeInstruction } = route;
 	const location = repo ? ` in repository ${repo}` : "";
 	const task = firstSentence(text(join(job, "task.md")));
 	// A done job whose final "Note check" left items open is not a plain done; the lead says so and lists them.
@@ -110,10 +110,6 @@ export function completionWake(
 		instruction =
 			"Inspect the job record and log/session to understand why, then resume focused work if the ticket remains open. Keep the user informed; ask only when genuine product ambiguity, a scope or risk tradeoff, or an irreversible action needs a human decision.";
 	}
-	if (fallback) {
-		instruction =
-			"The subscribed coordinator is busy. Do not spawn, stop, steer, or land on behalf of another coordinator unless the human asks.";
-	}
 	return joinWake(lead, jobEnding(job), [facts, handoff].filter(Boolean).join("\n\n"), instruction);
 }
 /**
@@ -144,16 +140,14 @@ export function advisoryWake(
 	branch: string,
 	repo: string,
 	advisory: string,
-	fallback: boolean,
 ): string {
 	const location = repo ? ` in repository ${repo}` : "";
 	const task = firstSentence(text(join(job, "task.md")));
 	const lead = task
 		? `Limen job ${JSON.stringify(label)}: ${task}\nis still running (${id}) on branch ${branch}${location}: ${advisory}.`
 		: `Limen job ${JSON.stringify(label)} is still running (${id}) on branch ${branch}${location}: ${advisory}.`;
-	const instruction = fallback
-		? "The subscribed coordinator is busy. Do not spawn, stop, or steer on this wake unless the human asks."
-		: "Inspect the job record and continue the loop; steer; or open the tab and exit if you mean the session to end.";
+	const instruction =
+		"Inspect the job record and continue the loop; steer; or open the tab and exit if you mean the session to end.";
 	return joinWake(lead, jobEnding(job), "", instruction);
 }
 function joinWake(lead: string, ending: string, facts: string, instruction: string): string {

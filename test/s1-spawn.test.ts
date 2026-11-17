@@ -90,7 +90,6 @@ test("a detached job runs in its own worktree from the base with the exact task 
 	const tree = jobFile(p, id, "worktree");
 	assert.deepEqual([git(tree, "branch", "--show-current"), git(tree, "rev-parse", "HEAD")], [`limen/${id}`, base]);
 	await rm(join(dir, "spawner")); // `jobs` below reads the picture's link to the spawner job, `spawned-by`, alone.
-
 	// Plain `git status` on stale stat data rewrites the index under the worker's own `git add` (43c01cf).
 	const index = join(git(tree, "rev-parse", "--absolute-git-dir"), "index");
 	await utimes(join(tree, "README.md"), new Date(0), new Date(0));
@@ -99,7 +98,6 @@ test("a detached job runs in its own worktree from the base with the exact task 
 		assert.equal(limen(p, read).status, 0, read.join(" "));
 	}
 	assert.deepEqual(readFileSync(index), bytes);
-
 	await release(dir);
 	assert.deepEqual([waitJob(p, id), readFileSync(join(dir, "task.md"), "utf8")], ["ended", task]);
 	assert.equal(readFileSync(join(dir, "fake-task.txt"), "utf8"), task);
@@ -118,7 +116,6 @@ test("a detached job runs in its own worktree from the base with the exact task 
 	assert.ok(shown.stdout.includes(commits[0]?.slice(0, 7) ?? "?"), shown.stdout);
 	assert.ok(shown.stdout.includes("all done"), shown.stdout);
 	assert.ok(shown.stdout.includes(`\n  spawned-by job ${caller.LIMEN_JOB_ID}\n`), shown.stdout);
-
 	// A served model other than the requested one shows both; a turn copied from a parent session is not counted.
 	const usage = { input: 1, output: 10, cacheRead: 100, cacheWrite: 1000 };
 	const turn = (timestamp: string, model: string) =>

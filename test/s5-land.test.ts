@@ -71,7 +71,6 @@ test("another target, a group member, a staged target and a dirty file in the me
 	git(p.root, "branch", "other");
 	refused(job.a, {}, ["--onto", "other", "--yes"]);
 	assert.equal(git(p.root, "rev-parse", "other"), main);
-
 	// A member of a group whose cabinet names it asks to land its own team's job: only the land rule stops it.
 	const record = jobDir(p, job.a);
 	await mkdir(join(p.root, ".limen/groups/g1"), { recursive: true });
@@ -81,12 +80,10 @@ test("another target, a group member, a staged target and a dirty file in the me
 	refused(job.a, { LIMEN_GROUP_ID: "g1", LIMEN_TEAM_ID: "t1", LIMEN_JOB_ID: job.a, LIMEN_CONTEXT_ROOT: p.root });
 	await rm(join(p.root, ".limen/groups"), { recursive: true });
 	await Promise.all([join(record, "group"), join(record, "team")].map((path) => rm(path)));
-
 	await writeFile(join(p.root, "staged.txt"), "staged\n");
 	git(p.root, "add", "staged.txt");
 	assert.match(refused(job.a), /staged\.txt/);
 	git(p.root, "rm", "-qf", "staged.txt");
-
 	const [file = ""] = git(p.root, "diff", "--name-only", `main...${jobFile(p, job.a, "branch")}`).split("\n");
 	await writeFile(join(p.root, file), "another session\n");
 	assert.ok(refused(job.a).includes(file));

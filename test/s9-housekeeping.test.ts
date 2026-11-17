@@ -103,7 +103,6 @@ test("spawn returns before --prepare; prune keeps live, nested and starting work
 	}
 	await writeFile(join(jobDir(p, gone), "state"), "running\n");
 	git(p.root, "worktree", "add", "-q", "--detach", join(liveTree, "tmp/scratch"), "HEAD"); // the live job's own
-
 	const pruned = limen(p, ["prune"]);
 	assert.match(pruned.stdout, new RegExp(`pruned .*/${stale} \\(job ${stale}\\): its record never got a state`));
 	const dropped = [...[landed, unmerged].map((id) => jobFile(p, id, "worktree")), jobDir(p, stale)];
@@ -111,7 +110,6 @@ test("spawn returns before --prepare; prune keeps live, nested and starting work
 	const kept = [liveTree, nestedTree, halfTree, jobDir(p, half), nestedDir, ...others];
 	const wrong = [...dropped.filter(existsSync), ...kept.filter((path) => !existsSync(path))];
 	assert.deepEqual(wrong, [], "prune kept a dropped path or removed a kept one");
-
 	await writeFile(gate, "go\n");
 	assert.equal(waitJob(p, half), "ended");
 	await release(nestedDir);
@@ -123,7 +121,6 @@ test("spawn returns before --prepare; prune keeps live, nested and starting work
 	assert.ok(limen(p, ["prune"], own).stdout.includes(`pruned ${childTree} (job ${child})`));
 	const first = continuePruned(child, childTree, "say one", "say one\n\n");
 	continuePruned(first, childTree, `say two\nTicket: ${OWN}`, "say two\n");
-
 	const [landedRef, pickedRef] = [jobFile(p, landed, "branch"), jobFile(p, picked, "branch")];
 	git(p.root, "merge", "-q", "--no-edit", landedRef);
 	git(p.root, "cherry-pick", pickedRef);
