@@ -85,6 +85,8 @@ limen unwatch <id|suffix|label> | --all
 
 `steer` prints one line for each job: `<id> · steer <n> · delivered` when the agent's session holds the steer within 3 seconds, else `<id> · steer <n> · queued: not read yet`, with `(agent in a tool call)` or `(no live session)` when Limen knows the reason. A queued steer enters the session when the agent reads it, once; the job log records `steered: <first line>` at that moment. A steer to a job with no live session fails with `<id> not reached: no live session` and queues nothing.
 
+`stop` on a hosted job sends the stop keys to its engine. An engine that has not exited after a third of `LIMEN_HOSTED_STOP_WAIT_MS` (15 s by default) loses its pane, which Limen closes through Herdr. At the end of the wait the job reads `stopped`, or `done` for a `done: <reason>` stop, also when its supervisor did not end it.
+
 ### Land and clean up
 
 Merge a job and close its ticket, close the Herdr tabs of a feature, and remove finished worktrees or records.

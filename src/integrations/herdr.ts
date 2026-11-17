@@ -416,6 +416,19 @@ export function stopHostedAgent(target: string): void {
 	}
 }
 
+/** Closes a hosted job's pane, and with it the engine that runs there. */
+export function closeHostedPane(pane: string): void {
+	const herdr = herdrBinary();
+	if (!herdr) {
+		return;
+	}
+	try {
+		call(herdr, ["pane", "close", pane]);
+	} catch {
+		// The pane is gone already or Herdr is down; the stop finalizes the job either way.
+	}
+}
+
 /** Make a hosted stall visible without depending on a coordinator session. */
 export function reportHostedStall(input: {
 	readonly pane: string;
