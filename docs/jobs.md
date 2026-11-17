@@ -108,7 +108,7 @@ limen land <id>
 
 Use these steps in this order:
 
-1. **Steer.** A running job reads a steer between tool calls.
+1. **Steer.** A running job reads a steer between tool calls. `steer` says `delivered` only when the agent's session holds it; `queued: not read yet` means the agent has not read it so far.
 2. **Stop.** Stop a job only after it ignores a steer, or when it is clearly dead. Stop sends TERM, and then a stronger signal.
 3. **Resume.** A resume uses the same branch and worktree, with the uncommitted files, so the coordinator reads that state first.
 

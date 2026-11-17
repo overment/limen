@@ -2,10 +2,12 @@ import { readdir, readFile } from "node:fs/promises";
 import { resolveJob } from "../job/lookup.ts";
 import { enqueueSteer } from "../job/steer-inbox.ts";
 import { limenRoot } from "../project/git.ts";
-import { processGroupAlive } from "../runtime/contain.ts";
+import { processAlive, processGroupAlive } from "../runtime/contain.ts";
 import { coordinatorWakeRoute, watches } from "./watch.ts";
 
 const READY_WAIT_MS = 2_000;
+// An idle agent takes a steer in well under a second; one in a tool call takes it when the call ends.
+const READ_WAIT_MS = 3_000;
 
 export async function steerCommand(args: readonly string[], cwd: string): Promise<void> {
 	if (process.env.LIMEN_GROUP_ID) {
@@ -21,16 +23,20 @@ export async function steerCommand(args: readonly string[], cwd: string): Promis
 		console.log("nothing was reached");
 		return;
 	}
-	for (const target of targets) {
-		try {
-			console.log(`steered ${target.id} · ${await deliver(target, message)}`);
-		} catch (error: unknown) {
-			if (!running) {
-				throw error;
-			}
-			console.log(`not reached ${target.id}`);
-		}
-	}
+	const lines = await Promise.all(
+		targets.map((target) =>
+			deliver(target, message).then(
+				(outcome) => `${target.id} · steer ${outcome}`,
+				(error: unknown) => {
+					if (!running) {
+						throw error;
+					}
+					return `not reached ${target.id}`;
+				},
+			),
+		),
+	);
+	console.log(lines.join("\n"));
 }
 
 async function deliver(target: { readonly id: string; readonly jobDir: string }, message: string): Promise<string> {
@@ -43,10 +49,22 @@ async function deliver(target: { readonly id: string; readonly jobDir: string },
 	if (!Number.isSafeInteger(pid) || pid <= 0 || !processGroupAlive(pid)) {
 		throw new Error(`${id} is not running; not steered`);
 	}
-	if (!(await waitForReady(jobDir))) {
-		throw new Error(`steering is unavailable for ${id}; the worker extension is not loaded`);
+	if (!(await waitForSession(jobDir))) {
+		throw new Error(`${id} not reached: no live session`);
 	}
-	return enqueueSteer(jobDir, message);
+	const seq = await enqueueSteer(jobDir, message);
+	const deadline = Date.now() + READ_WAIT_MS;
+	while (Date.now() <= deadline) {
+		if (await text(`${jobDir}/steer/delivered/${seq}/text`)) {
+			return `${seq} · delivered`;
+		}
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+	if (!(await liveSession(jobDir))) {
+		return `${seq} · queued: not read yet (no live session)`;
+	}
+	const tool = (await text(`${jobDir}/activity`)) === "tool";
+	return `${seq} · queued: not read yet${tool ? " (agent in a tool call)" : ""}`;
 }
 
 async function watchedRunning(cwd: string): Promise<ReadonlyArray<{ readonly id: string; readonly jobDir: string }>> {
@@ -65,15 +83,22 @@ async function watchedRunning(cwd: string): Promise<ReadonlyArray<{ readonly id:
 	return selected;
 }
 
-async function waitForReady(jobDir: string): Promise<boolean> {
+/** The steering hook writes its pid in `steer/ready` at session start and removes it at session end. */
+async function waitForSession(jobDir: string): Promise<boolean> {
 	const deadline = Date.now() + READY_WAIT_MS;
 	while (Date.now() <= deadline) {
 		if (await text(`${jobDir}/steer/ready`)) {
-			return true;
+			return liveSession(jobDir);
 		}
 		await new Promise((resolve) => setTimeout(resolve, 20));
 	}
 	return false;
+}
+
+async function liveSession(jobDir: string): Promise<boolean> {
+	const ready = await text(`${jobDir}/steer/ready`);
+	// A hook before F969 wrote `1` and never removed it; such a record reads as live, as it did then.
+	return ready === "1" || (/^\d+$/.test(ready) && processAlive(Number(ready)));
 }
 
 function text(path: string): Promise<string> {

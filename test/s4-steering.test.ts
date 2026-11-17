@@ -1,8 +1,9 @@
-// S4 · Steering and context injection. A running worker gets each steer once, in order, and an ended one refuses a
-// late steer; every prompt carries the project's guidance once, also after a second `limen init` over old hook copies
+// S4 · Steering and context injection. A worker's session holds each steer once, in order, also one Pi refused first;
+// an ended or dead session refuses a late steer; every prompt carries the project's guidance once, also after a second `limen init` over old hook copies
 // (236b8e7); `limen continue` resumes the old session with the parent's extensions or a replacement.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -54,11 +55,9 @@ before(async () => {
 	writeFileSync(join(p.parent, ".limen/rules/s4/rule.json"), JSON.stringify(rule));
 	git(p.root, "add", "-A");
 	git(p.root, "commit", "-q", "-m", "project guidance and old hook copies");
-	first = join(p.parent, "first.ts");
-	second = join(p.parent, "second.ts");
-	for (const path of [first, second]) {
-		writeFileSync(path, "export default () => {};\n");
-	}
+	[first, second] = [join(p.parent, "first.ts"), join(p.parent, "second.ts")];
+	writeFileSync(first, "export default () => {};\n");
+	writeFileSync(second, "export default () => {};\n");
 });
 after(() => p.cleanup());
 
@@ -75,16 +74,12 @@ test("a second init removes old hook copies, so a coordinator gets each guidance
 	const coord = join(p.parent, "coord");
 	mkdirSync(coord);
 	writeFileSync(join(coord, "task.md"), "say hi\n");
-	const loaded = readdirSync(join(p.root, ".pi/extensions")).flatMap((name) => [
-		"--extension",
-		join(p.root, ".pi/extensions", name),
-	]);
+	const pi = join(p.root, ".pi/extensions");
+	const loaded = readdirSync(pi).flatMap((name) => ["--extension", join(pi, name)]);
 	const args = ["--session-dir", join(coord, "session"), ...loaded, `@${join(coord, "task.md")}`];
 	const env = { ...p.env, LIMEN_PACKAGE: PACKAGE };
 	const child = spawn(join(p.bin, "pi"), args, { cwd: p.root, env, stdio: "ignore" });
-	const { promise, resolve } = Promise.withResolvers<number | null>();
-	child.once("exit", resolve);
-	assert.equal(await promise, 0);
+	assert.equal((await once(child, "exit"))[0], 0);
 	const system = readFileSync(join(coord, "fake-system.txt"), "utf8");
 	const seen = [STYLE, REGISTER, VISION, BOARD, FRAME].map((marker) => count(system, marker));
 	assert.deepEqual(seen, [1, 1, 1, 1, 1], "styleguide, register, vision, board, capability frame");
@@ -93,15 +88,17 @@ test("a second init removes old hook copies, so a coordinator gets each guidance
 	assert.deepEqual(readdirSync(join(p.root, ".omp/extensions")), ["limen.ts"]);
 });
 
-test("a running worker gets each steer once and in order; an ended one refuses a late steer and writes nothing", async () => {
-	parent = spawnJob(p, "block", [...FLAGS, "--extension", first, "--priority", "3"]);
+test("a worker's session holds each steer once and in order, a refused one too; a steer to an ended or dead session writes nothing", async () => {
+	parent = spawnJob(p, "refuse\nblock", [...FLAGS, "--extension", first, "--priority", "3"]);
 	const dir = jobDir(p, parent);
 	await until(dir, () => existsSync(join(dir, "fake-blocked-1")));
-	for (const [index, text] of ["one", "two"].entries()) {
-		assert.equal(limen(p, ["steer", parent, text]).status, 0);
-		// The hook has taken the file: a delivery (right or wrong) arrived, or the inbox emptied without one.
-		await until(dir, () => steers(dir).length > index || readdirSync(join(dir, "steer/inbox")).length === 0);
-	}
+	// Pi refuses the first steer after its call returned: it is not read in time, and a later sweep sends it again.
+	assert.match(limen(p, ["steer", parent, "one"]).stdout, / · steer 0001 · queued: not read yet\n/);
+	await until(dir, () => steers(dir).length > 0);
+	assert.match(limen(p, ["steer", parent, "two"]).stdout, / · steer 0002 · delivered\n/);
+	assert.match(jobFile(p, parent, "log"), /steer 0001 refused; sending again\n.*steered: one\n.*steered: two/);
+	writeFileSync(join(dir, "steer/ready"), `${spawnSync("true").pid}\n`); // the hook's session is gone: no steer
+	assert.match(limen(p, ["steer", parent, "lost"]).stderr, /not reached: no live session/);
 	await release(dir);
 	assert.equal(waitJob(p, parent), "done");
 	// The engine has exited, so every delivery it will ever get is recorded; each asks to log a change in the note.
@@ -109,8 +106,7 @@ test("a running worker gets each steer once and in order; an ended one refuses a
 	const delivered = steers(dir).map((text) => text?.replace(note, " +note"));
 	assert.deepEqual(delivered, ["one +note", "two +note"]);
 	const before = readdirSync(join(dir, "steer"), { recursive: true }).sort();
-	const late = limen(p, ["steer", parent, "late"]);
-	assert.equal(late.status, 1);
+	assert.equal(limen(p, ["steer", parent, "late"]).status, 1);
 	assert.deepEqual(readdirSync(join(dir, "steer"), { recursive: true }).sort(), before);
 });
 

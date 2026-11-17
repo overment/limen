@@ -105,7 +105,7 @@ Herdr is the visible layout when it is running. Job files under `.limen/jobs/` a
 
 **Other job controls:**
 
-- `limen steer <id|label> "correction"` — deliver one mid-flight correction between tool calls (works for detached workers with the steering extension; hosted tabs you can also type into directly). `limen steer --running "correction"` delivers that text to every live job this conversation watches: the jobs that subscribe this Pi session, or, in a coordinator session that still runs OMP, the jobs whose wake goes to this Herdr pane.
+- `limen steer <id|label> "correction"` — deliver one mid-flight correction between tool calls (works for detached workers with the steering extension; hosted tabs you can also type into directly). It prints `delivered` only when the agent's session holds the steer; `queued: not read yet` means the agent has not read it so far, and `not reached: no live session` means no session will. `limen steer --running "correction"` delivers that text to every live job this conversation watches: the jobs that subscribe this Pi session, or, in a coordinator session that still runs OMP, the jobs whose wake goes to this Herdr pane.
 - `limen open <id|label>` — focus the job’s Herdr tab, or recreate a log/watch place if it was closed.
 - `limen close FNNN` — close leftover tabs for a feature already in `done/` or `dropped/`.
 - `limen stop <id|label> [reason]` — stop a running job.
