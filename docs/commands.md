@@ -40,7 +40,7 @@ Only paths are retained, not extension source or dependency versions. Later edit
 
 ### Inspect jobs
 
-Run job commands from the project repository or Limen workspace. Inside a job's own worktree, Limen acts on that job's plant. "Own worktree" means that the environment names a job (`LIMEN_JOB=1`, `LIMEN_JOB_ID`, `LIMEN_CONTEXT_ROOT`) and that job's record in that plant names this checkout as its worktree. The rule holds only there: any other checkout, a hand-made linked worktree too, is its own plant, and the environment of another plant's job does not change that. These commands follow the rule: `jobs`, `status`, `wait`, `diff`, `open`, `steer`, `stop`, `land`, `continue`, `spawn`, `prune`, `watch`, `close`, `keeper`, `planning`, `webhook`, `linear`, `board`, `ticket`, `complain`, and `group` with a group ID. `init`, `group start`, `picture` and `github` do not; they act on the checkout. A job that spawns from its own worktree branches from that worktree's HEAD, and its worktree goes beside every other job worktree of the plant, in `<plant parent>/.<plant>-limen-worktrees/`, where prune finds it. Outside these locations, Limen names the current directory and tells you where to run. A new repository needs its first commit before `spawn`.
+Run job commands from the project repository or Limen workspace. Inside a job's own worktree, Limen acts on that job's plant. "Own worktree" means that the environment names a job (`LIMEN_JOB=1`, `LIMEN_JOB_ID`, `LIMEN_CONTEXT_ROOT`) and that job's record in that plant names this checkout as its worktree. The rule holds only there: any other checkout, a hand-made linked worktree too, is its own plant, and the environment of another plant's job does not change that. These commands follow the rule: `jobs`, `status`, `wait`, `diff`, `open`, `steer`, `stop`, `land`, `continue`, `spawn`, `prune`, `watch`, `close`, `keeper`, `planning`, `webhook`, `linear`, `board`, `ticket`, `complain`, `ask`, `asks`, `answer`, and `group` with a group ID. `init`, `group start`, `picture` and `github` do not; they act on the checkout. A job that spawns from its own worktree branches from that worktree's HEAD, and its worktree goes beside every other job worktree of the plant, in `<plant parent>/.<plant>-limen-worktrees/`, where prune finds it. Outside these locations, Limen names the current directory and tells you where to run. A new repository needs its first commit before `spawn`.
 
 Read the plant inbox, the job records, and the diff of a job, or open a job in Herdr.
 
@@ -135,6 +135,22 @@ limen complain "what is bad and why" ["…" ...]
 ```
 
 Each sentence becomes one line at the end of `spec/complain.md` in the plant root: `- <local date and time> <zone> · session <PI_SESSION_ID> · #limen #<plant folder name> · <sentence>`. The plant root is the Limen root of the current folder: from the caller's own job worktree, that job's plant. So a job of one plant that runs `limen complain` in another plant's checkout writes to that plant. Outside every checkout and workspace, the plant root is `LIMEN_CONTEXT_ROOT`. A line break in a sentence becomes a space. Without `PI_SESSION_ID`, or with an empty sentence, the command writes nothing and exits 1. Limen sends each job and each coordinator one step that asks for this decision; see [Complaint log](../README.md#complaint-log).
+
+### Questions for the owner
+
+Record a question that waits on the owner, list every open one on the seat, and answer one.
+
+```text
+limen ask "question" [--ticket FNNN]
+limen asks
+limen answer <id> "answer"
+```
+
+`limen ask` needs `PI_SESSION_ID` and picks the plant as `limen complain` does. With `--ticket`, the question becomes the `needs-adam` ask of that planned or active ticket, with today as `needs-adam-on`. The ticket and the rebuilt board are one commit, `Ask FNNN: <question>`, when Git tracks them; an uncommitted change in either stops the command. The asking session is kept in `.limen/asks/FNNN`. Without `--ticket`, the question is one line at the end of the plant's `spec/asks.md`: `- <local date and time> <zone> · session <PI_SESSION_ID> · plant <plant folder name> · <question>`. Limen does not commit `spec/asks.md`.
+
+`limen asks` reads this plant and every plant registered on the seat. It prints one line per open question, oldest first: `<id> · <date> · <plant> · <question>`. A ticket's id is its F number, and its date has no time, so it comes before the lines of its day. A line's id is `q` and six hex digits from its words, so the same question from two sessions, in any letter case, is one line that says how many times it was asked. The last line gives the count and the number of plants read. A ticket ask needs no `limen ask` call: a `needs-adam` pair written by hand is listed too.
+
+`limen answer <id> "answer"` records the answer beside the question. For a ticket, the `needs-adam` pair goes and a Notes line keeps the answer, in one commit `Answer FNNN: <answer>`. For a line, each open line with these words gets `  - answered <time>: <answer>` under it; Limen never changes a question line. Then each asking session that runs now as a coordinator in a Herdr pane gets one line, `Limen: the owner answered your question <id> ("<question>"): <answer>`, through the pane route that `limen rule` uses. A session that is gone, or that has no Herdr pane, is not told; the answer stays recorded. An F number that two plants hold is answered in the plant where the command runs.
 
 ### Seat-wide rules
 

@@ -210,6 +210,16 @@ test("a rule set, change, end and end time ping each live coordinator pane once 
 	assert.deepEqual(await Promise.all([limenAsync(["jobs"]), limenAsync(["rule"])]), [0, 0]);
 	await until(herdr, () => panes("late", " ended ").length >= 3);
 	assert.deepEqual(heard("late", " ended "), [live]);
+	// F972: s1 lives on w1:p1, s3 is gone. Asks with a ticket and without list oldest first, the same words once.
+	const run = (s: string, ...args: string[]) => limen(p, args, { env: { ...env, PI_SESSION_ID: s } }).stdout;
+	const id = run("s3", "ask", "Ship  it?").split(" ")[1] ?? "";
+	const asked = run("s1", "ask", "ship it?") + run("s1", "ask", "Keep?", "--ticket", "F001") + run("", "asks");
+	assert.match(asked, /\nasked F001 .+\nF001 · [\d-]+ · repo · Keep\?\nq.+ Ship it\? \(asked 2 times\)\n2 /);
+	const told = run("", "answer", id, "Yes.") + run("", "answer", "F001", "No.") + run("", "asks");
+	assert.match(told, /^.+\(2 lines\)\n.+s3 is not live; .*\n.+s1: .+ w1:p1, .*\n.+\n.+s1: .+ w1:p1, .*\nno open q/);
+	const kept = (path: string) => readFileSync(join(p.root, "spec", path), "utf8");
+	assert.match(kept("asks.md"), /Ship it\?\n {2}- answered .*: Yes\.\n.*ship it\?\n {2}- answered .*: Yes\.\n$/);
+	assert.match(kept("features/active/F001-demo/ticket.md"), /opened: [\d-]+\n---[\s\S]*answered "Keep\?": No\.\n$/);
 });
 
 let third = "";

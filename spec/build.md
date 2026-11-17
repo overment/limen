@@ -33,7 +33,6 @@
 
 <!-- Generated from spec/features/active/ by limen land, limen ticket done and limen board --write. Edit the tickets, not these lines. -->
 
-- `F972-one-list-holds-every-open-question-for-the-owner` (🟠 ACTIVE): One list holds every open question for the owner
 - `F970-a-job-is-done-only-when-its-agent-called-finish-and-a-finished-job-never-starts-again` (🟠 ACTIVE): A job is done only when its agent called finish, and a finished job never starts again
 - `F957-first-principles-cut-of-limen-architecture-new-graph-marks-unvaluable-parts` (🟠 ACTIVE): First-principles cut of Limen architecture; the original graph marks unvaluable parts
 - `F954-a-private-assessment-combines-verified-collaboration-counts-from-both-session-stores` (🟠 ACTIVE): A private assessment combines verified collaboration counts from both session stores
@@ -67,6 +66,7 @@
 
 <!-- Generated from spec/features/done/ by limen land, limen ticket done and limen board --write. Edit the tickets, not these lines. -->
 
+- `F972-one-list-holds-every-open-question-for-the-owner` (🟢 PROVEN): One list holds every open question for the owner; landed 2026-11-17
 - `F971-a-land-closes-only-the-tickets-its-job-names-and-no-job-runs-in-a-folder-limen-did-not-make` (🟢 PROVEN): A land closes only the tickets its job names, and no job runs in a folder Limen did not make; landed 2026-11-17
 - `F969-a-steer-counts-as-delivered-only-when-the-agent-s-session-holds-it` (🟢 PROVEN): A steer counts as delivered only when the agent's session holds it; landed 2026-11-17
 - `F968-an-idle-limen-job-starts-almost-no-processes` (🟢 PROVEN): An idle Limen job starts almost no processes; landed 2026-11-16
@@ -76,8 +76,7 @@
 - `F964-every-limen-command-finds-the-plant-from-a-job-worktree-and-every-job-worktree-sits-in-the-plant-s-one-root` (🟢 PROVEN): Every limen command finds the plant from a job worktree, and every job worktree sits in the plant's one root; landed 2026-11-16
 - `F963-every-limen-agent-may-log-a-real-complaint-about-the-system-to-spec-complain-md-before-it-ends` (🟢 PROVEN): Every Limen agent may log a real complaint about the system to spec/complain.md before it ends; landed 2026-11-15
 - `F962-limen-starts-every-job-on-pi-with-opus-5-5-at-high-and-refuses-omp` (🟢 PROVEN): Limen starts every job on Pi with Opus 5.5 at high and refuses OMP; landed 2026-11-10
-- `F960-plants-that-share-a-ticket-number-series-never-hand-out-the-same-number-and-an-archived-number-never-comes-back` (🟢 PROVEN): Plants that share a ticket-number series never hand out the same number, and an archived number never comes back; landed 2026-10-31
-- 2026-11: 9 landed. spec/features/done/2026-11/
+- 2026-11: 10 landed. spec/features/done/2026-11/
 - 2026-10: 59 landed. spec/features/done/2026-10/
 - 2026-09: 70 landed. spec/features/done/2026-09/
 - 2026-08: 43 landed. spec/features/done/2026-08/
