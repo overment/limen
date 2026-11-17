@@ -1,9 +1,11 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { closeHostedPane, hostedAgentStatus, stopHostedAgent } from "../integrations/herdr.ts";
 import { SESSION_ID } from "../job/job.ts";
 import { resolveJob } from "../job/lookup.ts";
 import { appendLimenLog, finalizeJob, requestedTerminal } from "../job/record.ts";
+import { pruneWorktrees, removeWorktree } from "../project/git.ts";
 import {
 	containEscapedDescendants,
 	discoverEscapedDescendants,
@@ -11,18 +13,23 @@ import {
 	signalProcessGroup,
 	waitForProcessGroup,
 } from "../runtime/contain.ts";
+import { startingJob } from "../runtime/reap.ts";
 export async function stopCommand(args: readonly string[], cwd: string): Promise<void> {
 	const query = args[0];
 	if (!query) {
 		throw new Error("stop requires a job id");
 	}
 	const { id, jobDir } = await resolveJob(cwd, query, "control");
-	const state = (await readFile(`${jobDir}/state`, "utf8")).trim();
+	const state = await text(`${jobDir}/state`);
+	const reason = args.slice(1).join(" ").trim() || "stopped by request";
+	if (!state) {
+		await stopUnstarted(jobDir, id, reason);
+		return;
+	}
 	if (state !== "running") {
 		console.log(`${id} is already ${state}`);
 		return;
 	}
-	const reason = args.slice(1).join(" ").trim() || "stopped by request";
 	await appendLimenLog(jobDir, `stop requested: ${reason}`);
 	const hostedTarget = await text(`${jobDir}/herdr/agent`);
 	if (hostedTarget || (await text(`${jobDir}/hosted`))) {
@@ -104,6 +111,36 @@ async function stopHosted(jobDir: string, id: string, reason: string, hostedTarg
 	await finalizeJob(jobDir, requestedTerminal(reason), reason);
 	await markCallerDelivered(jobDir);
 	console.log(`${await text(`${jobDir}/state`)} ${id}: ${reason}`);
+}
+/**
+ * A record with no state: its spawn was cut off after it wrote the record and before the job started. The job ends
+ * failed and its half-made worktree goes. While the spawn still runs it can still start the job, so stop refuses.
+ */
+async function stopUnstarted(jobDir: string, id: string, reason: string): Promise<void> {
+	if (await startingJob(jobDir)) {
+		const spawner = await text(`${jobDir}/starting`);
+		throw new Error(`${id} is still starting: its spawn runs as pid ${spawner}; stop it after the spawn returns`);
+	}
+	await finalizeJob(jobDir, "failed", `stopped before its spawn started it: ${reason}`);
+	const worktree = await text(`${jobDir}/worktree`);
+	const repo = await text(`${jobDir}/repo`);
+	const root = resolve(jobDir, "..", "..", "..");
+	const repository = repo ? join(root, repo) : root;
+	if (worktree && existsSync(worktree)) {
+		try {
+			removeWorktree(repository, worktree);
+		} catch {
+			// Git never registered it: only a folder in the plant's worktree folder is removed.
+			if (dirname(worktree) === join(dirname(repository), `.${basename(repository)}-limen-worktrees`)) {
+				await rm(worktree, { recursive: true, force: true });
+			}
+		}
+		pruneWorktrees(repository);
+	}
+	await markCallerDelivered(jobDir);
+	console.log(
+		`failed ${id}: stopped before its spawn started it: ${reason}${existsSync(worktree) ? "" : "; worktree removed"}`,
+	);
 }
 async function markCallerDelivered(jobDir: string): Promise<void> {
 	const session = process.env.PI_SESSION_ID?.trim();

@@ -273,6 +273,10 @@ export function addBranchWorktree(cwd: string, path: string, branch: string): vo
 export function addDetachedWorktree(cwd: string, path: string, ref: string): void {
 	requireGit(cwd, ["worktree", "add", "--detach", path, ref]);
 }
+/** Removes a worktree that Git knows, with its uncommitted files. */
+export function removeWorktree(cwd: string, path: string): void {
+	requireGit(cwd, ["worktree", "remove", "--force", path]);
+}
 export function pruneWorktrees(cwd: string): void {
 	requireGit(cwd, ["worktree", "prune"]);
 }
