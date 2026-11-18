@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PACKAGE_ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -8,17 +8,16 @@ const home = () => process.env.LIMEN_HOME || homedir();
 /** The seat's own folder: one per machine, shared by every plant. */
 export const seatDir = () => join(home(), ".limen");
 export const projectsFile = () => join(seatDir(), "projects");
-export const registeredProjects = () => [
-	...new Set(
-		(fs.existsSync(projectsFile()) ? fs.readFileSync(projectsFile(), "utf8") : "").split(/\r?\n/).filter(Boolean),
-	),
-];
+const listedProjects = () => [...new Set(read(projectsFile()).split(/\r?\n/).filter(Boolean))];
+/** The plants on this seat's list; a job folder an older Limen listed is not one, and the next write drops it. */
+export const registeredProjects = () => plantsOnly(listedProjects());
+/** Writes the seat's list as `update` returns it, without job folders. */
 export function updateRegisteredProjects(
 	update: (projects: readonly string[]) => readonly string[],
 ): readonly string[] {
 	return withSeatLock(projectsFile(), () => {
-		const before = registeredProjects(),
-			after = [...new Set(update(before))];
+		const before = listedProjects(),
+			after = plantsOnly([...new Set(update(before))]);
 		if (before.length === after.length && before.every((project, index) => project === after[index])) {
 			return before;
 		}
@@ -32,6 +31,34 @@ export function updateRegisteredProjects(
 		}
 		return after;
 	});
+}
+const plantsOnly = (projects: readonly string[]) => projects.filter((path) => !jobFolderPlant(path, projects));
+/**
+ * The plant a job folder belongs to, or undefined for a checkout that is a plant of its own. A job folder is a checkout
+ * a job record names as its worktree, in the folder where Limen puts it (`.<repo>-limen-worktrees/<id>` beside the
+ * repository, whose plant is that repository or its workspace), or a linked Git worktree of one of `projects`.
+ */
+export function jobFolderPlant(path: string, projects: readonly string[]): string | undefined {
+	const parent = dirname(path);
+	const repository = /^\.(.+)-limen-worktrees$/.exec(basename(parent))?.[1];
+	for (const plant of repository ? [join(dirname(parent), repository), dirname(parent)] : []) {
+		const recorded = read(join(plant, ".limen", "jobs", basename(path), "worktree")).trim();
+		if (recorded && resolve(recorded) === resolve(path)) {
+			return plant;
+		}
+	}
+	// A linked worktree's `.git` file names `<main>/.git/worktrees/<name>`.
+	const linked = /^gitdir:\s*(.+)$/m.exec(read(join(path, ".git")))?.[1]?.trim();
+	const common = linked ? resolve(path, linked, "..", "..") : "";
+	const main = basename(common) === ".git" ? dirname(common) : "";
+	return main && projects.includes(main) ? main : undefined;
+}
+function read(path: string): string {
+	try {
+		return fs.readFileSync(path, "utf8");
+	} catch {
+		return "";
+	}
 }
 export async function registerProject(root: string): Promise<void> {
 	const project = resolve(root);

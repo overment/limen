@@ -79,8 +79,8 @@ test("another target, a group member, a staged target and a dirty file in the me
 	await writeFile(join(p.root, ".limen/groups/g1/run.json"), JSON.stringify(run));
 	await Promise.all([writeFile(join(record, "group"), "g1\n"), writeFile(join(record, "team"), "t1\n")]);
 	refused(job.a, { LIMEN_GROUP_ID: "g1", LIMEN_TEAM_ID: "t1", LIMEN_JOB_ID: job.a, LIMEN_CONTEXT_ROOT: p.root });
-	await rm(join(p.root, ".limen/groups"), { recursive: true });
-	await Promise.all([join(record, "group"), join(record, "team")].map((path) => rm(path)));
+	const made = [join(p.root, ".limen/groups"), join(record, "group"), join(record, "team")];
+	await Promise.all(made.map((path) => rm(path, { recursive: true })));
 	await writeFile(join(p.root, "staged.txt"), "staged\n");
 	git(p.root, "add", "staged.txt");
 	assert.match(refused(job.a), /staged\.txt/);
@@ -111,6 +111,10 @@ test("a bad ticket ends its job with open checks and is refused with the keeper 
 test("a done job fast-forwards without --yes off a TTY, a landed branch is deleted, and a merge lands beside an uncommitted file and closes its ticket in private planning too; ticket done names what it leaves uncommitted", async () => {
 	// B starts from the same main as A and removes test lines, leaving test/ still over the cap.
 	job.b = done("commit", ["--label", "demo · F001"]);
+	// F001 links a series file and a sibling ticket (F002, active), and its proof names no commit (F974).
+	const [text, f002] = [await readFile(join(p.root, TICKET), "utf8"), TICKET.replace(/F001-demo/, "F002-n")];
+	const two = { [TICKET]: `${text}[s](../../series/s.md) [n](../F002-n/#o)\n`, [f002]: text.replace(/F001/, "F002") };
+	await amend(job.b, { ...two, "spec/features/series/s.md": "", [TICKET.replace("ticket", "proof")]: "x\n" });
 	await amend(job.b, { "test/old.test.ts": lines(6) });
 	await amend(job.a, { "a1.txt": "" }, "F001 another job's commit");
 	await amend(job.a, { "a2.txt": "" }, "F009 one more");
@@ -121,13 +125,16 @@ test("a done job fast-forwards without --yes off a TTY, a landed branch is delet
 	const status = git(p.root, "status", "--porcelain");
 	const b = git(p.root, "rev-parse", jobFile(p, job.b, "branch"));
 	await writeFile(join(p.root, ".limen/planning-source"), "private\n");
-	assert.match(limen(p, ["land", job.b, "--yes"]).stdout, /land: closed \S+F001-demo in \w+;/);
+	const [, moved = ""] = /land: closed (\S+F001-demo) in \w+;/.exec(limen(p, ["land", job.b, "--yes"]).stdout) ?? [];
+	const shown = git(p.root, "show", `main:${moved}/ticket.md`, `main:${moved}/proof.md`).split("\n").slice(-4);
+	const merge = git(p.root, "rev-parse", "main^");
+	assert.deepEqual(shown, ["[s](../../../series/s.md) [n](../../../active/F002-n/#o)", "x", "", `Landed in ${merge}.`]);
 	assert.equal(git(p.root, "branch", "--list", jobFile(p, job.a, "branch"), jobFile(p, job.b, "branch")), "");
 	assert.deepEqual(git(p.root, "log", "-1", "--format=%P", "main^").split(" "), [a, b]);
 	assert.equal(git(p.root, "show", "main:test/old.test.ts"), lines(6).trim());
 	assert.equal(git(p.root, "status", "--porcelain"), status);
 	const board = git(p.root, "show", "main:spec/build.md");
-	assert.match(board, /Current[^#]*## NOW\n\n<!--.*-->\n\n## [\s\S]*`F001-demo` \(🟢 PROVEN\).*landed \d/);
+	assert.match(board, /Current[^#]*## NOW\n\n<!--.*-->\n\n- .*\n\n## [\s\S]*`F001-demo` \(🟢 PROVEN\).*landed \d/);
 	await mkdir(join(p.root, "spec/features/active/F004-x"));
 	await writeFile(join(p.root, "spec/features/active/F004-x/ticket.md"), "# F004 · x\n");
 	assert.match(limen(p, ["ticket", "done", "F004"]).stdout, /F004-x stays uncommitted: Git does not track \S+-x$/m);

@@ -6,7 +6,7 @@ import { promptPane } from "../integrations/coordinator-wake.ts";
 import { herdrBinary } from "../integrations/herdr.ts";
 import { SESSION_ID } from "../job/job.ts";
 import { readTickets } from "../picture/tickets.ts";
-import { isGitRepository, limenRoot, workspaceRoot } from "../project/git.ts";
+import { isGitRepository, workspaceRoot } from "../project/git.ts";
 import { setOwnerAsk } from "../project/lanes.ts";
 import { registeredProjects, withSeatLock } from "../project/seat.ts";
 import { localMinute, writerPlant } from "./complain.ts";
@@ -90,7 +90,7 @@ export async function answerCommand(args: readonly string[], cwd: string): Promi
 	if (!/^(F\d+|q[0-9a-f]{6})$/.test(id) || !text) {
 		throw new Error(HELP);
 	}
-	const here = isGitRepository(cwd) || workspaceRoot(cwd) ? limenRoot(cwd) : undefined;
+	const here = isGitRepository(cwd) || workspaceRoot(cwd) ? writerPlant(cwd) : undefined;
 	const found = (await openQuestions(seatPlants(cwd))).filter((question) => question.id === id);
 	// Plants outside one series can reuse an F number; the plant this runs in decides.
 	const hits = found.length > 1 ? found.filter((question) => question.askers.some((a) => a.root === here)) : found;
@@ -211,9 +211,9 @@ function editAsks<T>(root: string, edit: (lines: string[]) => T): T {
 	});
 }
 
-/** This plant, when the command runs in one, and every plant registered on the seat. */
+/** This plant, when the command runs in one or in a job folder of one, and every plant registered on the seat. */
 function seatPlants(cwd: string): string[] {
-	const here = isGitRepository(cwd) || workspaceRoot(cwd) ? [limenRoot(cwd)] : [];
+	const here = isGitRepository(cwd) || workspaceRoot(cwd) ? [writerPlant(cwd)] : [];
 	return [...new Set([...here, ...registeredProjects()])];
 }
 

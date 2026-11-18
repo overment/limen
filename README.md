@@ -58,7 +58,7 @@ You can ask the agent to help:
 
 Planning is committed to Git by default. To keep planning private, run `limen planning private`. Planning files then stay in the canonical project root, and jobs read them through absolute paths. Limen does not copy them into worktrees. `limen planning` shows the current setting. `limen planning committed` restores the default for new jobs.
 
-To update Limen, pull the package clone and use `/reload` in the agent session.
+To update Limen, pull the package clone and use `/reload` in the agent session. A coordinator session that runs older code than the clone holds hears it once, in one line beside its next wake.
 All projects on that computer use the same installed package.
 
 ## Work
