@@ -1,5 +1,6 @@
 ---
 opened: 2026-11-18
+landed: 2026-11-18
 ---
 
 # F973 · A finish from the job's own session ends a failed state, and the note check accepts a commit and a shortened path
