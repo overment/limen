@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { readTickets, type TicketRecord } from "../picture/tickets.ts";
-import { commitPaths, dirtyPaths, isGitRepository, trackedPaths } from "./git.ts";
+import { commitPaths, dirtyPaths, hasCommit, headCommit, headReaches, isGitRepository, trackedPaths } from "./git.ts";
 import { ARCHIVE, type ArchiveRow, archiveRows } from "./series.ts";
 
 /** PROVEN names this many landed features; every month folder keeps a count line below them. */
@@ -94,10 +94,11 @@ export async function writeBoard(root: string): Promise<boolean> {
 }
 
 /**
- * Moves each named active ticket to `done/<month>/` with a `landed` date and rebuilds the board. Whatever Git tracks of
- * the old folders and the board is one commit, `Close FNNN: <reason>`, whatever the planning source: a private plant
- * can still track its tickets. `uncommitted` says, for each path left out, why. A board or ticket another session is
- * editing stops the close before anything moves.
+ * Moves each named active ticket to `done/<month>/` with a `landed` date and rebuilds the board. The moved folders keep
+ * their relative links and their proof of the landed commit (`keepLinks`). Whatever Git tracks of the old folders and
+ * the board is one commit, `Close FNNN: <reason>`, whatever the planning source: a private plant can still track its
+ * tickets. `uncommitted` says, for each path left out, why. A board or ticket another session is editing stops the
+ * close before anything moves.
  */
 export async function closeTickets(
 	root: string,
@@ -133,6 +134,7 @@ export async function closeTickets(
 			uncommitted.push(`${to} stays uncommitted: ${why(from)}`);
 		}
 	}
+	await keepLinks(root, folders, moved, repository);
 	if (await writeBoard(root)) {
 		if (tracked.has(BOARD)) {
 			paths.push(BOARD);
@@ -145,6 +147,49 @@ export async function closeTickets(
 	}
 	const message = `Close ${tickets.map((ticket) => ticket.code).join(", ")}: ${reason}`;
 	return { moved, commit: commitPaths(root, paths, message), uncommitted };
+}
+
+/**
+ * An inline link target, `](target`, or a reference definition, `[name]: target`; angle brackets stay outside. A fenced
+ * block or a code span matches first and leaves no link groups: quoted example text stays as written.
+ */
+const LINK =
+	/^ {0,3}(`{3,}|~{3,})[\s\S]*?(?:\n {0,3}\1|$(?![\s\S]))|(`+)(?:(?!\n[ \t]*\n)[\s\S])*?\2(?!`)|(\]\(<?|^ {0,3}\[[^\]\n]+\]:[ \t]*<?)([^\s()<>]+)/gm;
+/**
+ * The move puts each folder one level deeper. A relative Markdown link in a moved `.md` file that resolved before the
+ * move is rewritten to resolve to the same file after it; a link that never resolved stays as written. A `proof.md`
+ * that names no commit HEAD reaches gets one line with HEAD, the landed commit, in full: a plant's link check wants one.
+ */
+async function keepLinks(root: string, from: readonly string[], to: readonly string[], git: boolean): Promise<void> {
+	// A link into any folder this close moves follows that folder.
+	const moved = (path: string) => {
+		const at = from.findIndex((folder) => path === join(root, folder) || path.startsWith(join(root, folder, "/")));
+		return at < 0 ? path : join(root, to[at] ?? "", relative(join(root, from[at] ?? ""), path));
+	};
+	for (const [index, folder] of to.entries()) {
+		const names = await readdir(join(root, folder), { recursive: true });
+		for (const name of names.filter((each) => each.endsWith(".md"))) {
+			const [before, after] = [dirname(join(root, from[index] ?? "", name)), dirname(join(root, folder, name))];
+			const text = await readFile(join(root, folder, name), "utf8");
+			const next = text.replace(LINK, (link, _fence, _ticks, lead?: string, target = "") => {
+				const cut = target.search(/[#?]/);
+				const path = cut < 0 ? target : target.slice(0, cut);
+				const file = moved(resolve(before, path));
+				if (!path || /^([a-z][\w+.-]*:|\/|~)/i.test(path) || resolve(after, path) === file || !existsSync(file)) {
+					return link;
+				}
+				return `${lead}${relative(after, file)}${path.endsWith("/") ? "/" : ""}${cut < 0 ? "" : target.slice(cut)}`;
+			});
+			if (next !== text) {
+				await writeFile(join(root, folder, name), next);
+			}
+		}
+		const proof = join(root, folder, "proof.md");
+		const text = git && existsSync(proof) && hasCommit(root) ? await readFile(proof, "utf8") : "";
+		if (text && !(text.match(/\b[0-9a-f]{40}\b/g) ?? []).some((commit) => headReaches(root, commit))) {
+			await writeFile(proof, `${text.trimEnd()}\n\nLanded in ${headCommit(root)}.\n`);
+		}
+	}
 }
 
 /**

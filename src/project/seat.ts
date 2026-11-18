@@ -8,17 +8,16 @@ const home = () => process.env.LIMEN_HOME || homedir();
 /** The seat's own folder: one per machine, shared by every plant. */
 export const seatDir = () => join(home(), ".limen");
 export const projectsFile = () => join(seatDir(), "projects");
-export const registeredProjects = () => [
-	...new Set(
-		(fs.existsSync(projectsFile()) ? fs.readFileSync(projectsFile(), "utf8") : "").split(/\r?\n/).filter(Boolean),
-	),
-];
+const listedProjects = () => [...new Set(read(projectsFile()).split(/\r?\n/).filter(Boolean))];
+/** The plants on this seat's list; a job folder an older Limen listed is not one, and the next write drops it. */
+export const registeredProjects = () => plantsOnly(listedProjects());
+/** Writes the seat's list as `update` returns it, without job folders. */
 export function updateRegisteredProjects(
 	update: (projects: readonly string[]) => readonly string[],
 ): readonly string[] {
 	return withSeatLock(projectsFile(), () => {
-		const before = registeredProjects(),
-			after = [...new Set(update(before))];
+		const before = listedProjects(),
+			after = plantsOnly([...new Set(update(before))]);
 		if (before.length === after.length && before.every((project, index) => project === after[index])) {
 			return before;
 		}
@@ -32,6 +31,31 @@ export function updateRegisteredProjects(
 		}
 		return after;
 	});
+}
+const plantsOnly = (projects: readonly string[]) => projects.filter((path) => !jobFolderPlant(path));
+/**
+ * The plant a job folder belongs to, or undefined for a checkout that is a plant of its own. A job folder is a folder
+ * inside a plant's worktree root, `.<repo>-limen-worktrees/` beside the repository, where Limen puts every job worktree
+ * and a job record names it. Its plant is the one whose record names it, else the repository or its workspace that
+ * holds `.limen/jobs`. A linked worktree that a person made elsewhere stays a plant of its own.
+ */
+export function jobFolderPlant(path: string): string | undefined {
+	const parts = resolve(path).split("/");
+	const at = parts.findLastIndex((part) => /^\..+-limen-worktrees$/.test(part));
+	if (at < 0 || at === parts.length - 1) {
+		return;
+	}
+	const [workspace, folder, id] = [parts.slice(0, at).join("/"), parts.slice(0, at + 2).join("/"), parts[at + 1] ?? ""];
+	const plants = [join(workspace, (parts[at] ?? "").slice(1, -"-limen-worktrees".length)), workspace];
+	const names = (plant: string) => resolve(read(join(plant, ".limen/jobs", id, "worktree")).trim() || "/") === folder;
+	return plants.find(names) ?? plants.find((plant) => fs.existsSync(join(plant, ".limen/jobs"))) ?? plants[0];
+}
+function read(path: string): string {
+	try {
+		return fs.readFileSync(path, "utf8");
+	} catch {
+		return "";
+	}
 }
 export async function registerProject(root: string): Promise<void> {
 	const project = resolve(root);

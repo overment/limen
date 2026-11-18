@@ -1,6 +1,7 @@
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readdir, readFile, realpath, rename, rm } from "node:fs/promises";
-import { basename, dirname, resolve } from "node:path";
+import { lstat, readdir, readFile, readlink, realpath, rename, rm } from "node:fs/promises";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { retainedGroupJob } from "../job/group-cabinet.ts";
 import { isTerminal } from "../job/job.ts";
 import { worktreeLock } from "../job/publication.ts";
@@ -27,10 +28,11 @@ export async function pruneCommand(args: readonly string[], cwd: string): Promis
 		throw new Error("prune --dry-run requires --retire");
 	}
 	if (!retire) {
-		const removals = await pruneFinishedWorktrees(limenRoot(cwd));
-		for (const removal of removals) {
-			console.log(pruneLine(removal));
+		const lines = await pruneFinishedWorktrees(limenRoot(cwd));
+		for (const line of lines) {
+			console.log(pruneLine(line));
 		}
+		const removals = lines.filter((line) => !line.kept);
 		console.log(
 			removals.length === 0
 				? "no finished worktrees"
@@ -111,34 +113,47 @@ async function retireFinishedJobs(
 	};
 }
 
-/** One path that prune removed: the job that recorded it, when one did, and why no job kept it. */
-export type PruneRemoval = { readonly path: string; readonly jobDir: string | undefined; readonly reason: string };
+/**
+ * One path that prune removed, or that it kept though no job keeps it: the job that recorded it, when one did, and why
+ * no job kept it or why it stays.
+ */
+export type PruneLine = {
+	readonly path: string;
+	readonly jobDir: string | undefined;
+	readonly reason: string;
+	readonly kept?: boolean;
+};
 /** Why prune removes a worktree some job recorded; a job that keeps it never gets here. */
 type PruneOwners = Map<string, { readonly jobDir: string; readonly reason: string }>;
-export function pruneLine(removal: PruneRemoval): string {
-	return `pruned ${removal.path} (job ${removal.jobDir ? basename(removal.jobDir) : "none"}): ${removal.reason}`;
+export function pruneLine(line: PruneLine): string {
+	const job = line.jobDir ? basename(line.jobDir) : "none";
+	return `${line.kept ? "kept" : "pruned"} ${line.path} (job ${job}): ${line.reason}`;
 }
-/** Prunes, writes each line to this job's log and to the log of the job whose worktree went; returns the count. */
+/**
+ * Prunes, writes each line to this job's log and each removal to the log of the job whose worktree went; returns the
+ * removals. A kept worktree is kept again at every spawn, so its own log does not hear it each time.
+ */
 export async function pruneForJob(jobDir: string, root: string, keep: readonly string[]): Promise<number> {
-	const removals = await pruneFinishedWorktrees(root, keep);
-	for (const removal of removals) {
-		const line = pruneLine(removal);
+	const lines = await pruneFinishedWorktrees(root, keep);
+	for (const each of lines) {
+		const line = pruneLine(each);
 		await appendLimenLog(jobDir, line);
-		if (removal.jobDir && removal.jobDir !== jobDir) {
-			await appendLimenLog(removal.jobDir, line).catch(() => {});
+		if (!each.kept && each.jobDir && each.jobDir !== jobDir) {
+			await appendLimenLog(each.jobDir, line).catch(() => {});
 		}
 	}
-	return removals.length;
+	return lines.filter((line) => !line.kept).length;
 }
-export async function pruneFinishedWorktrees(root: string, keep: readonly string[] = []): Promise<PruneRemoval[]> {
+export async function pruneFinishedWorktrees(root: string, keep: readonly string[] = []): Promise<PruneLine[]> {
 	const jobsRoot = `${root}/.limen/jobs`;
 	const keepPaths = new Set<string>();
 	for (const path of keep) {
 		keepPaths.add(await resolved(path));
 	}
 	const { repositories, removals, owners } = await removeUnstartedRecords(root, jobsRoot);
+	const use = worktreeUse();
 	for (const repository of repositories) {
-		removals.push(...(await pruneRepositoryWorktrees(repository, jobsRoot, keepPaths, owners)));
+		removals.push(...(await pruneRepositoryWorktrees(repository, jobsRoot, keepPaths, owners, use)));
 	}
 	return removals;
 }
@@ -259,9 +274,9 @@ async function branchUses(jobsRoot: string): Promise<Map<string, BranchUse>> {
 async function removeUnstartedRecords(
 	root: string,
 	jobsRoot: string,
-): Promise<{ repositories: Set<string>; removals: PruneRemoval[]; owners: PruneOwners }> {
+): Promise<{ repositories: Set<string>; removals: PruneLine[]; owners: PruneOwners }> {
 	const repositories = new Set<string>();
-	const removals: PruneRemoval[] = [];
+	const removals: PruneLine[] = [];
 	const owners: PruneOwners = new Map();
 	for (const id of await jobIds(jobsRoot)) {
 		const jobDir = `${jobsRoot}/${id}`;
@@ -297,18 +312,28 @@ async function pruneRepositoryWorktrees(
 	jobsRoot: string,
 	keepPaths: ReadonlySet<string>,
 	removedOwners: PruneOwners,
-): Promise<PruneRemoval[]> {
+	use: (path: string) => Promise<string | undefined>,
+): Promise<PruneLine[]> {
 	const worktreeRoot = await resolved(`${dirname(repository)}/.${basename(repository)}-limen-worktrees`);
 	const candidates = await removalCandidates(repository, worktreeRoot);
 	const removals = await worktreeLock(jobsRoot, async () => {
 		const { kept, owners } = await worktreeClaims(jobsRoot, keepPaths);
-		const detached: PruneRemoval[] = [];
+		const detached: PruneLine[] = [];
 		for (const [path, registered] of candidates) {
 			// A worktree a kept job made inside its own worktree stays with it.
-			if ([...kept].some((keptPath) => path === keptPath || path.startsWith(`${keptPath}/`)) || !(await detach(path))) {
+			if ([...kept].some((keptPath) => path === keptPath || path.startsWith(`${keptPath}/`))) {
 				continue;
 			}
 			const owner = owners.get(path) ?? removedOwners.get(path);
+			const busy = await use(path);
+			if (busy) {
+				kept.add(path);
+				detached.push({ path, jobDir: owner?.jobDir, reason: busy, kept: true });
+				continue;
+			}
+			if (!(await detach(path))) {
+				continue;
+			}
 			const reason = registered ? "no job records this worktree" : "directory is not a registered Git worktree";
 			detached.push({ path, jobDir: owner?.jobDir, reason: owner?.reason ?? reason });
 		}
@@ -365,6 +390,89 @@ async function worktreeClaims(
 		}
 	}
 	return { kept, owners };
+}
+/**
+ * Why a worktree no job keeps is still in use, or undefined: a process has its working directory in it (a coordinator
+ * runs a land check in a finished job's worktree), or a file in it outside `node_modules` and `.git` changed within the
+ * quiet window, an hour unless `LIMEN_PRUNE_QUIET_MS` says otherwise. The working directories are read once per prune,
+ * and only when a worktree asks. A read that fails keeps every worktree for this prune: an empty or partial list must
+ * not read as "no process".
+ */
+function worktreeUse(): (path: string) => Promise<string | undefined> {
+	const set = Number(process.env.LIMEN_PRUNE_QUIET_MS || Number.NaN);
+	const [quiet, now] = [set >= 0 ? set : 60 * 60_000, Date.now()];
+	let directories: Promise<ReadonlyMap<string, string> | string> | undefined;
+	return async (path) => {
+		directories ??= workingDirectories();
+		const listed = await directories;
+		if (typeof listed === "string") {
+			return `the process list could not be read (${listed}), so every worktree stays this round`;
+		}
+		for (const [directory, pid] of listed) {
+			if (directory === path || directory.startsWith(`${path}/`)) {
+				return `process ${pid} works in it`;
+			}
+		}
+		const changed = quiet > 0 ? await changedSince(path, now - quiet) : undefined;
+		return changed && `${relative(path, changed)} changed within the last ${Math.round(quiet / 60_000)} min`;
+	};
+}
+/**
+ * Each process's working directory and its pid, as far as this user may see: `lsof` on macOS, `/proc` on Linux. A
+ * failed read returns why it failed instead.
+ */
+async function workingDirectories(): Promise<ReadonlyMap<string, string> | string> {
+	const found = new Map<string, string>();
+	if (process.platform === "linux") {
+		const pids = await readdir("/proc").catch((error: unknown) => String(error));
+		if (typeof pids === "string") {
+			return pids;
+		}
+		// A process of another user denies its link; this user's processes are the ones that work in its worktrees.
+		for (const pid of pids.filter((name) => /^\d+$/.test(name))) {
+			const directory = await readlink(`/proc/${pid}/cwd`).catch(() => "");
+			if (directory) {
+				found.set(directory, pid);
+			}
+		}
+		return found;
+	}
+	// One `lsof` call for every process: a pid line, then the cwd line. It exits 1 when some process denies the read or
+	// nothing matches; any other end (a timeout, a signal, a missing binary, a full buffer) leaves the list unknown.
+	const [output, failed] = await new Promise<[string, string]>((done) =>
+		execFile("lsof", ["-w", "-d", "cwd", "-F", "pn"], { timeout: 10_000, maxBuffer: 64 << 20 }, (error, out) => {
+			const plain = !error || (error.code === 1 && !error.killed && !error.signal);
+			done([String(out ?? ""), plain ? "" : `lsof: ${error.message.split("\n")[0]}`]);
+		}),
+	);
+	if (failed) {
+		return failed;
+	}
+	let pid = "";
+	for (const line of output.split("\n")) {
+		if (line.startsWith("p")) {
+			pid = line.slice(1);
+		} else if (line.startsWith("n/")) {
+			found.set(line.slice(1), pid);
+		}
+	}
+	return found;
+}
+/** The first file below `folder`, outside `node_modules` and `.git`, that changed after `since`. */
+async function changedSince(folder: string, since: number): Promise<string | undefined> {
+	for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
+		const path = join(folder, entry.name);
+		if (entry.name === "node_modules" || entry.name === ".git") {
+			continue;
+		}
+		const found = entry.isDirectory()
+			? await changedSince(path, since)
+			: ((await lstat(path).catch(() => undefined))?.mtimeMs ?? 0) > since && path;
+		if (found) {
+			return found;
+		}
+	}
+	return;
 }
 /** Moves a worktree out of every job's reach in one rename beside it; false when it is gone already. */
 function detach(path: string): Promise<boolean> {

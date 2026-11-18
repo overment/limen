@@ -6,10 +6,12 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	statSync,
 	watch,
 	writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { coordinatorSignals, coordinatorStep } from "../src/integrations/coordinator-signal.ts";
 import {
 	followHighlight,
@@ -121,8 +123,29 @@ const OPEN_DONE = {
 	toast: "done with open checks; decide each before landing",
 };
 
+// The package this hook runs from. Pi's /reload loads its changed files into an open session.
+const PACKAGE = fileURLToPath(new URL("..", import.meta.url));
+const CHANGED = "[limen] Limen changed on disk after this session loaded it; /reload loads the new version.";
+/**
+ * Whether a file of the package's code, in `hook/` or `src/`, changed after `since`. A folder that a checkout removes or
+ * locks while it reads reads as no change: a wake must never fail on this line.
+ */
+function codeChangedSince(since: number): boolean {
+	try {
+		return ["hook", "src"].some((folder) =>
+			readdirSync(join(PACKAGE, folder), { recursive: true, encoding: "utf8" }).some(
+				(name) => (statSync(join(PACKAGE, folder, name), { throwIfNoEntry: false })?.mtimeMs ?? 0) > since,
+			),
+		);
+	} catch {
+		return false;
+	}
+}
+
 // biome-ignore lint/complexity/noExcessiveLinesPerFunction: split pending: hook factory, handlers share its state
 export default function limenWake(pi: PiApi): void {
+	// When this session loaded the code it runs; the first wake after a change on disk says so, once (F974).
+	let loadedAt: number | undefined = Date.now();
 	let watcher: FSWatcher | undefined;
 	let sweepTimer: NodeJS.Timeout | undefined;
 	let changeTimer: NodeJS.Timeout | undefined;
@@ -448,6 +471,13 @@ export default function limenWake(pi: PiApi): void {
 		]);
 	};
 	const injectWake = (message: string): Promise<void> => {
+		if (loadedAt !== undefined && codeChangedSince(loadedAt)) {
+			loadedAt = undefined;
+			// nextTurn: the line rides with this wake's turn, and the wake's own text stays as its delivery proof expects.
+			void Promise.resolve(
+				pi.sendMessage({ customType: "limen-changed", content: CHANGED, display: true }, { deliverAs: "nextTurn" }),
+			).catch(() => {});
+		}
 		// First idle inject in a sweep is a real turn; later injects, and any inject while busy, are followUp.
 		if (session?.isIdle() === true && !injectedThisSweep) {
 			injectedThisSweep = true;

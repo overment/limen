@@ -50,6 +50,7 @@ export async function plant(): Promise<Plant> {
 		GIT_CONFIG_GLOBAL: "/dev/null",
 		GIT_CONFIG_NOSYSTEM: "1",
 		LIMEN_WEBHOOK_RETRY_MS: "100",
+		LIMEN_PRUNE_QUIET_MS: "0", // a finished worktree's recent files do not keep it; s9 sets the hour
 		// Without start-reading.json the reading is unknown and the gate is open; a test writes the file to close it.
 		LIMEN_START_GATE: '{"settle":"1ms"}',
 		LIMEN_START_READING: join(parent, "start-reading.json"),
@@ -157,12 +158,11 @@ export function jobFile(plant: Plant, id: string, name: string): string {
 export function until(dir: string, check: () => boolean): Promise<void> {
 	const { promise, resolve } = Promise.withResolvers<void>();
 	const settle = () => {
-		if (!check()) {
-			return;
+		if (check()) {
+			watcher.close();
+			clearInterval(fallback);
+			resolve();
 		}
-		watcher.close();
-		clearInterval(fallback);
-		resolve();
 	};
 	const watcher = watch(dir, { recursive: true }, settle);
 	const fallback = setInterval(settle, 1_000);
@@ -177,9 +177,7 @@ export async function release(dir: string, n = 1): Promise<void> {
 }
 
 /** What the fake engine received through the extension API: steers, follow-ups, messages, notices, its exit. */
-export function engineEvents(
-	dir: string,
-): Array<{ readonly event: string; readonly text?: string; readonly code?: number }> {
+export function engineEvents(dir: string): Array<{ event: string; text?: string; code?: number }> {
 	const path = join(dir, "fake-events.jsonl");
 	return existsSync(path) ? JSON.parse(`[${readFileSync(path, "utf8").trim().split("\n").join(",")}]`) : [];
 }
@@ -203,11 +201,8 @@ export async function respond(
 }
 
 export function git(cwd: string, ...args: readonly string[]): string {
-	return execFileSync("git", args, {
-		cwd,
-		encoding: "utf8",
-		env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
-	}).trim();
+	const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+	return execFileSync("git", args, { cwd, encoding: "utf8", env }).trim();
 }
 
 function sinkSource(parent: string): string {

@@ -14,6 +14,7 @@ import { basename, dirname, join } from "node:path";
 import { SESSION_ID } from "../job/job.ts";
 import { COMPLAINTS } from "../job/task-note.ts";
 import { isGitRepository, limenRoot, workspaceRoot } from "../project/git.ts";
+import { jobFolderPlant } from "../project/seat.ts";
 
 const TITLE = "# Complaints\n";
 
@@ -38,13 +39,16 @@ export async function complainCommand(args: readonly string[], cwd: string): Pro
 }
 
 /**
- * The plant a log line goes to: the checkout the command runs in names it (the caller's own job worktree names its job's
- * plant), so a job of one plant that writes in another plant's checkout writes there. Outside every checkout, the job's
- * own plant.
+ * The plant a log line goes to: the checkout the command runs in names it (a job folder names its plant), so a job of
+ * one plant that writes in another plant's checkout writes there. Outside every checkout, the job's own plant.
  */
 export function writerPlant(cwd: string): string {
 	const context = process.env.LIMEN_CONTEXT_ROOT;
-	return context && !isGitRepository(cwd) && !workspaceRoot(cwd) ? context : limenRoot(cwd);
+	if (context && !isGitRepository(cwd) && !workspaceRoot(cwd)) {
+		return context;
+	}
+	const root = limenRoot(cwd);
+	return jobFolderPlant(root) ?? root;
 }
 
 /** `2026-11-15 19:31 Europe/Warsaw`: the seat's local time to the minute, and its zone. */

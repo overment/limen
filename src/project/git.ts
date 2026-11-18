@@ -292,6 +292,10 @@ export function deleteBranch(cwd: string, branch: string): void {
 export function headCommit(cwd: string): string {
 	return requireGit(cwd, ["rev-parse", "HEAD"]).stdout.trim();
 }
+/** Whether HEAD reaches `commit`; an unknown commit reaches nothing. */
+export function headReaches(cwd: string, commit: string): boolean {
+	return git(cwd, ["merge-base", "--is-ancestor", commit, "HEAD"]).status === 0;
+}
 /** A full commit SHA for `ref`: a full SHA as given, or a short SHA, branch, tag or other revision that Git resolves. */
 export function resolveCommit(cwd: string, ref: string, option: string): string {
 	if (/^[0-9a-f]{40}$/.test(ref)) {
