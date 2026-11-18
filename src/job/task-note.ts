@@ -1,6 +1,7 @@
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
+import { branchHolds } from "../project/git.ts";
 import { readOptional } from "../project/inherit.ts";
 import { type Gap, NOT_NAMED, type Run, sessionRuns, unproven, wroteFile } from "./session-commands.ts";
 
@@ -18,6 +19,9 @@ const MARKED = /^(.+?):\s*(not proven|proven|changed|dropped|followed|broken)\b[
 const SHOWN = 10;
 // A `:line`, `:line-line` or `#anchor` after a cited file names a place in it.
 const LOCATION = /(?::\d+)+(?:-\d+)?$|#.*$/;
+// A path whose first folder is a short name of the worker's own (`EV/x.log`) or an elision (`…/x.log`); group 1 is the
+// part after it. `.`, `..` and `~` are real places, not short names.
+const SHORTENED = /^(?!\.{1,2}\/|~\/)[^\s/]+\/(\S+)$/;
 const FORMAT = [
 	"Write a plan, not a task copy or a result log. Use plain technical English. Aim for six lines in three parts:",
 	'- Done means: two to four end checks. Each line states what must be true, then "Shown by:" and the command or ' +
@@ -31,7 +35,8 @@ const FORMAT = [
 		'Add "Seen: <evidence location>" to that check. Give a pointer, not results. A pointer alone is not proof. ' +
 		"The easy-to-miss rule needs its own evidence.",
 	"At the end, proof is a file, or a command from one bash call that exited 0 and joined its commands only with &&; " +
-		"save each long check to a log file when you run it.",
+		"save each long check to a log file when you run it. Each proven line names its own evidence in backticks " +
+		'as a full path or a command: no short folder name, no "…", no "the logs above".',
 	'Keep each check in the note after it is proven. Write "Not proven yet: none" only when every check and the rule ' +
 		"have evidence. Unknown stays unproven. Do not add context, steps, assumptions, or test totals.",
 ].join("\n");
@@ -88,8 +93,8 @@ export function noteCheck(jobDir: string, finishTool: boolean): string {
 		"Compare the note with the task and later instructions. " +
 			'Under the heading "Note check" in your final message, give one line per end check: ' +
 			'"- <check>: <mark>. <evidence or gap>". The mark is proven, not proven, changed, or dropped. ' +
-			"Proven names its evidence in backticks: a file, or a command from one bash call in this session " +
-			"that exited 0 and joined its commands only with &&. A command before a | does not count, " +
+			"Proven names its evidence in backticks: a file, a commit of this job's branch, or a command from one bash " +
+			"call in this session that exited 0 and joined its commands only with &&. A command before a | does not count, " +
 			"and a call with ;, ||, a line break, if, ! or exit proves nothing; name a saved log file instead. " +
 			"Not proven needs what is missing. Changed or dropped needs the instruction that changed its scope. " +
 			"Give one line per item in a referenced acceptance list. " +
@@ -158,7 +163,10 @@ export function noteCheckOpen(jobDir: string): string[] {
 	}
 	// The transcripts are read once, and only when a proven line needs them.
 	let runs: Run[] | undefined;
+	let evidence: string[] | undefined;
 	const worktree = readOptional(join(jobDir, "worktree"))?.trim();
+	const branch = readOptional(join(jobDir, "branch"))?.trim();
+	const plant = resolve(jobDir, "..", "..", "..");
 	const seen: Seen = {
 		unproven: (name) => {
 			runs ??= sessionRuns(jobDir);
@@ -168,12 +176,18 @@ export function noteCheckOpen(jobDir: string): string[] {
 			runs ??= sessionRuns(jobDir);
 			return wroteFile(runs, name.replace(LOCATION, ""));
 		},
+		committed: (name) =>
+			Boolean(worktree && branch && /^[0-9a-f]{7,64}$/i.test(name) && branchHolds(worktree, branch, name)),
+		ending: (tail) => {
+			evidence ??= evidenceFiles([
+				...(worktree ? [join(worktree, "tmp", "evidence")] : []),
+				join(plant, "tmp", "evidence"),
+				jobDir,
+			]);
+			return evidence.filter((file) => file.endsWith(`/${tail}`)).length;
+		},
 		// The worktree's `tmp/evidence` is the evidence folder a job keeps (in a plant, a link out of the worktree).
-		roots: [
-			...(worktree ? [worktree, join(worktree, "tmp", "evidence")] : []),
-			jobDir,
-			resolve(jobDir, "..", "..", ".."),
-		],
+		roots: [...(worktree ? [worktree, join(worktree, "tmp", "evidence")] : []), jobDir, plant],
 	};
 	return items.flatMap((item) => openItem(item, seen)).map((line) => clip(line, 240));
 }
@@ -214,6 +228,10 @@ type Seen = {
 	readonly unproven: (name: string) => Gap | undefined;
 	/** A passed bash call of the session wrote this file by redirection. */
 	readonly written: (name: string) => boolean;
+	/** A full or short commit id that the job's branch holds. */
+	readonly committed: (name: string) => boolean;
+	/** How many files in the evidence folders and the job record end with `/<tail>`. */
+	readonly ending: (tail: string) => number;
 	readonly roots: readonly string[];
 };
 
@@ -264,9 +282,10 @@ function openItem(item: Marked, seen: Seen): string[] {
 }
 
 /**
- * Empty when one backticked name is a command the session surely ran, a file that exists, or a file that a passed bash
- * call wrote by redirection. Otherwise why not, for the first name that a bash call names as a command, or else for
- * the first name.
+ * Empty when one backticked name is a command the session surely ran, a file that exists, a file that a passed bash
+ * call wrote by redirection, a commit of the job's branch, or a shortened path that names exactly one file in the
+ * evidence folders. Otherwise why not: for the first name that a bash call names as a command, else for the first
+ * shortened path, else for the first name.
  */
 function missingEvidence(evidence: string, seen: Seen): string {
 	const named = [...evidence.matchAll(/`([^`\n]+)`/g)]
@@ -276,21 +295,45 @@ function missingEvidence(evidence: string, seen: Seen): string {
 		return "it names no command or file in backticks";
 	}
 	const gaps: Gap[] = [];
+	let shortened = "";
 	for (const name of named) {
-		const gap = fileExists(name, seen.roots) || seen.written(name) ? undefined : seen.unproven(name);
+		if (fileExists(name, seen.roots) || seen.written(name) || seen.committed(name)) {
+			return "";
+		}
+		const tail = SHORTENED.exec(name.replace(LOCATION, ""))?.[1];
+		const matches = tail ? seen.ending(tail) : 0;
+		const gap = matches === 1 ? undefined : seen.unproven(name);
 		if (!gap) {
 			return "";
 		}
 		gaps.push(gap);
+		if (tail && !shortened) {
+			const found = matches ? `${matches} files` : "no file";
+			shortened = `\`${clip(name, 60)}\` matches ${found} in the evidence folders; name its full path`;
+		}
 	}
-	const gap = gaps.find(({ why }) => why !== NOT_NAMED) ?? gaps[0];
-	return `no proof that \`${clip(gap?.command ?? "", 60)}\` ran (${gap?.why ?? NOT_NAMED}), and no such file`;
+	const gap = gaps.find(({ why }) => why !== NOT_NAMED);
+	if (!gap && shortened) {
+		return shortened;
+	}
+	const shown = gap ?? gaps[0];
+	return `no proof that \`${clip(shown?.command ?? "", 60)}\` ran (${shown?.why ?? NOT_NAMED}), and no such file`;
 }
 
 /** A path as written, or relative to one of `roots`; a `:line` or `#anchor` suffix is ignored. */
 function fileExists(name: string, roots: readonly string[]): boolean {
 	const path = name.replace(/^~(?=\/)/, homedir()).replace(LOCATION, "");
 	return (isAbsolute(path) ? [path] : roots.map((root) => resolve(root, path))).some((each) => existsSync(each));
+}
+
+/** The files under `roots`, each root once, as absolute paths; a missing root holds none. */
+function evidenceFiles(roots: readonly string[]): string[] {
+	const real = new Set(roots.flatMap((root) => (existsSync(root) ? [realpathSync(root)] : [])));
+	return [...real].flatMap((root) =>
+		readdirSync(root, { recursive: true, encoding: "utf8" })
+			.map((name) => join(root, name))
+			.filter((path) => statSync(path, { throwIfNoEntry: false })?.isFile()),
+	);
 }
 
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);

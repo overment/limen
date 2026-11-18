@@ -9,15 +9,27 @@ import limenCommunication from "../hook/communication.ts";
 import limenFinish from "../hook/finish.ts";
 import { coordinatorStep } from "../src/integrations/coordinator-signal.ts";
 import { noteCheckOpen, noteSteer } from "../src/job/task-note.ts";
-import { LIMEN } from "./plant.ts";
+import { git, LIMEN, repository } from "./plant.ts";
 
 type Result = { message?: { content: string }; entries?: { content: string }[]; content: { text: string }[] };
 type Hook = (...args: unknown[]) => Result | undefined;
+const cases = Object.entries({
+	"cd . && CI=1 npm test 0 -- x": "",
+	"printf '%s\\n' 'npm test 1'": "no shell call names it as a command",
+	"false && npm test 2": "its shell call did not end with exit 0",
+	"false && npm test 3; true": "its shell call holds `;`",
+	"if true; then exit 0; fi; npm test 4": "its shell call holds `if`",
+	"true && 'exit' 0 && npm test 5": "its shell call holds `'exit'`",
+	"! PATH=/x npm test 6": "its shell call holds `!`",
+	"PATH=/x npm test 7 | cat": "a `|` follows it and hides its exit status",
+	"npm test 8": "no shell call names it as a command", // a tool that is not a shell records it
+	"npm test 9": "its shell call did not end with exit 0", // the only result answers another call
+});
 function load(hook: (pi: never) => void) {
 	const handlers = new Map<string, Hook>();
 	hook({
 		on: handlers.set.bind(handlers),
-		registerTool: (tool: { execute: Hook }) => handlers.set("finish", tool.execute),
+		registerTool: (t: { execute: Hook }) => handlers.set("finish", t.execute),
 	} as never);
 	const end = async (handoff: string) => (await handlers.get("finish")?.("t", { handoff }, 0, 0, {}))?.content[0]?.text;
 	return { call: (name: string, ...args: unknown[]) => handlers.get(name)?.(...args), end, handlers };
@@ -44,7 +56,7 @@ test("a job's note shows once, keeps its first version, logs changes, and is che
 	await writeFile(reminders, "- R.\n");
 	const follow = "Follow each binding reminder. Do not copy them into the note.";
 	assert.ok(prompt(load(limenCommunication)).endsWith(`(${reminders}):\n- R.\n${follow}`));
-	const proof = `evidence.\nAt the end, proof is a file, or a command from one bash call that exited 0 and joined its commands only with &&; save each long check to a log file when you run it.\nKeep each check`;
+	const proof = `evidence.\nAt the end, proof is a file, or a command from one bash call that exited 0 and joined its commands only with &&; save each long check to a log file when you run it. Each proven line names its own evidence in backticks as a full path or a command: no short folder name, no "…", no "the logs above".\nKeep each check`;
 	assert.equal([first, prompt(), prompt(load(limenCommunication))].map((p) => p.split(proof).length).join(), "2,1,2");
 	assert.match(noteSteer(job), /old line and append "Changed: .*Seen pointers\. .*\nIf a reminder changes, .*file\.$/);
 	// Detached: a run that ends without finish gets the check as one more turn, once; finish then ends the job.
@@ -68,18 +80,6 @@ test("a job's note shows once, keeps its first version, logs changes, and is che
 	// exit 0, joined by `&&` alone, with no pipe after it. The `npm` stub records each run it really made.
 	assert.deepEqual(noteCheckOpen(job), ["Note check: missing from the final message"]);
 	await writeFile(join(root, "npm"), '#!/bin/sh\necho "$*" >> "$0.ran"\n', { mode: 0o755 });
-	const cases = Object.entries({
-		"cd . && CI=1 npm test 0 -- x": "",
-		"printf '%s\\n' 'npm test 1'": "no shell call names it as a command",
-		"false && npm test 2": "its shell call did not end with exit 0",
-		"false && npm test 3; true": "its shell call holds `;`",
-		"if true; then exit 0; fi; npm test 4": "its shell call holds `if`",
-		"true && 'exit' 0 && npm test 5": "its shell call holds `'exit'`",
-		"! PATH=/x npm test 6": "its shell call holds `!`",
-		"PATH=/x npm test 7 | cat": "a `|` follows it and hides its exit status",
-		"npm test 8": "no shell call names it as a command", // a tool that is not a shell records it
-		"npm test 9": "its shell call did not end with exit 0", // the only result answers another call
-	});
 	const records = cases.flatMap(([command], id) => {
 		const name = id === 8 ? "eval" : "bash";
 		const exit = id < 8 ? spawnSync("bash", ["-c", command], { cwd: root, env: { PATH: `${root}:/bin` } }).status : 0;
@@ -92,8 +92,16 @@ test("a job's note shows once, keeps its first version, logs changes, and is che
 	const proven = "- **A: proven.** `npm test 0`\n- B: proven `log:2`\n- C: proven\n  `note.first.md`\n- R: followed";
 	const gap = (id: number, why: string) => `C${id}: not proven. Limen: no proof that \`npm test ${id}\` ran (${why})`;
 	const gaps = cases.flatMap(([, why], id) => (why ? [`${gap(id, why)}, and no such file`] : []));
-	const result = `## Note check\n${named}- E: proven, trust me\n${proven}\n# Next\n- D: not proven`;
-	assert.deepEqual(await open(result), [...gaps, "E: not proven. Limen: it names no command or file in backticks"]);
+	await repository(root); // F973: a commit of the job's branch, and a shortened path to one evidence file, are proof.
+	const held = git(root, "rev-parse", "--short=10", "HEAD");
+	const other = git(root, "commit-tree", "-m", "x", "HEAD^{tree}");
+	spawnSync("sh", ["-c", "mkdir -p a/b && touch a/one.log a/two.log a/b/two.log"], { cwd: job });
+	await Promise.all([writeFile(join(job, "worktree"), root), writeFile(join(job, "branch"), "main")]);
+	const short = `- G: proven \`${held}\`\n- H: proven \`EV/one.log:3\`\n- I: proven \`${other}\`\n- J: proven \`EV/two.log\``;
+	const result = `## Note check\n${named}- E: proven, trust me\n${proven}\n${short}\n- K: proven \`…/no.log\`\n# Next\n- D: not proven`;
+	const items = await open(result);
+	assert.deepEqual(items.slice(0, -3), [...gaps, "E: not proven. Limen: it names no command or file in backticks"]);
+	assert.match(items.slice(-3).join(), /^I: .+ran \(no shell .+,J: .+`EV\/two\.log` matches 2 files .+,K: .+no file /);
 	assert.equal(await readFile(join(root, "npm.ran"), "utf8"), "test 0 -- x\n");
 	assert.deepEqual(await open("**Note check**\nAll proven."), ['Note check: no line reads "<check>: <mark>"']);
 });

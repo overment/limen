@@ -217,6 +217,10 @@ function tipLanded(
 export function branchCommit(cwd: string, branch: string): string {
 	return requireGit(cwd, ["rev-parse", `refs/heads/${branch}`]).stdout.trim();
 }
+/** `commit`, a full or short id, names one commit that `branch` holds. */
+export function branchHolds(cwd: string, branch: string, commit: string): boolean {
+	return git(cwd, ["merge-base", "--is-ancestor", `${commit}^{commit}`, `refs/heads/${branch}`]).status === 0;
+}
 export function commitHasFile(cwd: string, commit: string, path: string): boolean {
 	return git(cwd, ["cat-file", "-t", `${commit}:${path}`]).stdout.trim() === "blob";
 }
