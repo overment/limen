@@ -1,5 +1,6 @@
 ---
 opened: 2026-11-18
+landed: 2026-11-18
 ---
 
 # F974 · Closing a ticket keeps its links right, prune keeps a job folder that is in use, and a job folder is never a plant
