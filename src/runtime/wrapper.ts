@@ -390,8 +390,13 @@ export async function runInternalJob(): Promise<void> {
 	}
 	apply(parser.flush());
 	await pending;
-	if (seen.stop) {
+	// Only `finish` writes the receipt: a reply that fails after it, such as "Prompt is too long", leaves the job done,
+	// and the done wake shows no stop reason (F973). The log keeps it.
+	const finished = Boolean(await textFile(`${jobDir}/session-ended`));
+	if (seen.stop && !finished) {
 		await atomicWrite(`${jobDir}/stop-reason`, `${seen.stop}\n`).catch(() => {});
+	}
+	if (seen.stop) {
 		await appendLimenLog(jobDir, `assistant ${seen.stop}`).catch(() => {});
 	}
 	if (exhausted) {
@@ -405,7 +410,7 @@ export async function runInternalJob(): Promise<void> {
 		if (seen.assistant && !(await textFile(`${jobDir}/result`))) {
 			await atomicWrite(`${jobDir}/result`, `${seen.assistant}\n`).catch(() => {});
 		}
-		if (isFailedStopReason(seen.stop)) {
+		if (isFailedStopReason(seen.stop) && !finished) {
 			await finalizeJob(jobDir, "failed", seen.stop);
 		} else {
 			await finalizeClean(jobDir, "turn", `${profile.id} exited 0`);

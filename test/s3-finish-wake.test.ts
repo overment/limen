@@ -9,7 +9,6 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { fileURLToPath } from "node:url";
 import {
 	engineEvents,
 	FINAL,
@@ -25,7 +24,7 @@ import {
 	waitJob,
 } from "./plant.ts";
 
-const WAKE_HOOK = fileURLToPath(new URL("../hook/wake.ts", import.meta.url));
+const WAKE_HOOK = join(import.meta.dirname, "../hook/wake.ts");
 const ROUTE = ["--engine", "pi", "--provider", "p", "--model", "m", "--thinking", "high", "--detached"];
 let p: Plant;
 let coord = "";
@@ -67,10 +66,7 @@ before(async () => {
 	p = await plant();
 	coord = coordinator("coord", "coord", "block\n/limen off\nblock\n/limen on\nblock\n");
 });
-after(async () => {
-	sessions.map((session) => session.kill());
-	await p.cleanup();
-});
+after(() => Promise.all([...sessions.map((session) => session.kill()), p.cleanup()])); // kill first, then clean
 
 test("a job that ends done, failed or on a provider error wakes its session once, with two listeners on that session", async () => {
 	const second = coordinator("second", "coord", "block\n");
@@ -79,13 +75,14 @@ test("a job that ends done, failed or on a provider error wakes its session once
 		done: job(`commit\nfinish ${handoff}`, "a done"),
 		failed: job("fail 7", "a failed"),
 		provider: job(`say ${FINAL.line}\ncommit\nerror`, "a provider error"),
+		late: job("finish late\nerror", "a reply that fails after finish"), // F973: the receipt wins
 	};
 	const states = Object.fromEntries(Object.entries(ids).map(([name, id]) => [name, waitJob(p, id)]));
 	await delivered(Object.values(ids));
 	// Every wake is recorded now. The second listener ends, so only the coord session hears the next jobs.
 	await release(second);
 	await until(second, () => engineEvents(second).some((event) => event.event === "exit"));
-	assert.deepEqual(states, { done: "done", failed: "failed", provider: "failed" });
+	assert.deepEqual(states, { done: "done", failed: "failed", provider: "failed", late: "done" });
 	assert.equal(jobFile(p, ids.done, "log").split("note check sent").length, 2);
 	// A provider error after a commit fails the job (967ab4b recorded it as done) and keeps the commit on its branch.
 	assert.equal(git(p.root, "rev-list", "--count", `main..${jobFile(p, ids.provider, "branch")}`), "1");

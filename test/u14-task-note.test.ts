@@ -14,7 +14,7 @@ import { git, LIMEN, repository } from "./plant.ts";
 type Result = { message?: { content: string }; entries?: { content: string }[]; content: { text: string }[] };
 type Hook = (...args: unknown[]) => Result | undefined;
 const cases = Object.entries({
-	"cd . && CI=1 npm test 0 -- x": "",
+	"mkdir a b && cd . && CI=1 npm test 0 -- x > a/one.log && true > a/two.log && true > b/two.log": "",
 	"printf '%s\\n' 'npm test 1'": "no shell call names it as a command",
 	"false && npm test 2": "its shell call did not end with exit 0",
 	"false && npm test 3; true": "its shell call holds `;`",
@@ -92,16 +92,17 @@ test("a job's note shows once, keeps its first version, logs changes, and is che
 	const proven = "- **A: proven.** `npm test 0`\n- B: proven `log:2`\n- C: proven\n  `note.first.md`\n- R: followed";
 	const gap = (id: number, why: string) => `C${id}: not proven. Limen: no proof that \`npm test ${id}\` ran (${why})`;
 	const gaps = cases.flatMap(([, why], id) => (why ? [`${gap(id, why)}, and no such file`] : []));
-	await repository(root); // F973: a commit of the job's branch, and a shortened path to one evidence file, are proof.
-	const held = git(root, "rev-parse", "--short=10", "HEAD");
-	const other = git(root, "commit-tree", "-m", "x", "HEAD^{tree}");
-	spawnSync("sh", ["-c", "mkdir -p a/b && touch a/one.log a/two.log a/b/two.log"], { cwd: job });
-	await Promise.all([writeFile(join(job, "worktree"), root), writeFile(join(job, "branch"), "main")]);
+	await repository(root); // F973: a commit the job's branch adds, or a shortened path to one file the job wrote.
+	const base = git(root, "rev-parse", "HEAD");
+	const other = `${base.slice(0, 10)}\` \`${git(root, "commit-tree", "-m", "x", "HEAD^{tree}")}`; // neither is the job's
+	const held = git(root, "commit", "-q", "--allow-empty", "-m", "job") + git(root, "rev-parse", "--short=10", "HEAD");
+	spawnSync("sh", ["-c", "mkdir -p tmp/evidence/j2 && touch tmp/evidence/j2/no.log"], { cwd: root }); // another job's
+	spawnSync("sh", ["-c", 'cd "$0" && echo "$1" > worktree && echo main > branch && echo "$2" > base', job, root, base]);
 	const short = `- G: proven \`${held}\`\n- H: proven \`EV/one.log:3\`\n- I: proven \`${other}\`\n- J: proven \`EV/two.log\``;
 	const result = `## Note check\n${named}- E: proven, trust me\n${proven}\n${short}\n- K: proven \`…/no.log\`\n# Next\n- D: not proven`;
 	const items = await open(result);
 	assert.deepEqual(items.slice(0, -3), [...gaps, "E: not proven. Limen: it names no command or file in backticks"]);
-	assert.match(items.slice(-3).join(), /^I: .+ran \(no shell .+,J: .+`EV\/two\.log` matches 2 files .+,K: .+no file /);
+	assert.match(items.slice(-3).join(), /^I: .+ran \(no shell .+,J: .+two\.log` matches 2 files .+,K: .+no file that/);
 	assert.equal(await readFile(join(root, "npm.ran"), "utf8"), "test 0 -- x\n");
 	assert.deepEqual(await open("**Note check**\nAll proven."), ['Note check: no line reads "<check>: <mark>"']);
 });

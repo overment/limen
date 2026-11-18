@@ -1,9 +1,9 @@
-import { appendFileSync, existsSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { branchHolds } from "../project/git.ts";
+import { branchCommits } from "../project/git.ts";
 import { readOptional } from "../project/inherit.ts";
-import { type Gap, NOT_NAMED, type Run, sessionRuns, unproven, wroteFile } from "./session-commands.ts";
+import { type Gap, NOT_NAMED, type Run, sessionRuns, unproven, writtenFiles, wroteFile } from "./session-commands.ts";
 
 // The agent writes the note in its job folder; the project may keep reminders beside its other Limen guidance.
 // Limen copies, logs and shows both, and never parses them. Adam approved the wording below as written (F950).
@@ -21,7 +21,7 @@ const SHOWN = 10;
 const LOCATION = /(?::\d+)+(?:-\d+)?$|#.*$/;
 // A path whose first folder is a short name of the worker's own (`EV/x.log`) or an elision (`…/x.log`); group 1 is the
 // part after it. `.`, `..` and `~` are real places, not short names.
-const SHORTENED = /^(?!\.{1,2}\/|~\/)[^\s/]+\/(\S+)$/;
+const SHORTENED = /^(?!\.{1,2}\/|~\/)[^\s/]+\/([^\s/]\S*)$/;
 const FORMAT = [
 	"Write a plan, not a task copy or a result log. Use plain technical English. Aim for six lines in three parts:",
 	'- Done means: two to four end checks. Each line states what must be true, then "Shown by:" and the command or ' +
@@ -163,10 +163,9 @@ export function noteCheckOpen(jobDir: string): string[] {
 	}
 	// The transcripts are read once, and only when a proven line needs them.
 	let runs: Run[] | undefined;
-	let evidence: string[] | undefined;
-	const worktree = readOptional(join(jobDir, "worktree"))?.trim();
-	const branch = readOptional(join(jobDir, "branch"))?.trim();
-	const plant = resolve(jobDir, "..", "..", "..");
+	let commits: string[] | undefined;
+	const record = (name: string) => readOptional(join(jobDir, name))?.trim() ?? "";
+	const [worktree, base, branch] = [record("worktree"), record("base"), record("branch")];
 	const seen: Seen = {
 		unproven: (name) => {
 			runs ??= sessionRuns(jobDir);
@@ -176,18 +175,23 @@ export function noteCheckOpen(jobDir: string): string[] {
 			runs ??= sessionRuns(jobDir);
 			return wroteFile(runs, name.replace(LOCATION, ""));
 		},
-		committed: (name) =>
-			Boolean(worktree && branch && /^[0-9a-f]{7,64}$/i.test(name) && branchHolds(worktree, branch, name)),
+		committed: (name) => {
+			if (!/^[0-9a-f]{7,64}$/i.test(name) || !worktree || !base || !branch) {
+				return false;
+			}
+			commits ??= branchCommits(worktree, base, branch);
+			return commits.some((commit) => commit.startsWith(name.toLowerCase()));
+		},
+		// Only this job's own files: what its passed calls wrote, and its record. No shared folder is walked, so a
+		// URL or a ref costs nothing and a file of another job never counts.
 		ending: (tail) => {
-			evidence ??= evidenceFiles([
-				...(worktree ? [join(worktree, "tmp", "evidence")] : []),
-				join(plant, "tmp", "evidence"),
-				jobDir,
-			]);
-			return evidence.filter((file) => file.endsWith(`/${tail}`)).length;
+			runs ??= sessionRuns(jobDir);
+			const own = join(jobDir, tail);
+			const files = new Set([...writtenFiles(runs), ...(existsSync(own) ? [own] : [])]);
+			return [...files].filter((file) => file === tail || file.endsWith(`/${tail}`)).length;
 		},
 		// The worktree's `tmp/evidence` is the evidence folder a job keeps (in a plant, a link out of the worktree).
-		roots: [...(worktree ? [worktree, join(worktree, "tmp", "evidence")] : []), jobDir, plant],
+		roots: [...(worktree ? [worktree, join(worktree, "tmp", "evidence")] : []), jobDir, resolve(jobDir, "../../..")],
 	};
 	return items.flatMap((item) => openItem(item, seen)).map((line) => clip(line, 240));
 }
@@ -228,9 +232,9 @@ type Seen = {
 	readonly unproven: (name: string) => Gap | undefined;
 	/** A passed bash call of the session wrote this file by redirection. */
 	readonly written: (name: string) => boolean;
-	/** A full or short commit id that the job's branch holds. */
+	/** A full or short id of a commit that the job's branch adds to its base. */
 	readonly committed: (name: string) => boolean;
-	/** How many files in the evidence folders and the job record end with `/<tail>`. */
+	/** How many files that this job wrote or holds in its record end with `/<tail>`. */
 	readonly ending: (tail: string) => number;
 	readonly roots: readonly string[];
 };
@@ -283,9 +287,9 @@ function openItem(item: Marked, seen: Seen): string[] {
 
 /**
  * Empty when one backticked name is a command the session surely ran, a file that exists, a file that a passed bash
- * call wrote by redirection, a commit of the job's branch, or a shortened path that names exactly one file in the
- * evidence folders. Otherwise why not: for the first name that a bash call names as a command, else for the first
- * shortened path, else for the first name.
+ * call wrote by redirection, a commit that the job's branch adds, or a shortened path that names exactly one file
+ * that this job wrote or holds in its record. Otherwise why not: for the first name that a bash call names as a
+ * command, else for the first shortened path, else for the first name.
  */
 function missingEvidence(evidence: string, seen: Seen): string {
 	const named = [...evidence.matchAll(/`([^`\n]+)`/g)]
@@ -309,7 +313,7 @@ function missingEvidence(evidence: string, seen: Seen): string {
 		gaps.push(gap);
 		if (tail && !shortened) {
 			const found = matches ? `${matches} files` : "no file";
-			shortened = `\`${clip(name, 60)}\` matches ${found} in the evidence folders; name its full path`;
+			shortened = `\`${clip(name, 60)}\` matches ${found} that this job wrote; name its full path`;
 		}
 	}
 	const gap = gaps.find(({ why }) => why !== NOT_NAMED);
@@ -324,16 +328,6 @@ function missingEvidence(evidence: string, seen: Seen): string {
 function fileExists(name: string, roots: readonly string[]): boolean {
 	const path = name.replace(/^~(?=\/)/, homedir()).replace(LOCATION, "");
 	return (isAbsolute(path) ? [path] : roots.map((root) => resolve(root, path))).some((each) => existsSync(each));
-}
-
-/** The files under `roots`, each root once, as absolute paths; a missing root holds none. */
-function evidenceFiles(roots: readonly string[]): string[] {
-	const real = new Set(roots.flatMap((root) => (existsSync(root) ? [realpathSync(root)] : [])));
-	return [...real].flatMap((root) =>
-		readdirSync(root, { recursive: true, encoding: "utf8" })
-			.map((name) => join(root, name))
-			.filter((path) => statSync(path, { throwIfNoEntry: false })?.isFile()),
-	);
 }
 
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
