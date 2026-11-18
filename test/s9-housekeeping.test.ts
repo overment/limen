@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, writeSync } from "node:fs";
-import { mkdir, rename, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rename, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -22,10 +22,10 @@ import {
 } from "./plant.ts";
 
 const PACKAGE = fileURLToPath(new URL("..", import.meta.url));
-const SESSION = "s9-coordinator";
 let p: Plant;
 before(async () => {
 	p = await plant();
+	await writeFile(`${p.parent}/home/lsof`, "#!/bin/sh\nexit 2\n", { mode: 0o755 }); // a process list that fails (F974)
 });
 after(() => p.cleanup());
 
@@ -79,6 +79,8 @@ test("spawn returns before --prepare; prune keeps live, nested and starting work
 	assert.equal([landed, unmerged, picked].map((id) => waitJob(p, id)).join(), "failed,failed,failed");
 	const held = jobFile(p, picked, "worktree"); // a process works there (a land check): each prune keeps it (F974)
 	const use = spawn("tail", ["-f", join(p.parent, "sink.mjs")], { cwd: held, stdio: "ignore" }); // cleanup ends it
+	const blind = limen(p, ["prune"], { env: { PATH: `${p.parent}/home:${p.env.PATH}` } }).stdout; // macOS: no list
+	assert.ok(process.platform !== "darwin" || blind.includes(`kept ${held} (job ${picked}): the process list`), blind);
 	const lost = spawnJob(p, "say lost", ["--prepare", 'rm -rf "$PWD"']);
 	assert.equal(waitJob(p, lost), "failed");
 	assert.ok(jobFile(p, lost, "log").includes(`failed: worktree ${jobFile(p, lost, "worktree")} `));
@@ -116,8 +118,7 @@ test("spawn returns before --prepare; prune keeps live, nested and starting work
 	const dropped = [...[landed, unmerged].map((id) => jobFile(p, id, "worktree")), jobDir(p, stale)];
 	const others = [...[starting, gone].map((id) => join(halfTree, "..", id)), join(liveTree, "tmp/scratch"), held];
 	const kept = [liveTree, nestedTree, halfTree, jobDir(p, half), nestedDir, ...others];
-	const wrong = [...dropped.filter(existsSync), ...kept.filter((path) => !existsSync(path))];
-	assert.deepEqual(wrong, [], "prune kept a dropped path or removed a kept one");
+	assert.deepEqual([...dropped.filter(existsSync), ...kept.filter((path) => !existsSync(path))], [], "wrong prune");
 	await Promise.all([writeFile(gate, "go\n"), release(nestedDir)]);
 	assert.deepEqual([waitJob(p, half), waitJob(p, nested, { cwd: liveTree })], ["failed", "failed"]);
 	const calls = [`jobs ${child}`, `steer ${child} hi`, `stop ${child} s9`, `wait ${child}`];
@@ -135,8 +136,7 @@ test("spawn returns before --prepare; prune keeps live, nested and starting work
 	// The patch walk cannot read a blob: retire fails with Git's message instead of retiring nothing.
 	const blob = git(p.root, "diff-tree", "--no-commit-id", "-r", jobFile(p, unmerged, "branch")).split(" ")[3] ?? "";
 	const object = join(p.root, ".git/objects", blob.slice(0, 2), blob.slice(2));
-	await rename(object, `${object}.gone`);
-	const failed = limen(p, ["prune", "--retire"]);
+	const failed = await rename(object, `${object}.gone`).then(() => limen(p, ["prune", "--retire"]));
 	await rename(`${object}.gone`, object);
 	assert.deepEqual([failed.status, failed.stderr.includes(`unable to read ${blob}`)], [1, true], failed.stderr);
 	// The dry run removes nothing: the real run after it retires and deletes exactly what it counted.
@@ -145,12 +145,11 @@ test("spawn returns before --prepare; prune keeps live, nested and starting work
 	assert.equal(limen(p, ["prune", "--retire"]).stdout, `retired ${jobs} jobs\ndeleted ${branches} landed branches\n`);
 	const left = [landed, picked, unmerged, live].map((id) => existsSync(jobDir(p, id)));
 	assert.equal(`${left}|${git(p.root, "branch", "--list", landedRef, pickedRef)}`, "false,false,true,true|");
-	await release(jobDir(p, live));
-	assert.equal(waitJob(p, live), "failed");
+	assert.equal(await release(jobDir(p, live)).then(() => waitJob(p, live)), "failed");
 });
 
 test("a killed wrapper is reaped at once and a stopped job leaves no escaped child; each wakes the coordinator once", async () => {
-	const env = { PI_SESSION_ID: SESSION };
+	const env = { PI_SESSION_ID: "s9-coordinator" };
 	const killed = spawnJob(p, "block", [], { env });
 	await until(jobDir(p, killed), () => existsSync(join(jobDir(p, killed), "fake-blocked-1")));
 	const pid = Number(jobFile(p, killed, "pid"));
@@ -166,15 +165,16 @@ test("a killed wrapper is reaped at once and a stopped job leaves no escaped chi
 	assert.ok(alive(orphan), "the orphan escaped into its own process group and runs");
 	const stop = limen(p, ["stop", stopped, "s9"]);
 	assert.deepEqual([stop.status, jobFile(p, stopped, "state")], [0, "stopped"], stop.stderr);
-	const named = !alive(orphan) || jobFile(p, stopped, "cleanup").includes(`${orphan} `);
-	assert.ok(named, `orphan ${orphan} survived stop unnamed`);
+	assert.ok(!alive(orphan) || jobFile(p, stopped, "cleanup").includes(`${orphan} `), `orphan ${orphan} survived stop`);
 	const [coordinator, copy] = [join(p.parent, "coordinator"), join(p.parent, "package")];
 	await Promise.all([mkdir(copy), mkdir(coordinator).then(() => writeFile(join(coordinator, "task.md"), "block\n"))]);
-	// The session runs a copy of the package whose code changes after it loads: one wake of three says so (F974).
+	// The session runs a copy of the package whose code changes after it loads: one wake of three says so (F974). While a
+	// folder of it cannot be read, a wake comes without the line and does not fail.
 	execFileSync("cp", ["-R", ...["hook", "src", "templates", "package.json"].map((name) => join(PACKAGE, name)), copy]);
-	await utimes(join(copy, "src/main.ts"), new Date(), new Date(Date.now() + 60_000));
+	await Promise.all([utimes(`${copy}/src/main.ts`, 0, 2e9), mkdir(`${copy}/src/locked`, { mode: 0 })]);
 	const args = ["--extension", `${copy}/hook/wake.ts`, "--session-dir", `${coordinator}/s`, `@${coordinator}/task.md`];
 	const session = spawn(join(p.bin, "pi"), args, { cwd: p.root, env: { ...p.env, ...env }, stdio: "ignore" });
+	await until(coordinator, () => wakes(coordinator, stopped) > 0).then(() => chmod(`${copy}/src/locked`, 0o755));
 	// A later job's wake orders the count: a duplicate for either earlier job would have arrived before it.
 	const last = spawnJob(p, "say last", [], { env });
 	assert.equal(waitJob(p, last), "failed");

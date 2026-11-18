@@ -149,8 +149,12 @@ export async function closeTickets(
 	return { moved, commit: commitPaths(root, paths, message), uncommitted };
 }
 
-/** An inline link target, `](target`, or a reference definition, `[name]: target`; angle brackets stay outside. */
-const LINK = /(\]\(<?|^ {0,3}\[[^\]\n]+\]:[ \t]*<?)([^\s()<>]+)/gm;
+/**
+ * An inline link target, `](target`, or a reference definition, `[name]: target`; angle brackets stay outside. A fenced
+ * block or a code span matches first and leaves no link groups: quoted example text stays as written.
+ */
+const LINK =
+	/^ {0,3}(`{3,}|~{3,})[\s\S]*?(?:\n {0,3}\1|$(?![\s\S]))|(`+)(?:(?!\n[ \t]*\n)[\s\S])*?\2(?!`)|(\]\(<?|^ {0,3}\[[^\]\n]+\]:[ \t]*<?)([^\s()<>]+)/gm;
 /**
  * The move puts each folder one level deeper. A relative Markdown link in a moved `.md` file that resolved before the
  * move is rewritten to resolve to the same file after it; a link that never resolved stays as written. A `proof.md`
@@ -167,7 +171,7 @@ async function keepLinks(root: string, from: readonly string[], to: readonly str
 		for (const name of names.filter((each) => each.endsWith(".md"))) {
 			const [before, after] = [dirname(join(root, from[index] ?? "", name)), dirname(join(root, folder, name))];
 			const text = await readFile(join(root, folder, name), "utf8");
-			const next = text.replace(LINK, (link, lead: string, target: string) => {
+			const next = text.replace(LINK, (link, _fence, _ticks, lead?: string, target = "") => {
 				const cut = target.search(/[#?]/);
 				const path = cut < 0 ? target : target.slice(0, cut);
 				const file = moved(resolve(before, path));

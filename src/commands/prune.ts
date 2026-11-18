@@ -395,15 +395,20 @@ async function worktreeClaims(
  * Why a worktree no job keeps is still in use, or undefined: a process has its working directory in it (a coordinator
  * runs a land check in a finished job's worktree), or a file in it outside `node_modules` and `.git` changed within the
  * quiet window, an hour unless `LIMEN_PRUNE_QUIET_MS` says otherwise. The working directories are read once per prune,
- * and only when a worktree asks.
+ * and only when a worktree asks. A read that fails keeps every worktree for this prune: an empty or partial list must
+ * not read as "no process".
  */
 function worktreeUse(): (path: string) => Promise<string | undefined> {
 	const set = Number(process.env.LIMEN_PRUNE_QUIET_MS || Number.NaN);
 	const [quiet, now] = [set >= 0 ? set : 60 * 60_000, Date.now()];
-	let directories: Promise<ReadonlyMap<string, string>> | undefined;
+	let directories: Promise<ReadonlyMap<string, string> | string> | undefined;
 	return async (path) => {
 		directories ??= workingDirectories();
-		for (const [directory, pid] of await directories) {
+		const listed = await directories;
+		if (typeof listed === "string") {
+			return `the process list could not be read (${listed}), so every worktree stays this round`;
+		}
+		for (const [directory, pid] of listed) {
 			if (directory === path || directory.startsWith(`${path}/`)) {
 				return `process ${pid} works in it`;
 			}
@@ -412,11 +417,19 @@ function worktreeUse(): (path: string) => Promise<string | undefined> {
 		return changed && `${relative(path, changed)} changed within the last ${Math.round(quiet / 60_000)} min`;
 	};
 }
-/** Each process's working directory and its pid, as far as this user may see: `lsof` on macOS, `/proc` on Linux. */
-async function workingDirectories(): Promise<ReadonlyMap<string, string>> {
+/**
+ * Each process's working directory and its pid, as far as this user may see: `lsof` on macOS, `/proc` on Linux. A
+ * failed read returns why it failed instead.
+ */
+async function workingDirectories(): Promise<ReadonlyMap<string, string> | string> {
 	const found = new Map<string, string>();
 	if (process.platform === "linux") {
-		for (const pid of (await readdir("/proc").catch(() => [])).filter((name) => /^\d+$/.test(name))) {
+		const pids = await readdir("/proc").catch((error: unknown) => String(error));
+		if (typeof pids === "string") {
+			return pids;
+		}
+		// A process of another user denies its link; this user's processes are the ones that work in its worktrees.
+		for (const pid of pids.filter((name) => /^\d+$/.test(name))) {
 			const directory = await readlink(`/proc/${pid}/cwd`).catch(() => "");
 			if (directory) {
 				found.set(directory, pid);
@@ -424,12 +437,17 @@ async function workingDirectories(): Promise<ReadonlyMap<string, string>> {
 		}
 		return found;
 	}
-	// One `lsof` call for every process: a pid line, then the cwd line. It exits 1 when some process denies the read.
-	const output = await new Promise<string>((done) =>
-		execFile("lsof", ["-w", "-d", "cwd", "-F", "pn"], { timeout: 10_000, maxBuffer: 64 << 20 }, (_e, out) =>
-			done(String(out ?? "")),
-		),
+	// One `lsof` call for every process: a pid line, then the cwd line. It exits 1 when some process denies the read or
+	// nothing matches; any other end (a timeout, a signal, a missing binary, a full buffer) leaves the list unknown.
+	const [output, failed] = await new Promise<[string, string]>((done) =>
+		execFile("lsof", ["-w", "-d", "cwd", "-F", "pn"], { timeout: 10_000, maxBuffer: 64 << 20 }, (error, out) => {
+			const plain = !error || (error.code === 1 && !error.killed && !error.signal);
+			done([String(out ?? ""), plain ? "" : `lsof: ${error.message.split("\n")[0]}`]);
+		}),
 	);
+	if (failed) {
+		return failed;
+	}
 	let pid = "";
 	for (const line of output.split("\n")) {
 		if (line.startsWith("p")) {

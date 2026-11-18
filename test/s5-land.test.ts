@@ -14,8 +14,7 @@ const lines = (n: number) => "x\n".repeat(n);
 before(async () => {
 	p = await plant();
 	await appendFile(join(p.root, "spec/vision.md"), "\n`test/` holds at most 5 lines.\n");
-	await mkdir(join(p.root, "test"));
-	await writeFile(join(p.root, "test/old.test.ts"), lines(8));
+	await mkdir(join(p.root, "test")).then(() => writeFile(join(p.root, "test/old.test.ts"), lines(8)));
 	git(p.root, "add", "-A");
 	git(p.root, "commit", "-q", "-m", "main is over its test cap");
 	main = git(p.root, "rev-parse", "main");
@@ -34,8 +33,7 @@ async function amend(id: string, files: Readonly<Record<string, string>>, subjec
 	const worktree = join(p.parent, `amend-${id}`);
 	git(p.root, "worktree", "add", "-q", "--force", worktree, jobFile(p, id, "branch"));
 	for (const [path, text] of Object.entries(files)) {
-		await mkdir(dirname(join(worktree, path)), { recursive: true });
-		await writeFile(join(worktree, path), text);
+		await mkdir(dirname(join(worktree, path)), { recursive: true }).then(() => writeFile(join(worktree, path), text));
 	}
 	git(worktree, "add", "-A");
 	git(worktree, "commit", "-q", "-m", subject);
@@ -111,9 +109,11 @@ test("a bad ticket ends its job with open checks and is refused with the keeper 
 test("a done job fast-forwards without --yes off a TTY, a landed branch is deleted, and a merge lands beside an uncommitted file and closes its ticket in private planning too; ticket done names what it leaves uncommitted", async () => {
 	// B starts from the same main as A and removes test lines, leaving test/ still over the cap.
 	job.b = done("commit", ["--label", "demo · F001"]);
-	// F001 links a series file and a sibling ticket (F002, active), and its proof names no commit (F974).
+	// F001 links a series file and a sibling ticket (F002, active), and its proof names no commit (F974). Links in a fenced
+	// block or a code span are quoted examples and stay as written.
 	const [text, f002] = [await readFile(join(p.root, TICKET), "utf8"), TICKET.replace(/F001-demo/, "F002-n")];
-	const two = { [TICKET]: `${text}[s](../../series/s.md) [n](../F002-n/#o)\n`, [f002]: text.replace(/F001/, "F002") };
+	const [fence, span] = ["```\n[f](../../series/s.md)\n```\n", "`[c](../F002-n/)`"];
+	const two = { [TICKET]: `${text}${fence}[s](../../series/s.md) ${span} [n](../F002-n/#o)\n`, [f002]: text };
 	await amend(job.b, { ...two, "spec/features/series/s.md": "", [TICKET.replace("ticket", "proof")]: "x\n" });
 	await amend(job.b, { "test/old.test.ts": lines(6) });
 	await amend(job.a, { "a1.txt": "" }, "F001 another job's commit");
@@ -126,9 +126,9 @@ test("a done job fast-forwards without --yes off a TTY, a landed branch is delet
 	const b = git(p.root, "rev-parse", jobFile(p, job.b, "branch"));
 	await writeFile(join(p.root, ".limen/planning-source"), "private\n");
 	const [, moved = ""] = /land: closed (\S+F001-demo) in \w+;/.exec(limen(p, ["land", job.b, "--yes"]).stdout) ?? [];
-	const shown = git(p.root, "show", `main:${moved}/ticket.md`, `main:${moved}/proof.md`).split("\n").slice(-4);
-	const merge = git(p.root, "rev-parse", "main^");
-	assert.deepEqual(shown, ["[s](../../../series/s.md) [n](../../../active/F002-n/#o)", "x", "", `Landed in ${merge}.`]);
+	const shown = git(p.root, "show", `main:${moved}/ticket.md`, `main:${moved}/proof.md`).split("\n").slice(-7);
+	const kept = `${fence}[s](../../../series/s.md) ${span} [n](../../../active/F002-n/#o)`;
+	assert.deepEqual(shown, [...kept.split("\n"), "x", "", `Landed in ${git(p.root, "rev-parse", "main^")}.`]);
 	assert.equal(git(p.root, "branch", "--list", jobFile(p, job.a, "branch"), jobFile(p, job.b, "branch")), "");
 	assert.deepEqual(git(p.root, "log", "-1", "--format=%P", "main^").split(" "), [a, b]);
 	assert.equal(git(p.root, "show", "main:test/old.test.ts"), lines(6).trim());

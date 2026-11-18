@@ -126,13 +126,20 @@ const OPEN_DONE = {
 // The package this hook runs from. Pi's /reload loads its changed files into an open session.
 const PACKAGE = fileURLToPath(new URL("..", import.meta.url));
 const CHANGED = "[limen] Limen changed on disk after this session loaded it; /reload loads the new version.";
-/** Whether a file of the package's code, in `hook/` or `src/`, changed after `since`. */
+/**
+ * Whether a file of the package's code, in `hook/` or `src/`, changed after `since`. A folder that a checkout removes or
+ * locks while it reads reads as no change: a wake must never fail on this line.
+ */
 function codeChangedSince(since: number): boolean {
-	return ["hook", "src"].some((folder) =>
-		readdirSync(join(PACKAGE, folder), { recursive: true, encoding: "utf8" }).some(
-			(name) => (statSync(join(PACKAGE, folder, name), { throwIfNoEntry: false })?.mtimeMs ?? 0) > since,
-		),
-	);
+	try {
+		return ["hook", "src"].some((folder) =>
+			readdirSync(join(PACKAGE, folder), { recursive: true, encoding: "utf8" }).some(
+				(name) => (statSync(join(PACKAGE, folder, name), { throwIfNoEntry: false })?.mtimeMs ?? 0) > since,
+			),
+		);
+	} catch {
+		return false;
+	}
 }
 
 // biome-ignore lint/complexity/noExcessiveLinesPerFunction: split pending: hook factory, handlers share its state
