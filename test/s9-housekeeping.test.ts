@@ -189,9 +189,10 @@ test("seat registrations survive a dead-owner registry lock under contention", a
 	const [registry, lock] = [join(p.parent, ".limen/projects"), join(p.parent, ".limen/projects.lock")];
 	const [gate, ready, barrier] = [`${p.parent}/registry-gate`, `${p.parent}/registry-ready`, `${p.parent}/barrier.mjs`];
 	const projects = Array.from({ length: 40 }, (_, index) => join(p.parent, `seat-${index}`));
-	await Promise.all([...projects, ready].map((dir) => mkdir(dir)));
-	git(p.root, "worktree", "add", "-q", "--detach", join(p.parent, "linked"), "HEAD"); // no plant (F974): it goes
-	await writeFile(registry, `${p.root}\n${join(p.parent, "gone-one")}\n${join(p.parent, "linked")}\n`);
+	const [linked, stale] = [join(p.parent, "linked"), join(p.parent, ".repo-limen-worktrees/stale")];
+	await Promise.all([...projects, ready, stale].map((dir) => mkdir(dir, { recursive: true })));
+	git(p.root, "worktree", "add", "-q", "--detach", linked, "HEAD"); // hand-made: it stays; stale goes (F974)
+	await writeFile(registry, `${p.root}\n${join(p.parent, "gone-one")}\n${linked}\n${stale}\n`);
 	// A lock whose owner died long ago: a pid no process holds, an mtime far past any freshness window, and the marker of
 	// a reclaimer that died mid-claim inside it.
 	await mkdir(lock);
@@ -207,8 +208,7 @@ for (const name of ["existsSync", "mkdirSync"]) { const original = fs[name]; fs[
 	return original(path, ...rest); }; }
 syncBuiltinESMExports();\n`;
 	await writeFile(barrier, source);
-	const hold = openSync(gate, "r+");
-	const env = { NODE_OPTIONS: `${p.env.NODE_OPTIONS} --import=${barrier}` };
+	const [hold, env] = [openSync(gate, "r+"), { NODE_OPTIONS: `${p.env.NODE_OPTIONS} --import=${barrier}` }];
 	const children = [
 		...projects.map((project) => start(p, ["workspace", "init"], { cwd: project, env })),
 		...Array.from({ length: 8 }, () => start(p, ["sweep"], { env })),
@@ -221,5 +221,5 @@ syncBuiltinESMExports();\n`;
 	closeSync(hold);
 	const broken = results.filter((result) => result.status !== 0 || /ENOTEMPTY/.test(result.stdout + result.stderr));
 	assert.deepEqual(broken, []);
-	assert.deepEqual(new Set(readFileSync(registry, "utf8").trim().split("\n")), new Set([p.root, ...projects]));
+	assert.deepEqual(new Set(readFileSync(registry, "utf8").trim().split("\n")), new Set([p.root, linked, ...projects]));
 });

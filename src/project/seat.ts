@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PACKAGE_ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -32,26 +32,23 @@ export function updateRegisteredProjects(
 		return after;
 	});
 }
-const plantsOnly = (projects: readonly string[]) => projects.filter((path) => !jobFolderPlant(path, projects));
+const plantsOnly = (projects: readonly string[]) => projects.filter((path) => !jobFolderPlant(path));
 /**
- * The plant a job folder belongs to, or undefined for a checkout that is a plant of its own. A job folder is a checkout
- * a job record names as its worktree, in the folder where Limen puts it (`.<repo>-limen-worktrees/<id>` beside the
- * repository, whose plant is that repository or its workspace), or a linked Git worktree of one of `projects`.
+ * The plant a job folder belongs to, or undefined for a checkout that is a plant of its own. A job folder is a folder
+ * inside a plant's worktree root, `.<repo>-limen-worktrees/` beside the repository, where Limen puts every job worktree
+ * and a job record names it. Its plant is the one whose record names it, else the repository or its workspace that
+ * holds `.limen/jobs`. A linked worktree that a person made elsewhere stays a plant of its own.
  */
-export function jobFolderPlant(path: string, projects: readonly string[]): string | undefined {
-	const parent = dirname(path);
-	const repository = /^\.(.+)-limen-worktrees$/.exec(basename(parent))?.[1];
-	for (const plant of repository ? [join(dirname(parent), repository), dirname(parent)] : []) {
-		const recorded = read(join(plant, ".limen", "jobs", basename(path), "worktree")).trim();
-		if (recorded && resolve(recorded) === resolve(path)) {
-			return plant;
-		}
+export function jobFolderPlant(path: string): string | undefined {
+	const parts = resolve(path).split("/");
+	const at = parts.findLastIndex((part) => /^\..+-limen-worktrees$/.test(part));
+	if (at < 0 || at === parts.length - 1) {
+		return;
 	}
-	// A linked worktree's `.git` file names `<main>/.git/worktrees/<name>`.
-	const linked = /^gitdir:\s*(.+)$/m.exec(read(join(path, ".git")))?.[1]?.trim();
-	const common = linked ? resolve(path, linked, "..", "..") : "";
-	const main = basename(common) === ".git" ? dirname(common) : "";
-	return main && projects.includes(main) ? main : undefined;
+	const [workspace, folder, id] = [parts.slice(0, at).join("/"), parts.slice(0, at + 2).join("/"), parts[at + 1] ?? ""];
+	const plants = [join(workspace, (parts[at] ?? "").slice(1, -"-limen-worktrees".length)), workspace];
+	const names = (plant: string) => resolve(read(join(plant, ".limen/jobs", id, "worktree")).trim() || "/") === folder;
+	return plants.find(names) ?? plants.find((plant) => fs.existsSync(join(plant, ".limen/jobs"))) ?? plants[0];
 }
 function read(path: string): string {
 	try {

@@ -14,7 +14,7 @@ import { basename, dirname, join } from "node:path";
 import { SESSION_ID } from "../job/job.ts";
 import { COMPLAINTS } from "../job/task-note.ts";
 import { isGitRepository, limenRoot, workspaceRoot } from "../project/git.ts";
-import { jobFolderPlant, registeredProjects } from "../project/seat.ts";
+import { jobFolderPlant } from "../project/seat.ts";
 
 const TITLE = "# Complaints\n";
 
@@ -48,7 +48,7 @@ export function writerPlant(cwd: string): string {
 		return context;
 	}
 	const root = limenRoot(cwd);
-	return jobFolderPlant(root, registeredProjects()) ?? root;
+	return jobFolderPlant(root) ?? root;
 }
 
 /** `2026-11-15 19:31 Europe/Warsaw`: the seat's local time to the minute, and its zone. */
