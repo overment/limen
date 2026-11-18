@@ -377,6 +377,12 @@ async function endHostedJob(
 export async function finishHostedJob(jobDir: string, how: CleanEnd, reason: string): Promise<void> {
 	const requested = await textFile(`${jobDir}/stop-requested`);
 	await writeHostedResult(jobDir);
+	// `stop-reason` keeps the last failed turn, and only `finish` writes the receipt, so the session went on after that
+	// turn: a turn that failed on the model limit, a steer, more work and `finish` is done, and its wake shows no stale
+	// stop reason (F973).
+	if (await textFile(`${jobDir}/session-ended`)) {
+		await rm(`${jobDir}/stop-reason`, { force: true });
+	}
 	const stopReason = requested ? "" : await textFile(`${jobDir}/stop-reason`);
 	const failedReason = isFailedStopReason(stopReason) ? stopReason : "";
 	if (requested || failedReason) {

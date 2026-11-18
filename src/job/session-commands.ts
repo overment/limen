@@ -83,10 +83,6 @@ const REDIRECT = /(?:^|\s)(?:\d|&)?>>?\s*([^\s&|;<>'"`]+)/g;
  * proves `a.log`, not `x/a.log`. An unknown folder proves only an absolute path.
  */
 export function wroteFile(runs: readonly Run[], path: string): boolean {
-	const absolute = (dir: string, name: string) => {
-		const expanded = name.replace(/^~(?=\/)/, homedir());
-		return isAbsolute(expanded) ? resolve(expanded) : dir && resolve(dir, expanded);
-	};
 	return runs.some(
 		({ words, why, cwd, dir }) =>
 			!why &&
@@ -95,6 +91,18 @@ export function wroteFile(runs: readonly Run[], path: string): boolean {
 				return Boolean(written) && written === absolute(cwd, path);
 			}),
 	);
+}
+
+/** The files that simple commands which surely ran wrote by redirection; as written when the folder is unknown. */
+export function writtenFiles(runs: readonly Run[]): string[] {
+	return runs.flatMap(({ words, why, dir }) =>
+		why ? [] : [...words.matchAll(REDIRECT)].map(([, target = ""]) => absolute(dir, target) || target),
+	);
+}
+
+function absolute(dir: string, name: string): string {
+	const expanded = name.replace(/^~(?=\/)/, homedir());
+	return isAbsolute(expanded) ? resolve(expanded) : dir && resolve(dir, expanded);
 }
 
 /** The folder after a simple command: `cd <dir>` moves it; any other `cd`, `pushd` or `popd` makes it unknown. */
