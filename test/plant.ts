@@ -24,7 +24,7 @@ export type RunOptions = { readonly cwd?: string; readonly env?: Readonly<Record
 export const TICKET = "spec/features/active/F001-demo/ticket.md";
 export const OMP_REFUSED =
 	"OMP is not allowed: Limen starts jobs on Pi only. Use --engine pi, or drop --engine and unset LIMEN_ENGINE.\n";
-const report = `Done: ż € 🦀 stay whole.\n${"Done: one report line, long enough to count.\n".repeat(200)}Note check: not proven yet: none`;
+const report = `Done: ż € 🦀 stay whole.\n${"Done: one report line, long enough to count.\n".repeat(200)}Not proven yet: none`;
 export const FINAL = { text: report, line: report.replaceAll("\n", "\\n") };
 const ticket =
 	"---\ntouches:\n  - demo.place\nopened: 2026-10-06\n---\n\n# F001 · The demo plant has one ticket\n\n## Outcome\n\nA throwaway plant for one test file.\n";

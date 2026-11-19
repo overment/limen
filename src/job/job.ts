@@ -48,7 +48,7 @@ export type JobView = {
 	readonly pulse?: Pulse;
 	/** For a job in the start queue: its wait and the reason. */
 	readonly queue?: string;
-	/** A done job whose final "Note check" left items open (`open-checks`). */
+	/** A done job whose ticket check left items open (`open-checks`). */
 	readonly openChecks?: boolean;
 	readonly processAlive?: boolean;
 	readonly diffstat: string;

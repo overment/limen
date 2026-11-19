@@ -222,7 +222,7 @@ async function scanJob(scan: Scan, id: string): Promise<void> {
 		scan.finished.set(`${job.repo}:${job.branch}`, {
 			id,
 			label: job.label || id,
-			// Open note checks need a decision before the branch is a candidate.
+			// Open checks need a decision before the branch is a candidate.
 			state: await finishedState(dir, id, job.state),
 			branch: job.branch,
 			repo: job.repo,
@@ -230,7 +230,7 @@ async function scanJob(scan: Scan, id: string): Promise<void> {
 	}
 }
 
-/** Open note checks and an end without `finish` need a decision before the branch is a candidate. */
+/** Open checks and an end without `finish` need a decision before the branch is a candidate. */
 async function finishedState(dir: string, id: string, state: string): Promise<string> {
 	const unfinished = state === "failed" ? await text(`${dir}/unfinished`) : "";
 	if (unfinished) {

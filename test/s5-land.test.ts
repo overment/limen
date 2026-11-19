@@ -98,6 +98,7 @@ test("a bad ticket ends its job with open checks and is refused with the keeper 
 	await release(jobDir(p, job.ticket));
 	assert.equal(waitJob(p, job.ticket), "done");
 	assert.match(jobFile(p, job.ticket, "open-checks"), /^ticket check: error \S+:4: unknown ticket field "size"; fix/m);
+	assert.match(limen(p, ["jobs", job.ticket]).stdout, /done with open checks/);
 	const stderr = refused(job.ticket);
 	assert.ok(stderr.includes(`${TICKET}:3`), stderr);
 	assert.ok(stderr.includes(`limen keeper ${TICKET} --job ${job.ticket}`), stderr);

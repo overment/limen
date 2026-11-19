@@ -59,8 +59,8 @@ git(p.root, "commit", "-q", "-a", "--author", BOB, "-m", "Bob moves and edits F0
 const routed = `LIMEN_FINISH_WEBHOOK_TARGETS='${JSON.stringify(URLS.map((url, index) => ({ url, auth: SECRETS[index] })))}'\nLIMEN_FINISH_WEBHOOK_AUTHOR_TARGETS='{"@alice":[1],"@bob":[2]}'\n`;
 await writeFile(join(p.root, ".limen/finish-webhook.env"), routed);
 
-test("a done job pings only its author's target, with open checks and its whole final message in the handoff and wait", async () => {
-	const message = FINAL.text.repeat(20).replaceAll("Note check:", "Report:"); // past Linux's 128 KiB env-value limit
+test("a done job pings only its author's target, with its whole final message in the handoff and wait", async () => {
+	const message = FINAL.text.repeat(20); // past Linux's 128 KiB env-value limit
 	const task = join(p.parent, "long-task");
 	await writeFile(task, `Ticket: ${alice}\ncommit\nfinish ${message.replaceAll("\n", "\\n")}`);
 	const id = run(["spawn", "--label", "S7 alice", "--task-file", task]);
@@ -71,7 +71,7 @@ test("a done job pings only its author's target, with open checks and its whole 
 	const [ping, ...rest] = payloads();
 	assert.deepEqual([rest, ping?.url, ping?.body.event, ping?.body.jobId], [[], URLS[0], "job.done", id]);
 	assert.ok(ping?.body.handoff.endsWith(`\n\nFinal message:\n${message}`), "the handoff carries it whole");
-	assert.match(ping?.body.handoff, /^Job done with open checks\. .*\n- Note check: missing from the final message\n\n/);
+	assert.match(ping?.body.handoff, /^Job done\. Next step: land it, .*\n\nFinal message:\n/); // "Not proven" opens no check
 	assert.equal(requests(p)[0]?.headers.authorization, SECRETS[0]);
 	assert.equal(jobFile(p, id, "finish-webhook-route"), "mapped @alice -> 1");
 });

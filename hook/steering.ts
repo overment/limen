@@ -12,7 +12,6 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { noteSteer } from "../src/job/task-note.ts";
 
 type Context = { isIdle(): boolean; hasPendingMessages(): boolean };
 type Message = { readonly role?: string; readonly content?: unknown };
@@ -171,10 +170,9 @@ function deliver(pi: PiApi, job: string, name: string, sent: Map<string, { text:
 	} catch {
 		return false;
 	}
-	const message = `${text}\n\n${noteSteer(job)}`;
-	sent.set(name, { text: message, at: Date.now() });
+	sent.set(name, { text, at: Date.now() });
 	try {
-		pi.sendUserMessage(message, { deliverAs: "steer" });
+		pi.sendUserMessage(text, { deliverAs: "steer" });
 		return true;
 	} catch {
 		sent.delete(name);

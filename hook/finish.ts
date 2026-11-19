@@ -1,6 +1,5 @@
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { noteCheck } from "../src/job/task-note.ts";
 import { assistantStopReason } from "../src/runtime/stream.ts";
 
 type Text = { readonly type: "text"; readonly text: string };
@@ -29,9 +28,8 @@ type PiApi = {
  * transcript, and the model calls `finish` again; omp mounts it as `xd://finish`. The handoff becomes the job result,
  * and the session ends after this turn.
  *
- * Once per job, before the finish, the agent gets its task note to check: the first `finish` call answers with the
- * check, and a detached run that ends without `finish` gets it as one more turn. Pi gives that turn from 1.2.0
- * (`agent_before_settle`), omp through `session_stop`. A hosted run ends at each owner message, so only `finish` asks.
+ * A detached run that ends without `finish` gets one more turn, once, that asks for it. Pi gives that turn from 1.2.0
+ * (`agent_before_settle`), omp through `session_stop`. A hosted run ends at each owner message, so it gets none.
  * `session-ended` is the finish receipt: without it a clean end records `failed` (ended without finish), not `done`.
  */
 export default function limenFinish(pi: PiApi): void {
@@ -44,14 +42,15 @@ export default function limenFinish(pi: PiApi): void {
 	if (!existsSync(jobDir)) {
 		return;
 	}
-	let checked = false;
-	const check = (finishTool: boolean): string | undefined => {
-		if (checked) {
+	// True once `finish` ran or the run was asked for it.
+	let settled = false;
+	const askFinish = (): string | undefined => {
+		if (settled) {
 			return;
 		}
-		checked = true;
-		appendFileSync(join(jobDir, "log"), `[limen ${new Date().toISOString()}] note check sent\n`);
-		return noteCheck(jobDir, finishTool);
+		settled = true;
+		appendFileSync(join(jobDir, "log"), `[limen ${new Date().toISOString()}] asked for finish\n`);
+		return "[limen] Call finish now; its handoff is your whole final message.";
 	};
 	pi.registerTool?.({
 		name: "finish",
@@ -63,10 +62,7 @@ export default function limenFinish(pi: PiApi): void {
 			required: ["handoff"],
 		},
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			const ask = check(true);
-			if (ask) {
-				return { content: [{ type: "text", text: ask }], details: {} };
-			}
+			settled = true;
 			const handoff = typeof params?.handoff === "string" ? params.handoff.trim() : "";
 			try {
 				if (handoff) {
@@ -84,15 +80,15 @@ export default function limenFinish(pi: PiApi): void {
 		return;
 	}
 	pi.on("agent_before_settle", (event) => {
-		const ask = event.outcome === "completed" ? check(false) : undefined;
+		const ask = event.outcome === "completed" ? askFinish() : undefined;
 		if (!ask) {
 			return;
 		}
-		const entry = { type: "custom_message", customType: "limen-note-check", content: ask, display: false };
+		const entry = { type: "custom_message", customType: "limen-finish-ask", content: ask, display: false };
 		return { entries: [...(event.entries ?? []), entry], continue: true };
 	});
 	pi.on("session_stop", (event) => {
-		const ask = assistantStopReason(event.last_assistant_message) ? undefined : check(false);
+		const ask = assistantStopReason(event.last_assistant_message) ? undefined : askFinish();
 		return ask ? { continue: true, additionalContext: ask } : undefined;
 	});
 }

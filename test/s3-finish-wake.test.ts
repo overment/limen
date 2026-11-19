@@ -70,20 +70,25 @@ after(() => Promise.all([...sessions.map((session) => session.kill()), p.cleanup
 
 test("a job that ends done, failed or on a provider error wakes its session once, with two listeners on that session", async () => {
 	const second = coordinator("second", "coord", "block\n");
-	const handoff = `${FINAL.line.replace("Note check:", "Report:")}\\n## Note check\\n- Hold: not proven. No run.\\n- Cap: proven. \`npm test\``;
+	const handoff = `${FINAL.line}\\n- Hold: not proven. No run.`;
 	const ids = {
 		done: job(`commit\nfinish ${handoff}`, "a done"),
 		failed: job("fail 7", "a failed"),
 		provider: job(`say ${FINAL.line}\ncommit\nerror`, "a provider error"),
 		late: job("finish late\nerror", "a reply that fails after finish"), // F973: the receipt wins
+		asked: job("obey", "a run asked for finish"), // F976: one more turn asks for finish, and the job ends done
 	};
 	const states = Object.fromEntries(Object.entries(ids).map(([name, id]) => [name, waitJob(p, id)]));
 	await delivered(Object.values(ids));
 	// Every wake is recorded now. The second listener ends, so only the coord session hears the next jobs.
 	await release(second);
 	await until(second, () => engineEvents(second).some((event) => event.event === "exit"));
-	assert.deepEqual(states, { done: "done", failed: "failed", provider: "failed", late: "done" });
-	assert.equal(jobFile(p, ids.done, "log").split("note check sent").length, 2);
+	assert.deepEqual(states, { done: "done", failed: "failed", provider: "failed", late: "done", asked: "done" });
+	const asks = [ids.asked, ids.done].map((id) => jobFile(p, id, "log").split("asked for finish").length - 1);
+	assert.deepEqual(
+		[asks, jobFile(p, ids.asked, "result")],
+		[[1, 0], "[limen] Call finish now; its handoff is your whole final message."],
+	);
 	// A provider error after a commit fails the job (967ab4b recorded it as done) and keeps the commit on its branch.
 	assert.equal(git(p.root, "rev-list", "--count", `main..${jobFile(p, ids.provider, "branch")}`), "1");
 	wokeOnce(ids, [coord, second]);
@@ -94,9 +99,9 @@ test("a job that ends done, failed or on a provider error wakes its session once
 	assert.ok(done.includes(`Final message:\n${handoff.replaceAll("\\n", "\n")}\n\n`));
 	assert.equal(jobFile(p, ids.provider, "result"), FINAL.text); // stdout cut it inside letters of 2, 3 and 4 bytes
 	assert.ok(provider.includes(`Final message:\n${FINAL.text}\n\n`));
-	// Its open note checks reach the wake, one line each, and it is not a plain done; `npm test` never ran.
-	assert.match(done, /is done with open checks \(.+\n\nOpen checks:\n- Hold: not proven\. No run\.\n- Cap: /);
-	assert.match(done, /\n- Cap: not proven\. Limen: no proof that `npm test` ran \(no shell call names it .+\n\n/);
+	// One finish call ended it done: the words "not proven" in its final message open no check (F976).
+	assert.ok(/\nis done \(/.test(done) && !done.includes("Open checks:"), done.slice(0, 300));
+	assert.ok(!existsSync(join(jobDir(p, ids.done), "open-checks")));
 });
 
 test("stop, timeout, the tool cap and a stalled tool each end a job once and wake its session once; 80% of a timeout steers once; the plant's limits file yields to an env var", async () => {

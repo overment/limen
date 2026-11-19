@@ -27,7 +27,7 @@ export type JobRecord = {
 	readonly versions?: string;
 	readonly commits?: string;
 	readonly result?: string;
-	/** The open items of the final "Note check" of a done job, one per line. */
+	/** The open items of the ticket check of a done job, one per line. */
 	readonly openChecks?: string;
 	readonly model?: string;
 	readonly tokens?: string;

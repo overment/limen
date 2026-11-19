@@ -5,8 +5,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { isTerminal, type TerminalState } from "../job/job.ts";
+import { openChecks } from "../job/open-checks.ts";
 import { textFile } from "../job/record.ts";
-import { openChecks } from "../job/task-note.ts";
 import { currentBranch, listWorktrees, ticketAuthor, workspaceRoot } from "../project/git.ts";
 import { ticketPointers } from "../project/planning.ts";
 import { finishEvent, GITHUB_AUTHOR, GITHUB_NOREPLY, OPEN_HANDOFF } from "./finish-receipt.ts";
@@ -92,7 +92,7 @@ export async function deliverFinishWebhook(jobDir: string, detail = ""): Promise
 					.map((line) => line.replace(/^[\s#>*-]+/, "").trim())
 					.find(Boolean) ?? "")
 			: "";
-	// A done job with open note checks names them, so the receiver does not read the default "land it".
+	// A done job with open checks names them, so the receiver does not read the default "land it".
 	const open = state === "done" ? openChecks(jobDir) : [];
 	const event: PlantEvent = {
 		...(await jobFields(jobDir)),

@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ticketPointers } from "../project/planning.ts";
 import { producedNothing, unfinishedStep } from "./job.ts";
-import { openChecks } from "./task-note.ts";
+import { openChecks } from "./open-checks.ts";
 import { claimSlots, deliveryExists } from "./wake-delivery.ts";
 
 function text(path: string): string {
@@ -63,7 +63,7 @@ export function completionWake(
 	const { instruction: routeInstruction } = route;
 	const location = repo ? ` in repository ${repo}` : "";
 	const task = firstSentence(text(join(job, "task.md")));
-	// A done job whose final "Note check" left items open is not a plain done; the lead says so and lists them.
+	// A done job whose ticket check left items open is not a plain done; the lead says so and lists them.
 	const open = state === "done" ? openChecks(job) : [];
 	// A failed job that ended without `finish` is no crash: its work may be complete (`unfinished`).
 	const unfinished = state === "failed" ? text(join(job, "unfinished")) : "";

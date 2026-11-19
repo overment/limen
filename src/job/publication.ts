@@ -88,8 +88,6 @@ type NewJob = {
 	readonly finishAuthor?: string;
 	readonly finishConfig?: string;
 	readonly session?: { readonly source: string; readonly name: string };
-	/** Files a continuation carries from its parent's job folder, such as the task note. */
-	readonly carried?: Readonly<Record<string, string>>;
 };
 
 /** Publish a complete starting record before creating or restoring its protected worktree. */
@@ -119,7 +117,6 @@ export async function publishJob(jobDir: string, job: NewJob): Promise<void> {
 			starting: `${process.pid}\n`,
 			...(job.priority ? { priority: `${job.priority}\n` } : {}),
 			...(job.model ? { model: `${job.model}\n` } : {}),
-			...job.carried,
 		};
 		if (job.repo) {
 			files.repo = `${job.repo}\n`;

@@ -102,7 +102,7 @@ export function finalReceipts(text: string): Map<number, FinishReceipt> {
 	}
 	return targets;
 }
-/** The finish webhook's handoff for a done job whose final "Note check" left items open; the items follow it. */
+/** The finish webhook's handoff for a done job whose ticket check left items open; the items follow it. */
 export const OPEN_HANDOFF =
 	"Job done with open checks. Next step: decide each before you land: continue the job, start a review, " +
 	"or accept it with a reason.";

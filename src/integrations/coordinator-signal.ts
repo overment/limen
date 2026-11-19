@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { open, readdir, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { complaintStep } from "../job/first-prompt.ts";
 import { SESSION_ID } from "../job/job.ts";
 import { textFile } from "../job/record.ts";
-import { complaintStep } from "../job/task-note.ts";
 import { processInfo } from "../runtime/contain.ts";
 import { deliverEventWebhook, finishWebhookEnv, type PlantEvent, plantBranch } from "./finish-webhook.ts";
 

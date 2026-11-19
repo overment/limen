@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The one fake pi. It loads the real hook extensions Limen passes, runs the task text as a script, and records
 // what it saw in the record dir (the parent of --session-dir, so a job's own dir). Script lines:
-//   commit · fail <code> · error (assistant stop reason "error") · say <text> · tool <command> · block · orphan · finish <handoff, \n ends a line; twice when the first call returns the note check>
+//   commit · fail <code> · error (assistant stop reason "error") · say <text> · tool <command> · block · orphan · finish <handoff, \n ends a line> · obey (calls finish when a hook asks for one more turn at the end)
 //   · idle (a bash tool whose one child waits without CPU) · /<command> <args> (runs a command a hook registered, as a user typing it)
 // `block` writes fake-blocked-<n> and waits for one write to the FIFO fake-gate. Records: fake-argv.json, fake-env.json
 // (variable names), fake-task.txt, fake-system.txt (system prompt after before_agent_start), fake-context.txt (the hidden
@@ -153,14 +153,19 @@ for (const line of task.split("\n")) {
 		child.unref();
 		writeFileSync(join(dir, "fake-orphan"), String(child.pid));
 	} else if (word === "finish") {
-		const call = () => tools.get("finish")?.execute("fake", { handoff: value }, undefined, undefined, context);
-		(await call())?.content[0]?.text === "done" || (await call()); // a note check answered: finish again, as it asks
+		await tools.get("finish")?.execute("fake", { handoff: value }, undefined, undefined, context);
 	} else if (word.startsWith("/")) {
 		await commands.get(word.slice(1))?.handler(value, context);
 	}
 }
 turns = turns.then(() => turn([{ role: "user", content: [{ type: "text", text: task }] }], reply, stopReason));
 await turns;
+// Pi 1.2.0: a hook may add one more turn before the run settles. `obey` hands the ask back as its handoff.
+const outcome = stopReason ? "error" : "completed";
+const more = (await fire("agent_before_settle", { outcome, entries: [] })).find((result) => result?.continue);
+if (more && /^obey$/m.test(task)) {
+	await tools.get("finish")?.execute("fake", { handoff: more.entries[0].content }, undefined, undefined, context);
+}
 await fire("session_shutdown", {});
 record({ event: "exit", code });
 process.stdout.write("", () => process.exit(code)); // a stdio pipe takes 8 KiB at once; exit after the rest

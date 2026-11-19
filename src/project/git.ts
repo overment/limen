@@ -217,11 +217,6 @@ function tipLanded(
 export function branchCommit(cwd: string, branch: string): string {
 	return requireGit(cwd, ["rev-parse", `refs/heads/${branch}`]).stdout.trim();
 }
-/** The full ids of the commits that `branch` adds to `base`; none when Git cannot tell. */
-export function branchCommits(cwd: string, base: string, branch: string): string[] {
-	const result = git(cwd, ["rev-list", `${base}..refs/heads/${branch}`]);
-	return result.status === 0 ? result.stdout.split("\n").filter(Boolean) : [];
-}
 export function commitHasFile(cwd: string, commit: string, path: string): boolean {
 	return git(cwd, ["cat-file", "-t", `${commit}:${path}`]).stdout.trim() === "blob";
 }

@@ -11,8 +11,8 @@ import {
 	writeSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { COMPLAINTS } from "../job/first-prompt.ts";
 import { SESSION_ID } from "../job/job.ts";
-import { COMPLAINTS } from "../job/task-note.ts";
 import { isGitRepository, limenRoot, workspaceRoot } from "../project/git.ts";
 import { jobFolderPlant } from "../project/seat.ts";
 

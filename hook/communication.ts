@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { noteStart, recordNote } from "../src/job/task-note.ts";
+import { jobStart } from "../src/job/first-prompt.ts";
 import { formatDrift, inheritFile, listDrift, packageRoot, readOptional } from "../src/project/inherit.ts";
 import {
 	planningSource,
@@ -74,9 +74,8 @@ const GUIDANCE: Readonly<Record<ReminderKind, { readonly file: string; readonly 
 export default function limenCommunication(pi: PiApi): void {
 	let lastTouch: string | undefined;
 	let lastFailure: string | undefined;
-	// The job folder once the first prompt showed the task note, and the note text this hook saw last.
-	let noteDir: string | undefined;
-	let noteSeen: string | undefined;
+	// The first prompt of a job carries the project reminders and the complaint step, once.
+	let started = false;
 	pi.on("before_agent_start", (event, context) => {
 		const root = process.env.LIMEN_CONTEXT_ROOT ?? context.cwd;
 		const job = process.env.LIMEN_JOB === "1";
@@ -86,14 +85,11 @@ export default function limenCommunication(pi: PiApi): void {
 		lastFailure = undefined;
 		const extra = guidancePrompt(root, job);
 		const cue = turnCue(root, job, isWakePrompt(event.prompt), touched, failed);
-		const firstNote = job && !noteDir ? jobFolder(root) : undefined;
-		if (firstNote) {
-			noteDir = firstNote;
-			noteSeen = readOptional(join(firstNote, "note.md"));
-		}
+		const first = job && !started ? jobFolder(root) : undefined;
+		started ||= Boolean(first);
 		const message = {
 			customType: CONTEXT_TYPE,
-			content: firstNote ? `${cue}\n\n${noteStart(firstNote)}` : cue,
+			content: first ? `${cue}\n\n${jobStart(first)}` : cue,
 			display: false,
 		};
 		if (!extra) {
@@ -122,9 +118,6 @@ export default function limenCommunication(pi: PiApi): void {
 	pi.on("session_start", forget);
 	pi.on("session_compact", forget);
 	pi.on("tool_result", (event, context) => {
-		if (noteDir) {
-			noteSeen = recordNote(noteDir, noteSeen);
-		}
 		if (event.isError) {
 			return;
 		}

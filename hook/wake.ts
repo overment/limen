@@ -24,7 +24,7 @@ import {
 } from "../src/integrations/herdr.ts";
 import { resendQueuedPings } from "../src/integrations/webhook-queue.ts";
 import { closedFeatures, closedJobFeatures, derivePulse, isTerminal, type Pulse, SESSION_ID } from "../src/job/job.ts";
-import { openChecks } from "../src/job/task-note.ts";
+import { openChecks } from "../src/job/open-checks.ts";
 import { noteKind } from "../src/job/view.ts";
 import {
 	CLAIM_STALE_MS,
@@ -111,7 +111,7 @@ const TAB_TAIL = /(?:\s*·\s*(?:◆\s+)?\d+\s+(?:running|finished))+$/;
 type FinishedJob = { readonly id: string; readonly label: string; readonly state: string; readonly finishedAt: number };
 type HerdrPane = { readonly binary: string; readonly pane: string };
 
-// Toast words for a done job; one whose final "Note check" left items open asks for a decision before landing.
+// Toast words for a done job; one whose ticket check left items open asks for a decision before landing.
 const PLAIN_DONE = {
 	title: "done; next step: land it",
 	next: "land it, or name the check that blocks landing",

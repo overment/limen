@@ -144,7 +144,7 @@ try {
 } catch {
   fail('cannot read the final report');
 }
-// A lead step, a non-terminal event, or a done job with open note checks names its own next step.
+// A lead step, a non-terminal event, or a done job with open checks names its own next step.
 const next = (report.handoff ?? process.env.LIMEN_FINISH_HANDOFF)?.trim() || (args[1] === 'done'
   ? 'Job done. Next step: land it, or name the check that still blocks landing.'
   : ['failed', 'stopped'].includes(args[1])

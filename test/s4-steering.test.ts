@@ -101,10 +101,8 @@ test("a worker's session holds each steer once and in order, a refused one too; 
 	assert.match(limen(p, ["steer", parent, "lost"]).stderr, /not reached: no live session/);
 	await release(dir);
 	assert.equal(waitJob(p, parent), "failed");
-	// The engine has exited, so every delivery it will ever get is recorded; each asks to log a change in the note.
-	const note = new RegExp(`\\n\\n\\[limen\\] If this steer changes .* in \\S+/jobs/${parent}/note\\.md\\. .*$`);
-	const delivered = steers(dir).map((text) => text?.replace(note, " +note"));
-	assert.deepEqual(delivered, ["one +note", "two +note"]);
+	// The engine has exited, so every delivery it will ever get is recorded; a steer carries the owner's text alone.
+	assert.deepEqual(steers(dir), ["one", "two"]);
 	const before = readdirSync(join(dir, "steer"), { recursive: true }).sort();
 	assert.equal(limen(p, ["steer", parent, "late"]).status, 1);
 	assert.deepEqual(readdirSync(join(dir, "steer"), { recursive: true }).sort(), before);
@@ -130,12 +128,10 @@ test("continue resumes the parent's session, linked, with its extensions or a re
 		assert.equal(waitJob(p, id), "failed");
 		return id;
 	};
-	writeFileSync(join(jobDir(p, parent), "note.md"), "- Done means: now.\n");
 	const inherited = continued([]);
 	assert.equal(jobFile(p, inherited, "parent"), parent);
-	// The child carries the task note, and its first prompt names the note in its own folder.
-	assert.equal(jobFile(p, inherited, "note.md"), "- Done means: now.");
-	assert.ok(jobFile(p, inherited, "fake-context.txt").includes(`/jobs/${inherited}/note.md, or write it`));
+	// A continued job's first prompt carries the complaint step too.
+	assert.ok(jobFile(p, inherited, "fake-context.txt").includes("\n[limen] Before you end, decide if you have"));
 	const resumed = readFileSync(join(jobDir(p, inherited), "session/fake.jsonl"), "utf8");
 	assert.ok(resumed.startsWith(transcript) && resumed.length > transcript.length, "the child's transcript grows");
 	assert.deepEqual([extensions(inherited).at(-2), argv(inherited).at(-3)], [first, "high"], "then the bridge; at high");
