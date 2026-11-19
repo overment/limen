@@ -1,5 +1,6 @@
 ---
 opened: 2026-11-19
+landed: 2026-11-19
 ---
 
 # F976 · A job that calls finish ends done: Limen no longer matches note claims against shell calls, and the per-check note format is gone

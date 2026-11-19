@@ -34,7 +34,6 @@
 
 <!-- Generated from spec/features/active/ by limen land, limen ticket done and limen board --write. Edit the tickets, not these lines. -->
 
-- `F976-a-job-that-calls-finish-ends-done-limen-no-longer-matches-note-claims-against-shell-calls-and-the-per-check-note-format-is-gone` (🟠 ACTIVE): A job that calls finish ends done: Limen no longer matches note claims against shell calls, and the per-check note format is gone
 - `F957-first-principles-cut-of-limen-architecture-new-graph-marks-unvaluable-parts` (🟠 ACTIVE): First-principles cut of Limen architecture; the original graph marks unvaluable parts
 - `F954-a-private-assessment-combines-verified-collaboration-counts-from-both-session-stores` (🟠 ACTIVE): A private assessment combines verified collaboration counts from both session stores
 - `F952-agents-learn-adam-s-principles-from-work-and-decisions` (🟠 ACTIVE): Agents learn Adam’s principles from work and decisions; needs Adam since 2026-10-25: Answer choices 1 to 4 at the end of ~/Downloads/limen-learning-system.html (revision 3) before a pilot; no implementation or pilot is authorized.
@@ -67,6 +66,7 @@
 
 <!-- Generated from spec/features/done/ by limen land, limen ticket done and limen board --write. Edit the tickets, not these lines. -->
 
+- `F976-a-job-that-calls-finish-ends-done-limen-no-longer-matches-note-claims-against-shell-calls-and-the-per-check-note-format-is-gone` (🟢 PROVEN): A job that calls finish ends done: Limen no longer matches note claims against shell calls, and the per-check note format is gone; landed 2026-11-19
 - `F974-closing-a-ticket-keeps-its-links-right-prune-keeps-a-job-folder-that-is-in-use-and-a-job-folder-is-never-a-plant` (🟢 PROVEN): Closing a ticket keeps its links right, prune keeps a job folder that is in use, and a job folder is never a plant; landed 2026-11-18
 - `F973-a-finish-from-the-job-s-own-session-ends-a-failed-state-and-the-note-check-accepts-a-commit-and-a-shortened-path` (🟢 PROVEN): A finish from the job's own session ends a failed state, and the note check accepts a commit and a shortened path; landed 2026-11-18
 - `F972-one-list-holds-every-open-question-for-the-owner` (🟢 PROVEN): One list holds every open question for the owner; landed 2026-11-17
@@ -76,8 +76,7 @@
 - `F968-an-idle-limen-job-starts-almost-no-processes` (🟢 PROVEN): An idle Limen job starts almost no processes; landed 2026-11-16
 - `F967-the-first-prompt-of-a-job-names-the-form-of-proof-that-the-finish-check-accepts` (🟢 PROVEN): The first prompt of a job names the form of proof that the finish check accepts; landed 2026-11-16
 - `F966-a-ticket-pointer-is-a-path-that-limen-finds-in-the-spawning-checkout-or-the-plant` (🟢 PROVEN): A Ticket pointer is a path that limen finds in the spawning checkout or the plant; landed 2026-11-16
-- `F965-limen-prune-retire-reads-any-number-of-branches-and-reports-a-failure` (🟢 PROVEN): limen prune --retire reads any number of branches and reports a failure; landed 2026-11-16
-- 2026-11: 13 landed. spec/features/done/2026-11/
+- 2026-11: 14 landed. spec/features/done/2026-11/
 - 2026-10: 59 landed. spec/features/done/2026-10/
 - 2026-09: 70 landed. spec/features/done/2026-09/
 - 2026-08: 43 landed. spec/features/done/2026-08/
