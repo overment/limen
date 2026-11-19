@@ -2,6 +2,7 @@
 
 ## TRACK
 
+- **Proof matcher removed (F976, Adam 2026-11-19 13:51 Warsaw):** remove now, before the 1.0 rewrite, the matcher that compares a job's note claims with its shell calls, and the per-check task note that feeds it; a job that calls `finish` ends done; the worker prompt's last-message paragraph is the replacement and the fresh reviewer stays; one Pi `pi-claude/claude-fable-5-2` worker at `high` in a tab, at most one review if the coordinator judges it risky, land on local main, no push without Adam's separate yes. This replaces the task-note text of F950 and the open-note line of F953.
 - **Coordinator session (F958, F959, Adam 2026-10-30):** a coordinator session is a Pi session with `LIMEN_COORDINATOR=1` and the Limen hooks; a Herdr pane is one way to reach it, not a second harness. The switch alone decides who counts as a coordinator; a Herdr pane alone is not enough (Adam 2026-10-30). No Limen code, doc or message names the app that hosts a session. No mode registry, no second wake for one event, no new gate. Leave `limen github connect` and the GitHub doorbell alone.
 - **Idle coordinator lag (F944, Adam 2026-10-25):** slice 1 landed in `74c8596` after the Pi `openai-codex/gpt-6.1-sol` review PASS at `5246ca5`: a finished job that owes a coordinator nothing stays settled, a rolling 30 s refresh replaces the full reopen, and a busy job's watch events start at most one wake sweep a second. All five acceptance lines are proven; the gone-pid check already held since `645ab02`. The ticket stays open because the `finishedJobs` job-line pass still reads every record every 30 s with a synchronous `git` call, and the session-start sweep still reads every record once.
 - **Assessment handoff (F954, Adam 2026-10-24 20:44 Warsaw):** Johnny owns the one POST of the merged proposed record under the prior YES; this coordinator must not POST, review the assessment further or start more F954 rounds, and stays on F955.
@@ -33,6 +34,7 @@
 
 <!-- Generated from spec/features/active/ by limen land, limen ticket done and limen board --write. Edit the tickets, not these lines. -->
 
+- `F976-a-job-that-calls-finish-ends-done-limen-no-longer-matches-note-claims-against-shell-calls-and-the-per-check-note-format-is-gone` (🟠 ACTIVE): A job that calls finish ends done: Limen no longer matches note claims against shell calls, and the per-check note format is gone
 - `F957-first-principles-cut-of-limen-architecture-new-graph-marks-unvaluable-parts` (🟠 ACTIVE): First-principles cut of Limen architecture; the original graph marks unvaluable parts
 - `F954-a-private-assessment-combines-verified-collaboration-counts-from-both-session-stores` (🟠 ACTIVE): A private assessment combines verified collaboration counts from both session stores
 - `F952-agents-learn-adam-s-principles-from-work-and-decisions` (🟠 ACTIVE): Agents learn Adam’s principles from work and decisions; needs Adam since 2026-10-25: Answer choices 1 to 4 at the end of ~/Downloads/limen-learning-system.html (revision 3) before a pilot; no implementation or pilot is authorized.
