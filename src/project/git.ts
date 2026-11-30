@@ -85,6 +85,10 @@ export function branchExists(cwd: string, branch: string): boolean {
 	requireGit(cwd, ["check-ref-format", "--branch", branch]);
 	return git(cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).status === 0;
 }
+/** Every local branch, in one Git start; a check of many branches reads this once instead of `branchExists` each. */
+export function localBranches(cwd: string): ReadonlySet<string> {
+	return new Set(requireGit(cwd, ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"]).stdout.split("\n"));
+}
 /**
  * Branches with commits not in HEAD by ancestry or patch-id (`git cherry` semantics), in five Git
  * processes per repository however many branches. Missing branches are absent: nothing to land.

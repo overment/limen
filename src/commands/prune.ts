@@ -1,21 +1,22 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { lstat, readdir, readFile, readlink, realpath, rename, rm } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { retainedGroupJob } from "../job/group-cabinet.ts";
 import { isTerminal } from "../job/job.ts";
 import { worktreeLock } from "../job/publication.ts";
 import { appendLimenLog } from "../job/record.ts";
 import {
-	branchExists,
 	deleteBranch,
 	type GitWorktree,
 	limenRoot,
 	listWorktrees,
+	localBranches,
 	pruneWorktrees,
 	unlandedBranches,
 	workspaceRepository,
 } from "../project/git.ts";
+import { retireWindow } from "../project/limits.ts";
 import { STARTUP_GRACE_MS, startingJob } from "../runtime/reap.ts";
 
 export async function pruneCommand(args: readonly string[], cwd: string): Promise<void> {
@@ -57,24 +58,53 @@ export async function pruneCommand(args: readonly string[], cwd: string): Promis
 	}
 }
 
+/** The automatic retire pass runs at most once in this time for each plant. */
+const RETIRE_EVERY_MS = 60 * 60_000;
+/**
+ * The automatic retire pass that a job's setup starts (F977): at most once an hour for each plant, it retires the
+ * records `prune --retire` would that ended longer ago than the retire window. It writes one line to the job's log: what
+ * it retired, or why it did nothing. Two passes that overlap are safe: each takes a record or branch only once.
+ */
+export async function retireOldJobs(jobDir: string, root: string): Promise<void> {
+	const [start, stamp] = [Date.now(), `${root}/.limen/last-retire`];
+	const window = retireWindow(root);
+	const last = (await stat(stamp).catch(() => undefined))?.mtimeMs ?? 0;
+	if (typeof window === "string") {
+		return appendLimenLog(jobDir, `retire: off: ${window}`);
+	}
+	if (start - last < RETIRE_EVERY_MS) {
+		const minutes = Math.round((start - last) / 60_000);
+		return appendLimenLog(jobDir, `retire: skipped: the last pass started ${minutes} min ago`);
+	}
+	await writeFile(stamp, `${new Date(start).toISOString()}\n${basename(jobDir)}\n`);
+	const age = `ended over ${+(window / 86_400_000).toFixed(2)} d ago with the branch landed or deleted`;
+	const line = await retireFinishedJobs(root, false, start - window).then(
+		({ ids, branches }) =>
+			ids.length === 0
+				? `retire: nothing to retire: no done, failed or stopped record outside an open group ${age}`
+				: `retire: retired ${ids.length} records ${age}, deleted ${branches} landed branches: ${ids.join(" ")}`,
+		(error: unknown) => `retire failed: ${error instanceof Error ? error.message.trim() : String(error)}`,
+	);
+	await appendLimenLog(jobDir, `${line} (${((Date.now() - start) / 1000).toFixed(1)} s)`);
+}
+/** Ended records with a landed or deleted branch, outside an open group; with `endedBefore`, only those ended earlier. */
 async function retireFinishedJobs(
 	root: string,
 	dryRun: boolean,
+	endedBefore = Number.POSITIVE_INFINITY,
 ): Promise<{ readonly ids: readonly string[]; readonly branches: number; readonly held: number }> {
 	const jobsRoot = `${root}/.limen/jobs`,
 		finished: { id: string; repository: string; branch: string }[] = [],
 		repositories = new Map<string, string>();
 	for (const id of (await jobIds(jobsRoot)).sort()) {
 		const jobDir = `${jobsRoot}/${id}`;
-		if (await retainedGroupJob(jobDir)) {
-			continue;
-		}
-		const [state, branch, repo] = await Promise.all([
+		const [state, branch, repo, ended] = await Promise.all([
 			text(`${jobDir}/state`),
 			text(`${jobDir}/branch`),
 			text(`${jobDir}/repo`),
+			endedAt(jobDir),
 		]);
-		if (!isTerminal(state)) {
+		if (!isTerminal(state) || ended >= endedBefore || (await retainedGroupJob(jobDir))) {
 			continue;
 		}
 		try {
@@ -101,18 +131,46 @@ async function retireFinishedJobs(
 	// Branches go before records: a record names the finished worktree that may still hold its branch.
 	const landed = new Map(retired.filter((job) => job.branch).map((job) => [`${job.repository}\0${job.branch}`, job]));
 	const results = await deleteLandedBranches(root, [...landed.values()], dryRun);
-	if (!dryRun) {
-		for (const { id } of retired) {
-			await rm(`${jobsRoot}/${id}`, { recursive: true, force: true });
-		}
-	}
+	const taken = dryRun ? retired : await takeRecords(root, retired);
 	return {
-		ids: retired.map((job) => job.id),
+		ids: taken.map((job) => job.id),
 		branches: results.filter((result) => !result.kept).length,
 		held: results.filter((result) => result.checkout).length,
 	};
 }
 
+/** When a record ended: its `finished-at`, else when its state last changed. */
+async function endedAt(jobDir: string): Promise<number> {
+	return (
+		Date.parse(await text(`${jobDir}/finished-at`)) ||
+		((await stat(`${jobDir}/state`).catch(() => undefined))?.mtimeMs ?? 0)
+	);
+}
+/**
+ * Moves each record out of the jobs folder in one rename, then deletes it: a pass cut short leaves no half record, and
+ * the next pass deletes what it left. Returns the records this call moved; one another pass took first is not among them.
+ */
+async function takeRecords<T extends { readonly id: string }>(root: string, records: readonly T[]): Promise<T[]> {
+	const trash = `${root}/.limen/retired`;
+	if (records.length > 0) {
+		await mkdir(trash, { recursive: true });
+	}
+	const taken: T[] = [];
+	for (const record of records) {
+		if (
+			await rename(`${root}/.limen/jobs/${record.id}`, `${trash}/${record.id}-${randomUUID()}`).then(
+				() => true,
+				() => false,
+			)
+		) {
+			taken.push(record);
+		}
+	}
+	for (const name of await readdir(trash).catch(() => [])) {
+		await rm(`${trash}/${name}`, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+	}
+	return taken;
+}
 /**
  * One path that prune removed, or that it kept though no job keeps it: the job that recorded it, when one did, and why
  * no job kept it or why it stays.
@@ -191,9 +249,12 @@ export async function deleteLandedBranches(
 	const decide = async () => {
 		const uses = await branchUses(jobsRoot);
 		const checkouts = new Map<string, readonly GitWorktree[]>();
+		const present = new Map<string, ReadonlySet<string>>();
 		const decided: BranchDecision[] = [];
 		for (const target of landed) {
-			decided.push(await deleteLandedBranch(target, uses.get(target.branch), checkouts, trashRoots, dryRun));
+			present.set(target.repository, present.get(target.repository) ?? localBranches(target.repository));
+			const exists = present.get(target.repository)?.has(target.branch) === true;
+			decided.push(await deleteLandedBranch(target, uses.get(target.branch), exists, checkouts, trashRoots, dryRun));
 		}
 		return decided;
 	};
@@ -207,11 +268,12 @@ export async function deleteLandedBranches(
 async function deleteLandedBranch(
 	{ repository, branch }: LandedBranch,
 	use: BranchUse | undefined,
+	exists: boolean,
 	checkouts: Map<string, readonly GitWorktree[]>,
 	trashRoots: Set<string>,
 	dryRun: boolean,
 ): Promise<BranchDecision> {
-	if (!branch.startsWith("limen/") || use?.busy || !branchExists(repository, branch)) {
+	if (!branch.startsWith("limen/") || use?.busy || !exists) {
 		return { branch, kept: use?.busy ? `job ${use.busy} still uses it` : "not a present limen/ branch" };
 	}
 	if (!checkouts.has(repository)) {

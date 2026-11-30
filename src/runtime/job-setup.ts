@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { pruneForJob } from "../commands/prune.ts";
+import { pruneForJob, retireOldJobs } from "../commands/prune.ts";
 import { appendLimenLog } from "../job/record.ts";
 import { limitMs, PLANT_LIMITS, plantLimits } from "../project/limits.ts";
 
@@ -15,8 +15,8 @@ export function worktreeMissing(worktree: string): string | undefined {
 
 /**
  * The setup spawn hands to the job's owner after publication, so spawn returns before it: prune finished worktrees,
- * then run `--prepare` in the worktree. `LIMEN_SETUP_KEEP` names the spawner's checkout and marks a start that owes
- * setup; a continue or a recovery does not set it. Each step logs its result and time; neither failure ends the job.
+ * start the automatic retire pass, then run `--prepare` in the worktree. `LIMEN_SETUP_KEEP` names the spawner's
+ * checkout and marks a start that owes setup; a continue or a recovery does not set it. Each step logs its result and time; neither failure ends the job.
  * The log also names each entry of the plant's limits file that Limen ignores.
  */
 export async function setUpJob(jobDir: string, worktree: string): Promise<void> {
@@ -30,6 +30,8 @@ export async function setUpJob(jobDir: string, worktree: string): Promise<void> 
 		(removed) => appendLimenLog(jobDir, `prune: removed ${removed} in ${seconds(pruneStart)}`),
 		(error: unknown) => appendLimenLog(jobDir, `prune failed after ${seconds(pruneStart)}: ${String(error)}`),
 	);
+	// The retire pass runs beside --prepare and the engine: its first pass in a large plant deletes gigabytes.
+	void retireOldJobs(jobDir, root).catch(() => {});
 	const { ignored } = plantLimits(root);
 	if (ignored.length > 0) {
 		await appendLimenLog(jobDir, `limits: ignored in ${PLANT_LIMITS}: ${ignored.join("; ")}`);

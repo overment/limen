@@ -18,6 +18,33 @@ export function limitMs(limit: Limit, fallback: number, root = process.env.LIMEN
 	return (root ? plantLimits(root).limits[limit] : undefined) ?? fallback;
 }
 
+/**
+ * How long an ended job record stays before the automatic retire pass may take it (F977): `LIMEN_RETIRE_AFTER`, then
+ * `retireAfter` in the plant's file, then 14 days. A value is whole hours or days, such as `36h` or `14d`; `off` turns
+ * the pass off. Returns why the pass is off instead; a value Limen cannot read turns it off too, never on.
+ */
+export function retireWindow(root: string): number | string {
+	const set = process.env.LIMEN_RETIRE_AFTER?.trim();
+	const value = set || plantRetire(root);
+	const window = value === undefined ? 14 * DAY : windowMs(value);
+	const from = set ? "LIMEN_RETIRE_AFTER" : `retireAfter in ${PLANT_LIMITS}`;
+	return window ?? (value === "off" ? `${from} is off` : `${from} ${JSON.stringify(value)} is not 36h, 14d or off`);
+}
+const DAY = 86_400_000;
+const windowMs = (value: string): number | undefined => {
+	const [, amount, unit] = /^(\d+)(h|d)$/.exec(value) ?? [];
+	return Number(amount) > 0 ? Number(amount) * (unit === "d" ? DAY : DAY / 24) : undefined;
+};
+/** The plant's `retireAfter` as text; a file that is no JSON object gives a value no window matches. */
+function plantRetire(root: string): string | undefined {
+	const text = readOptional(join(root, PLANT_LIMITS));
+	try {
+		const value = text === undefined ? undefined : (JSON.parse(text) as { retireAfter?: unknown }).retireAfter;
+		return value === undefined ? undefined : String(value);
+	} catch {
+		return "the file is not JSON";
+	}
+}
 /** The limits the plant's file sets, and one reason for each entry Limen ignores. No file sets nothing. */
 export function plantLimits(root: string): { limits: Partial<Record<Limit, number>>; ignored: string[] } {
 	const text = readOptional(join(root, PLANT_LIMITS));
@@ -37,8 +64,14 @@ export function plantLimits(root: string): { limits: Partial<Record<Limit, numbe
 	const ignored: string[] = [];
 	for (const [key, value] of Object.entries(parsed)) {
 		const limit = LIMITS.find((name) => name === key);
+		if (key === "retireAfter") {
+			if (String(value) !== "off" && !windowMs(String(value))) {
+				ignored.push(`retireAfter ${JSON.stringify(value)} is not 36h, 14d or off, so retire is off`);
+			}
+			continue;
+		}
 		if (!limit) {
-			ignored.push(`${key} is not a limit; use prepare or toolStall`);
+			ignored.push(`${key} is not a limit; use prepare, toolStall or retireAfter`);
 			continue;
 		}
 		try {

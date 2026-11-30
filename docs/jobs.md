@@ -141,7 +141,13 @@ Finished jobs keep their files in `.limen/jobs/`, but not their worktrees. The n
 | `limen prune --retire` | Deletes done, failed, or stopped job records whose branch is landed (ancestor or cherry-pick) or deleted, and the landed local `limen/*` branches of those records. When Git cannot tell which branches landed, it prints Git's error, exits non-zero, and removes nothing. |
 | `limen prune --retire --dry-run` | Prints the IDs, then one line: `would retire N job records, delete N landed branches, keep N branches a worktree holds`. It removes and writes nothing. |
 
-Spawn and sweep never retire records. A branch stays while any job that names it is still running or starting, or while a checkout other than a finished job's worktree holds it. Remote branches stay.
+A branch stays while any job that names it is still running or starting, or while a checkout other than a finished job's worktree holds it. Remote branches stay.
+
+**Automatic retire.** Each new job also starts a retire pass, at most once an hour for each plant. The pass applies the `prune --retire` rule only to records that ended more than 14 days ago. It never takes a running or starting job, or a member of an open group. It runs beside the job's `--prepare` and engine, so it does not slow spawn or the job's start. It writes one line to that job's log: `retire: retired N records …` with the IDs, `retire: nothing to retire: …`, `retire: skipped: …` inside the hour, `retire: off: …`, or `retire failed: …`. `.limen/last-retire` holds the time of the last pass and the job whose log has its line. A retired record cannot be continued, because `limen continue` reads its saved session.
+
+- Change the window with `retireAfter` in `.agents/limen/limits.json`, such as `{ "retireAfter": "30d" }`, or with `LIMEN_RETIRE_AFTER`, which wins over the file. A value is whole hours or days: `36h`, `14d`.
+- `off` turns the pass off. A value Limen cannot read also turns it off, and the job log says why.
+- The sweep and the coordinator hooks never retire records.
 
 ### Continue a finished job
 
@@ -195,6 +201,7 @@ A prepare command that runs out of time is stopped, and the job log records `pre
 - A plant with no file keeps 5 minutes and 3 minutes.
 - Limen reads the file in the project root each time it uses a limit, so an edit applies to running jobs too.
 - The job log names each entry that Limen ignores, such as an unknown key or a value without a unit.
+- The same file holds `retireAfter`, the window of the automatic retire pass (see [Finished jobs](#finished-jobs)).
 - The file does not change the job time limit.
 
 **Hosted ownership.** On Linux, Limen checks that a hosted Pi job still owns its pane. While it does, the job shows no ownership note. A pane reload keeps that proof, and a reload is not completion. When Limen loses the proof, the job shows an `ownership` note. See [How it works](#how-it-works) for what counts as proof.

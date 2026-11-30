@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, writeSync } from "node:fs";
-import { chmod, mkdir, rename, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -146,6 +146,32 @@ test("spawn returns before --prepare; prune keeps live, nested and starting work
 	const left = [landed, picked, unmerged, live].map((id) => existsSync(jobDir(p, id)));
 	assert.equal(`${left}|${git(p.root, "branch", "--list", landedRef, pickedRef)}`, "false,false,true,true|");
 	assert.equal(await release(jobDir(p, live)).then(() => waitJob(p, live)), "failed");
+});
+
+test("the automatic retire pass takes old ended records whose branch landed or is gone, and once only (F977)", async () => {
+	const [unlanded, old, g9] = [spawnJob(p, "commit"), "2000-01-01T00:00:00.000Z", join(p.root, ".limen/groups/g9")];
+	const names = ["gone", "landed", "fresh", "running", "member"].map((name) => `2000-02-${name}-aaaaaaaa`);
+	const [gone = "", landed = "", fresh = "", running = "", member = ""] = names;
+	git(p.root, "branch", `limen/${landed}`, "HEAD");
+	await mkdir(g9, { recursive: true });
+	await writeFile(`${g9}/run.json`, JSON.stringify({ members: [{ id: member }], closed: false }));
+	for (const id of names) {
+		const [state, ended] = [id === running ? "running" : "done", id === fresh ? new Date().toISOString() : old];
+		const files = { state, "finished-at": ended, branch: `limen/${id}`, group: id === member ? "g9" : "" };
+		await mkdir(jobDir(p, id));
+		await Promise.all(Object.entries(files).map(([name, value]) => writeFile(join(jobDir(p, id), name), `${value}\n`)));
+	}
+	await writeFile(join(jobDir(p, unlanded), "finished-at"), `${waitJob(p, unlanded) && old}\n`);
+	const pass = async () => {
+		const id = await rm(join(p.root, ".limen/last-retire"), { force: true }).then(() => spawnJob(p, "say pass"));
+		await until(jobDir(p, id), () => /retire: (retired|nothing)/.test(jobFile(p, id, "log")));
+		return jobFile(p, id, "log");
+	};
+	assert.match(await pass(), RegExp(`retired 2 records ended over 14 d .* branches: ${gone} ${landed} \\(`));
+	const left = [...names, unlanded].filter((id) => existsSync(jobDir(p, id)));
+	const branch = git(p.root, "branch", "--list", `limen/${landed}`);
+	assert.deepEqual([...left, jobFile(p, running, "state"), branch], [fresh, running, member, unlanded, "running", ""]);
+	assert.match(await pass(), /retire: nothing to retire: no done, failed or stopped record outside an open group/);
 });
 
 test("a killed wrapper is reaped at once and a stopped job leaves no escaped child; each wakes the coordinator once", async () => {
