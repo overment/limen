@@ -169,6 +169,7 @@ export default function limenWake(pi: PiApi): void {
 	let herdrMetadata: string | undefined;
 	let herdrMetadataAt = 0;
 	let tabTail: string | undefined;
+	let tabRetryAt = 0;
 	let ownerTurnAt = 0;
 	let finishedCache:
 		| { readonly key: string; readonly until: number; readonly jobs: readonly FinishedJob[] }
@@ -412,14 +413,16 @@ export default function limenWake(pi: PiApi): void {
 		).length;
 		const counts = [count > 0 ? `${count} running` : "", fresh > 0 ? `${fresh} finished` : ""].filter(Boolean);
 		const tail = counts.length ? ` · ${limenText(counts.join(" · "))}` : "";
-		if (tail === tabTail) {
+		if (tail === tabTail || Date.now() < tabRetryAt) {
+			return;
+		}
+		const current = tabLabel(herdr.binary, tab);
+		if (current === undefined) {
+			// Herdr did not answer: the tail stays unwritten. A later pass tries again; a hung Herdr blocks once per refresh.
+			tabRetryAt = Date.now() + CACHE_REFRESH_MS;
 			return;
 		}
 		tabTail = tail;
-		const current = tabLabel(herdr.binary, tab);
-		if (current === undefined) {
-			return;
-		}
 		const stem = current.replace(TAB_TAIL, "").trim();
 		// A tab still carrying Herdr's own number was never named by a coordinator; decorating it would invent a stem.
 		if (!stem || /^\d+$/.test(stem)) {
@@ -940,6 +943,7 @@ export default function limenWake(pi: PiApi): void {
 		footerAlive = true;
 		footerNoted = false;
 		tabTail = undefined;
+		tabRetryAt = 0;
 		ownerTurnAt = 0;
 		finishedCache = undefined;
 		pendingDeliveries.clear();
