@@ -4,6 +4,7 @@ touches:
   - limen.cabinet.records
   - limen.commands
 opened: 2026-11-30
+landed: 2026-11-30
 ---
 
 # F977 · Job records stay cheap: git starts fast, lists start no git per job, and old landed records retire by themselves
