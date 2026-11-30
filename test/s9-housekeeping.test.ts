@@ -148,7 +148,7 @@ test("spawn returns before --prepare; prune keeps live, nested and starting work
 	assert.equal(await release(jobDir(p, live)).then(() => waitJob(p, live)), "failed");
 });
 
-test("the automatic retire pass takes old ended records whose branch landed or is gone, and once only (F977)", async () => {
+test("the armed automatic retire pass takes old ended records whose branch landed or is gone, and once only (F977)", async () => {
 	const [unlanded, old, g9] = [spawnJob(p, "commit"), "2000-01-01T00:00:00.000Z", join(p.root, ".limen/groups/g9")];
 	const names = ["gone", "landed", "fresh", "running", "member"].map((name) => `2000-02-${name}-aaaaaaaa`);
 	const [gone = "", landed = "", fresh = "", running = "", member = ""] = names;
@@ -164,9 +164,11 @@ test("the automatic retire pass takes old ended records whose branch landed or i
 	await writeFile(join(jobDir(p, unlanded), "finished-at"), `${waitJob(p, unlanded) && old}\n`);
 	const pass = async () => {
 		const id = await rm(join(p.root, ".limen/last-retire"), { force: true }).then(() => spawnJob(p, "say pass"));
-		await until(jobDir(p, id), () => /retire: (retired|nothing)/.test(jobFile(p, id, "log")));
+		await until(jobDir(p, id), () => /retire: (retired|nothing|not armed)/.test(jobFile(p, id, "log")));
 		return jobFile(p, id, "log");
 	};
+	assert.match(await pass(), /retire: not armed: run limen prune --retire once to start the 14 d retire/);
+	await writeFile(join(p.root, ".limen/retire-armed"), "");
 	assert.match(await pass(), RegExp(`retired 2 records ended over 14 d .* branches: ${gone} ${landed} \\(`));
 	const left = [...names, unlanded].filter((id) => existsSync(jobDir(p, id)));
 	const branch = git(p.root, "branch", "--list", `limen/${landed}`);

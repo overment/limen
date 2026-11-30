@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { retainedGroupJob } from "../job/group-cabinet.ts";
@@ -52,6 +53,7 @@ export async function pruneCommand(args: readonly string[], cwd: string): Promis
 		);
 		return;
 	}
+	await writeFile(`${limenRoot(cwd)}/.limen/retire-armed`, `${new Date().toISOString()}\n`);
 	console.log(ids.length === 0 ? "no finished jobs to retire" : `retired ${plural(ids.length, "job", "jobs")}`);
 	if (branches) {
 		console.log(`deleted ${plural(branches, "landed branch", "landed branches")}`);
@@ -63,7 +65,9 @@ const RETIRE_EVERY_MS = 60 * 60_000;
 /**
  * The automatic retire pass that a job's setup starts (F977): at most once an hour for each plant, it retires the
  * records `prune --retire` would that ended longer ago than the retire window. It writes one line to the job's log: what
- * it retired, or why it did nothing. Two passes that overlap are safe: each takes a record or branch only once.
+ * it retired, or why it did nothing. Two passes that overlap are safe: each takes a record or branch only once. It
+ * retires nothing until one manual `limen prune --retire` armed the plant: every plant on a seat runs the same Limen, and
+ * the first pass in an old plant deletes years of records, so that first pass is the owner's act.
  */
 export async function retireOldJobs(jobDir: string, root: string): Promise<void> {
 	const [start, stamp] = [Date.now(), `${root}/.limen/last-retire`];
@@ -71,6 +75,10 @@ export async function retireOldJobs(jobDir: string, root: string): Promise<void>
 	const last = (await stat(stamp).catch(() => undefined))?.mtimeMs ?? 0;
 	if (typeof window === "string") {
 		return appendLimenLog(jobDir, `retire: off: ${window}`);
+	}
+	if (!existsSync(`${root}/.limen/retire-armed`)) {
+		const days = +(window / 86_400_000).toFixed(2);
+		return appendLimenLog(jobDir, `retire: not armed: run limen prune --retire once to start the ${days} d retire`);
 	}
 	if (start - last < RETIRE_EVERY_MS) {
 		const minutes = Math.round((start - last) / 60_000);
