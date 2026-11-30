@@ -149,6 +149,7 @@ test("spawn returns before --prepare; prune keeps live, nested and starting work
 });
 
 test("the armed automatic retire pass takes old ended records whose branch landed or is gone, and once only (F977)", async () => {
+	await rm(join(p.root, ".limen/retire-armed"), { force: true }); // the manual retire above armed this plant
 	const [unlanded, old, g9] = [spawnJob(p, "commit"), "2000-01-01T00:00:00.000Z", join(p.root, ".limen/groups/g9")];
 	const names = ["gone", "landed", "fresh", "running", "member"].map((name) => `2000-02-${name}-aaaaaaaa`);
 	const [gone = "", landed = "", fresh = "", running = "", member = ""] = names;
