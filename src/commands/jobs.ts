@@ -63,7 +63,7 @@ export async function jobsCommand(args: readonly string[], cwd: string): Promise
 	if (selection === "all") {
 		console.log(
 			(
-				await Promise.all(order.map(async ([id]) => (await renderJobDirectory(root, jobsRoot, id, "detail")).compact))
+				await Promise.all(order.map(async ([id]) => (await renderJobDirectory(root, jobsRoot, id, "all")).compact))
 			).join("\n\n"),
 		);
 		return;
@@ -262,6 +262,8 @@ type LoadedJob = {
 	readonly jobDir: string;
 	readonly id: string;
 	readonly detailed: boolean;
+	/** Starts `git` for the live diffstat. */
+	readonly live: boolean;
 	readonly fields: JobFields;
 	readonly evidence: JobEvidence;
 	readonly taskStat: Stats;
@@ -280,14 +282,15 @@ type JobFacts = {
 	readonly empty: boolean;
 	readonly diffstat: string;
 };
+/** `all` is `detail` without the live diffstat, which starts one `git` for each job (F977). */
 export async function renderJobDirectory(
 	root: string,
 	jobsRoot: string,
 	id: string,
-	view: "row" | "human" | "detail",
+	view: "row" | "human" | "all" | "detail",
 ): Promise<{ compact: string; record: JobRecord }> {
 	const jobDir = `${jobsRoot}/${id}`;
-	const detailed = view === "detail";
+	const detailed = view === "detail" || view === "all";
 	const fields = await readJobFields(jobDir);
 	if (!fields.state) {
 		return { compact: `ORPHAN ${id} · no state`, record: { id, invalid: "orphan · no state" } };
@@ -301,7 +304,8 @@ export async function renderJobDirectory(
 		log.tail = activitySummary(log.tail);
 	}
 	try {
-		return await renderReadableJob({ root, jobDir, id, detailed, fields, evidence, taskStat, logStat, log });
+		const live = view === "detail";
+		return await renderReadableJob({ root, jobDir, id, detailed, live, fields, evidence, taskStat, logStat, log });
 	} catch (error: unknown) {
 		const message = error instanceof Error ? error.message : String(error);
 		return {
@@ -398,7 +402,7 @@ async function readJobEvidence(
 }
 /** Parses the job and asks whether its owner is alive. Throws on a record that does not parse. */
 async function renderReadableJob(loaded: LoadedJob): Promise<{ compact: string; record: JobRecord }> {
-	const { id, detailed, fields, evidence, logStat, log } = loaded;
+	const { id, detailed, live, fields, evidence, logStat, log } = loaded;
 	const startedAt = recordedDate(fields.started, loaded.taskStat.mtime, "started-at");
 	const job = parseJob({
 		id,
@@ -419,7 +423,7 @@ async function renderReadableJob(loaded: LoadedJob): Promise<{ compact: string; 
 	const pulse = running ? runningPulse(job.pid, alive, fields.activity, queued !== undefined) : undefined;
 	const recordedTools = fields.toolCalls ? recordedCount(fields.toolCalls) : undefined;
 	const empty = !running && producedNothing(recordedTools, evidence.commitsStat ? evidence.commits : undefined);
-	const diffstat = detailed
+	const diffstat = live
 		? liveDiffstat(fields.repo ? workspaceRepository(loaded.root, fields.repo) : loaded.root, fields.branch)
 		: "";
 	const rendered = renderJob(job, {

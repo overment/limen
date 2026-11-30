@@ -18,6 +18,7 @@ import {
 	mergePaths,
 	workspaceRepository,
 } from "../project/git.ts";
+import { gitBinary } from "../project/git-binary.ts";
 import { closeTickets } from "../project/lanes.ts";
 import { takenElsewhere } from "../project/series.ts";
 import { parseFlags } from "./flags.ts";
@@ -188,7 +189,7 @@ function landTestCap(
 	repository: string,
 	branch: string,
 ): { readonly line: string; readonly refuse?: string } | undefined {
-	const vision = spawnSync("git", ["show", "HEAD:spec/vision.md"], { cwd: repository, encoding: "utf8" });
+	const vision = spawnSync(gitBinary(), ["show", "HEAD:spec/vision.md"], { cwd: repository, encoding: "utf8" });
 	const cap = vision.status === 0 ? testLineCap(vision.stdout) : undefined;
 	if (cap === undefined) {
 		return undefined;
@@ -200,7 +201,7 @@ function landTestCap(
 		added += Number(plus) || 0;
 		removed += Number(minus) || 0;
 	}
-	const counts = spawnSync("git", ["grep", "-c", "", "HEAD", "--", "test"], {
+	const counts = spawnSync(gitBinary(), ["grep", "-c", "", "HEAD", "--", "test"], {
 		cwd: repository,
 		encoding: "utf8",
 		maxBuffer: 64 * 1024 * 1024,
@@ -321,7 +322,7 @@ async function checkPictureSources(
 }
 /** Writes the branch's tickets into `tip`. */
 function extractTicketsAtTip(repository: string, branch: string, tip: string): void {
-	const archive = execFileSync("git", ["archive", branch, "--", ":(glob)spec/features/**/ticket.md"], {
+	const archive = execFileSync(gitBinary(), ["archive", branch, "--", ":(glob)spec/features/**/ticket.md"], {
 		cwd: repository,
 		maxBuffer: 256 * 1024 * 1024,
 	});
@@ -356,11 +357,11 @@ function duplicateTicketErrors(
 }
 
 function gitText(cwd: string, args: readonly string[]): string {
-	return execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).trim();
+	return execFileSync(gitBinary(), args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).trim();
 }
 
 function gitOk(cwd: string, args: readonly string[]): boolean {
-	return spawnSync("git", args, { cwd, stdio: "ignore" }).status === 0;
+	return spawnSync(gitBinary(), args, { cwd, stdio: "ignore" }).status === 0;
 }
 
 function parseLandArgs(args: readonly string[]): {

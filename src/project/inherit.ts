@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gitBinary } from "./git-binary.ts";
 
 export type Drift =
 	| { readonly path: string; readonly kind: "leftover" | "overlay" }
@@ -191,7 +192,7 @@ function digest(text: string): string {
 }
 
 function git(cwd: string, args: readonly string[]): string | undefined {
-	const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+	const result = spawnSync(gitBinary(), args, { cwd, encoding: "utf8" });
 	if (result.error || result.status !== 0) {
 		return;
 	}

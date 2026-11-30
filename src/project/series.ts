@@ -10,6 +10,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { gitBinary } from "./git-binary.ts";
 import { readOptional } from "./inherit.ts";
 import { seatDir, withSeatLock } from "./seat.ts";
 
@@ -187,7 +188,7 @@ function highestTaken(plants: readonly string[]): number {
 	let highest = 0;
 	for (const plant of new Set(plants.map(real))) {
 		// A number can live only on a branch or in a job before its folder reaches this checkout (the two F778 tickets).
-		const branches = spawnSync("git", ["for-each-ref", "--format=%(refname:short)", "refs/heads/limen/"], {
+		const branches = spawnSync(gitBinary(), ["for-each-ref", "--format=%(refname:short)", "refs/heads/limen/"], {
 			cwd: plant,
 			encoding: "utf8",
 		});

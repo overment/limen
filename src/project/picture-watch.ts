@@ -3,6 +3,7 @@ import { chmod, mkdir, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { atomicWrite, textFile } from "../job/record.ts";
+import { gitBinary } from "./git-binary.ts";
 
 const LIMEN = fileURLToPath(new URL("../../bin/limen", import.meta.url));
 const MARK = "# limen picture watch ";
@@ -55,12 +56,14 @@ export async function pictureWatch(
 	}
 	const watched =
 		branch ??
-		spawnSync("git", ["-C", root, "symbolic-ref", "--quiet", "--short", "HEAD"], { encoding: "utf8" }).stdout.trim();
+		spawnSync(gitBinary(), ["-C", root, "symbolic-ref", "--quiet", "--short", "HEAD"], {
+			encoding: "utf8",
+		}).stdout.trim();
 	if (!watched) {
 		throw new Error(`${root} has a detached HEAD; name the top branch with --branch`);
 	}
 	git(root, ["check-ref-format", "--branch", watched]);
-	if (spawnSync("git", ["-C", root, "show-ref", "--verify", "--quiet", `refs/heads/${watched}`]).status !== 0) {
+	if (spawnSync(gitBinary(), ["-C", root, "show-ref", "--verify", "--quiet", `refs/heads/${watched}`]).status !== 0) {
 		throw new Error(`branch ${watched} does not exist in ${root}`);
 	}
 	const watch: Watch = {
@@ -69,7 +72,7 @@ export async function pictureWatch(
 		log: join(root, ".limen", "picture-watch.log"),
 		flags,
 	};
-	if (spawnSync("git", ["-C", root, "check-ignore", "--quiet", "--", watch.dir]).status !== 0) {
+	if (spawnSync(gitBinary(), ["-C", root, "check-ignore", "--quiet", "--", watch.dir]).status !== 0) {
 		console.log(`warning: picture directory is not gitignored: ${watch.dir}`);
 	}
 	await mkdir(dirname(hook), { recursive: true });
@@ -124,7 +127,7 @@ exit 0
 const quote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
 
 function git(cwd: string, args: readonly string[]): string {
-	const result = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8" });
+	const result = spawnSync(gitBinary(), ["-C", cwd, ...args], { encoding: "utf8" });
 	if (result.error) {
 		throw result.error;
 	}

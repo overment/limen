@@ -4,6 +4,7 @@ import { appendFile, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { appendLimenLog, atomicWrite, finalizeJob, textFile, writeHandshake } from "../job/record.ts";
+import { gitBinary } from "../project/git-binary.ts";
 import { ENGINES, engineBinary } from "./engine.ts";
 
 // A Devin job's agent is a Devin cloud session. The job branch goes up to origin, the session commits and pushes there,
@@ -292,7 +293,7 @@ function originRepository(url: string): string {
 /** Git's trimmed stdout. A failure throws `what` with git's own reason. */
 function git(cwd: string, args: readonly string[], what = `git ${args.join(" ")} failed`): Promise<string> {
 	const { promise, resolve, reject } = Promise.withResolvers<string>();
-	execFile("git", args, { cwd, encoding: "utf8" }, (error, stdout, stderr) => {
+	execFile(gitBinary(), args, { cwd, encoding: "utf8" }, (error, stdout, stderr) => {
 		if (error) {
 			reject(new Error(`${what}: ${(stderr || error.message).trim()}`));
 			return;

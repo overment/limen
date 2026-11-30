@@ -9,6 +9,7 @@ import type { PictureModel } from "../picture/picture-model.ts";
 import { processAlive } from "../runtime/contain.ts";
 import { liveJob } from "../runtime/reap.ts";
 import { headCommit } from "./git.ts";
+import { gitBinary } from "./git-binary.ts";
 
 const execute = promisify(execFile);
 const LIMEN = fileURLToPath(new URL("../../bin/limen", import.meta.url));
@@ -208,7 +209,7 @@ export function relevantPicturePaths(diff: string, sources: readonly string[], d
 }
 
 function git(root: string, args: readonly string[]): { stdout: string; stderr: string; status: number } {
-	const result = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
+	const result = spawnSync(gitBinary(), ["-C", root, ...args], { encoding: "utf8" });
 	if (result.error) {
 		throw result.error;
 	}
