@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { constants } from "node:fs";
 import { open, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { gitBinary } from "../project/git-binary.ts";
 
 /** The longest no-job answer that `github resolve` writes and the poller posts. */
 export const GITHUB_ANSWER_MAX = 1600;
@@ -18,7 +19,7 @@ export const claimId = (text: string): number | string | undefined =>
 	/^\d+$/.test(text) ? Number(text) : /^issue-\d+$/.test(text) ? text : undefined;
 export function originRepository(root: string, foreign = false): string {
 	const result = spawnSync(
-		"git",
+		gitBinary(),
 		[...(foreign ? ["-c", `safe.directory=${root}`] : []), "remote", "get-url", "origin"],
 		{ cwd: root, encoding: "utf8" },
 	);

@@ -25,6 +25,7 @@ import {
 } from "../integrations/github-review.ts";
 import { herdrBinary } from "../integrations/herdr.ts";
 import { repoRoot } from "../project/git.ts";
+import { gitBinary } from "../project/git-binary.ts";
 import { refuseOmp } from "../runtime/engine.ts";
 import { githubDoctor } from "./github-doctor.ts";
 import { spawnCommand } from "./spawn.ts";
@@ -374,7 +375,7 @@ function jobFlags(
 }
 
 function git(root: string, args: string[]): string {
-	const result = spawnSync("git", args, { cwd: root, encoding: "utf8", timeout: 60_000 });
+	const result = spawnSync(gitBinary(), args, { cwd: root, encoding: "utf8", timeout: 60_000 });
 	if (result.status !== 0) {
 		throw new Error(`git ${args[0]} failed: ${(result.stderr || result.error?.message || "unavailable").trim()}`);
 	}

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { readRun } from "../job/group-cabinet.ts";
 import { resolveJob } from "../job/lookup.ts";
 import { branchCommit, branchExists, commitHasFile, limenRoot, workspaceRepository } from "../project/git.ts";
+import { gitBinary } from "../project/git-binary.ts";
 import { refuseOmp } from "../runtime/engine.ts";
 import { ownerAlive } from "../runtime/reap.ts";
 import { parseFlags } from "./flags.ts";
@@ -100,7 +101,7 @@ export async function keeperCommand(args: readonly string[], cwd: string): Promi
 		"",
 	].join("\n");
 
-	execFileSync("git", ["branch", keeperBranch, tip], { cwd: repository, stdio: "ignore" });
+	execFileSync(gitBinary(), ["branch", keeperBranch, tip], { cwd: repository, stdio: "ignore" });
 	const scratch = await mkdtemp(join(tmpdir(), "limen-keeper-"));
 	try {
 		const packetFile = `${scratch}/task.md`;
@@ -116,7 +117,7 @@ export async function keeperCommand(args: readonly string[], cwd: string): Promi
 			cwd,
 		);
 	} catch (error) {
-		execFileSync("git", ["branch", "-D", keeperBranch], { cwd: repository, stdio: "ignore" });
+		execFileSync(gitBinary(), ["branch", "-D", keeperBranch], { cwd: repository, stdio: "ignore" });
 		throw error;
 	} finally {
 		await rm(scratch, { recursive: true, force: true });
@@ -180,7 +181,7 @@ function ticketAtTip(repository: string, tip: string, ticket: string, code: stri
 	if (commitHasFile(repository, tip, ticket)) {
 		return ticket;
 	}
-	const tree = execFileSync("git", ["ls-tree", "-r", "--name-only", tip, "--", "spec/features"], {
+	const tree = execFileSync(gitBinary(), ["ls-tree", "-r", "--name-only", tip, "--", "spec/features"], {
 		cwd: repository,
 		encoding: "utf8",
 		maxBuffer: 64 * 1024 * 1024,

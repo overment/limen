@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bindingPath, liveCoordinator, originRepository, readBinding } from "../integrations/github-review.ts";
 import { herdrBinary } from "../integrations/herdr.ts";
+import { gitBinary } from "../project/git-binary.ts";
 
 type Seat = {
 	release: string;
@@ -262,9 +263,16 @@ async function checkPollerService({ seat, report }: Doctor, releaseSafe: boolean
 		"install docs/seat/github-setup.sh sudo policy as root and validate with visudo -cf /etc/sudoers.d/limen-github",
 	);
 	if (releaseSafe) {
-		const installed = command("git", ["-c", `safe.directory=${seat.release}`, "-C", seat.release, "rev-parse", "HEAD"]);
+		const installed = command(gitBinary(), [
+			"-c",
+			`safe.directory=${seat.release}`,
+			"-C",
+			seat.release,
+			"rev-parse",
+			"HEAD",
+		]);
 		const cliRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-		const cli = command("git", ["-c", `safe.directory=${cliRoot}`, "-C", cliRoot, "rev-parse", "HEAD"]);
+		const cli = command(gitBinary(), ["-c", `safe.directory=${cliRoot}`, "-C", cliRoot, "rev-parse", "HEAD"]);
 		report(
 			!!installed && !!cli && installed === cli,
 			"poller and CLI revision match",

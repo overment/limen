@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { existsSync, type FSWatcher, readFileSync, realpathSync, statSync, watch } from "node:fs";
 import { basename, dirname, relative, resolve } from "node:path";
+import { gitBinary } from "./git-binary.ts";
 import { ownJobDir } from "./planning.ts";
 export type GitWorktree = {
 	readonly path: string;
@@ -150,9 +151,9 @@ export async function unlandedBranches(cwd: string, branches: Iterable<string>):
  */
 async function patchIdLines(cwd: string, walk: readonly string[], input: string): Promise<string> {
 	const options = { cwd: resolve(cwd) };
-	const ids = spawn(gitBin || "git", ["patch-id", "--stable"], options);
+	const ids = spawn(gitBinary(), ["patch-id", "--stable"], options);
 	const patches = [...walk, "-p", "--no-color", "--no-ext-diff", "--format=commit %H"];
-	const log = spawn(gitBin || "git", patches, { ...options, stdio: ["pipe", ids.stdin, "pipe"] });
+	const log = spawn(gitBinary(), patches, { ...options, stdio: ["pipe", ids.stdin, "pipe"] });
 	// The log holds the pipe's write end now; Node closes its copy, so patch-id reads to the log's end.
 	ids.stdin.destroy();
 	log.stdin.on("error", () => {}).end(input); // a log that dies early reports through its exit
@@ -519,29 +520,19 @@ function requireGit(cwd: string, args: readonly string[], input?: string): GitRe
 	}
 	return result;
 }
-let gitBin = "";
 function git(cwd: string, args: readonly string[], input?: string): GitResult {
-	const run = (bin: string) =>
-		spawnSync(bin, args, {
+	const run = () =>
+		spawnSync(gitBinary(), args, {
 			cwd: resolve(cwd),
 			encoding: "utf8",
 			maxBuffer: Number.POSITIVE_INFINITY,
 			...(input === undefined ? {} : { input }),
 		});
 	const miss = (error: Error | undefined) => !!error && "code" in error && error.code === "ENOENT";
-	let result = run(gitBin || "git");
-	// ENOENT: try the same binary once more before the absolute-path fallback below.
+	let result = run();
+	// ENOENT: try once more before reporting Git as missing.
 	if (miss(result.error)) {
-		result = run(gitBin || "git");
-	}
-	if (miss(result.error) && !gitBin) {
-		const fallback = ["/usr/bin/git", "/usr/local/bin/git", "/opt/homebrew/bin/git"].find((path) => existsSync(path));
-		if (fallback) {
-			gitBin = fallback;
-			result = run(fallback);
-		}
-	} else if (!gitBin && !result.error) {
-		gitBin = "git";
+		result = run();
 	}
 	if (result.error) {
 		throw miss(result.error) ? new Error("git is not on PATH") : result.error;
