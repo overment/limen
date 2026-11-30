@@ -25,6 +25,16 @@ import {
 import { resendQueuedPings } from "../src/integrations/webhook-queue.ts";
 import { closedFeatures, closedJobFeatures, derivePulse, isTerminal, type Pulse, SESSION_ID } from "../src/job/job.ts";
 import { openChecks } from "../src/job/open-checks.ts";
+import {
+	loadIndex,
+	type RecordDetail,
+	type RecordFacts,
+	readDetail,
+	readFacts,
+	readSubscribers,
+	recordStamp,
+	saveIndex,
+} from "../src/job/record-index.ts";
 import { noteKind } from "../src/job/view.ts";
 import {
 	CLAIM_STALE_MS,
@@ -103,6 +113,9 @@ const SWEEP_MS = 500;
 const EVENT_SWEEP_MS = 1_000;
 // Each timer tick re-checks this share of settled records, so one refresh cycle takes CACHE_REFRESH_MS without a pause.
 const REFRESH_TICKS = CACHE_REFRESH_MS / SWEEP_MS;
+// Watch events reopen a changed record; the refresh only recovers a lost event. Past 600 records its cycle grows instead
+// of its cost: 4,000 records take about 3.5 minutes.
+const REFRESH_MAX = 10;
 // Herdr drops pane metadata after its TTL; an unchanged label is re-sent well before then.
 const METADATA_TTL_MS = 180_000;
 const METADATA_REFRESH_MS = 60_000;
@@ -184,6 +197,10 @@ export default function limenWake(pi: PiApi): void {
 	const told = new Set<string>();
 	// Finished jobs whose branch this session already asked Git about; a landed one is marked `_landed`.
 	const landChecked = new Set<string>();
+	// The job-line files of each finished record read so far; a watch event naming the record drops its entry.
+	const facts = new Map<string, RecordFacts>();
+	// Facts learned since `.limen/jobs-index` was last saved.
+	let indexStale = false;
 	let refreshTicks = 0;
 	// The sorted jobs listing. An event naming a record it lacks, a top-level event, or the cache timer reads it again.
 	let listing: { readonly ids: readonly string[]; readonly known: ReadonlySet<string> } | undefined;
@@ -371,6 +388,20 @@ export default function limenWake(pi: PiApi): void {
 		}
 		settled.add(id);
 	};
+	// A lost watch event leaves a finished record's facts stale: one stat tells a changed folder; subscribers are asked again.
+	const recheckFacts = (jobs: string, id: string) => {
+		const fact = facts.get(id);
+		const job = join(jobs, id);
+		if (fact && fact.stamp !== recordStamp(job)) {
+			facts.delete(id);
+			return;
+		}
+		const subscribers = fact?.subscribers ? readSubscribers(job) : undefined;
+		if (fact && subscribers && subscribers.join("\n") !== fact.subscribers?.join("\n")) {
+			Object.assign(fact, { subscribers, mine: undefined, sealed: false });
+			indexStale = true;
+		}
+	};
 	// The oldest share of settled records is checked again; one that still owes nothing moves to the back unobserved.
 	const refreshSettled = (jobs: string) => {
 		const now = Date.now();
@@ -379,7 +410,7 @@ export default function limenWake(pi: PiApi): void {
 				reopen(id);
 			}
 		}
-		let share = Math.min(settled.size, refreshTicks * Math.ceil(settled.size / REFRESH_TICKS));
+		let share = Math.min(settled.size, refreshTicks * Math.min(REFRESH_MAX, Math.ceil(settled.size / REFRESH_TICKS)));
 		refreshTicks = 0;
 		for (const id of settled) {
 			if (share <= 0) {
@@ -387,6 +418,7 @@ export default function limenWake(pi: PiApi): void {
 			}
 			share -= 1;
 			reopen(id);
+			recheckFacts(jobs, id);
 			if (deliveryLeft(join(jobs, id), sessionId) === "nothing") {
 				settled.add(id);
 			}
@@ -436,8 +468,25 @@ export default function limenWake(pi: PiApi): void {
 		if (finishedCache && finishedCache.key === key && Date.now() < finishedCache.until) {
 			return finishedCache.jobs;
 		}
-		const found = await finishedJobs(jobs, process.env.HERDR_TAB_ID?.trim(), sessionId);
+		// Without watch events no saved fact can be trusted: every record is read, as before the facts existed.
+		if (!watcher) {
+			facts.clear();
+		}
+		const { found, learned } = await finishedJobs(
+			jobs,
+			jobIds(jobs),
+			process.env.HERDR_TAB_ID?.trim(),
+			sessionId,
+			facts,
+		);
 		finishedCache = { key, until: Date.now() + CACHE_REFRESH_MS, jobs: found };
+		indexStale ||= learned > 0;
+		// The first save asks every finished record whether it owes a wake: a second later, so the loop runs between.
+		const dir = indexStale && watcher ? limenDir : undefined;
+		if (dir) {
+			indexStale = false;
+			setTimeout(() => saveIndex(dir, facts), 1_000).unref();
+		}
 		return found;
 	};
 	const updateStatus = async (jobs: string, running: readonly string[], generation: number) => {
@@ -890,8 +939,10 @@ export default function limenWake(pi: PiApi): void {
 		const id = path.split("/")[0];
 		if (!filename) {
 			reopenAll();
+			facts.clear();
 		} else if (id) {
 			reopen(id);
+			facts.delete(id);
 		}
 		if (!(id && path.includes("/") && listing?.known.has(id))) {
 			listing = undefined;
@@ -907,6 +958,22 @@ export default function limenWake(pi: PiApi): void {
 			}
 		}
 		scheduleSweep();
+	};
+	// A job already running when this session starts: its own tab's job is subscribed, and its start is old news here.
+	const enrollRunning = (jobs: string, jobId: string) => {
+		const job = join(jobs, jobId);
+		const tab = process.env.HERDR_TAB_ID?.trim();
+		if (!routable(job)) {
+			enrollLegacyRunning(job);
+		}
+		// A job recording origin-pane is woken through Herdr at finalize; subscribing here would wake the same coordinator twice.
+		if (tab && text(join(job, "origin-tab")) === tab && !text(join(job, "origin-pane"))) {
+			subscribeSession(job, sessionId);
+		}
+		if (subscribed(job, sessionId) && text(join(job, "pid")) && !existsSync(join(job, "queued"))) {
+			claimMarker(job, "started", sessionId);
+			startedEarlier.add(jobId);
+		}
 	};
 	pi.on("session_start", (_event, context) => {
 		if (process.env.LIMEN_JOB === "1" || process.env.LIMEN_WAKE === "0") {
@@ -946,28 +1013,24 @@ export default function limenWake(pi: PiApi): void {
 		activeDeliveries.clear();
 		firstDead.clear();
 		reopenAll();
+		facts.clear();
 		refreshTicks = 0;
 		listing = undefined;
 		startedEarlier.clear();
 		ownsJobs = undefined;
 		cacheExpiresAt = 0;
 		herdr = herdrTarget();
-		const tab = process.env.HERDR_TAB_ID?.trim();
+		const saved = loadIndex(limenDir);
 		for (const jobId of readdirSync(jobs)) {
-			const job = join(jobs, jobId);
-			if (stateOf(jobs, jobId) !== "running") {
-				continue;
-			}
-			if (!routable(job)) {
-				enrollLegacyRunning(job);
-			}
-			// A job recording origin-pane is woken through Herdr at finalize; subscribing here would wake the same coordinator twice.
-			if (tab && text(join(job, "origin-tab")) === tab && !text(join(job, "origin-pane"))) {
-				subscribeSession(job, id);
-			}
-			if (subscribed(job, id) && text(join(job, "pid")) && !existsSync(join(job, "queued"))) {
-				claimMarker(job, "started", id);
-				startedEarlier.add(jobId);
+			// A finished record that did not change since a session saved it is not read; one that owes no wake starts settled.
+			const known = saved.get(jobId);
+			if (known && known.stamp === recordStamp(join(jobs, jobId))) {
+				facts.set(jobId, known);
+				if (known.sealed) {
+					settled.add(jobId);
+				}
+			} else if (stateOf(jobs, jobId) === "running") {
+				enrollRunning(jobs, jobId);
 			}
 		}
 		watcher = watch(jobs, { recursive: true }, (_event, filename) => jobsChanged(filename));
@@ -1205,59 +1268,84 @@ async function jobDisplay(
 		watched: running.filter(({ watching }) => watching).length,
 	};
 }
-/** Finished jobs this coordinator still answers for: terminal, spawned from its tab or watched by its session, not landed, and not closed. */
-async function finishedJobs(jobs: string, tab: string | undefined, session: string): Promise<FinishedJob[]> {
+/**
+ * Finished jobs this coordinator still answers for: terminal, spawned from its tab or watched by its session, not landed,
+ * and not closed. `facts` keeps what each finished record said. `learned` counts what the saved index lacks: finished
+ * records, subscribers and job-line details read, and branches found landed.
+ */
+async function finishedJobs(
+	jobs: string,
+	ids: readonly string[],
+	tab: string | undefined,
+	session: string,
+	facts: Map<string, RecordFacts>,
+): Promise<{ readonly found: FinishedJob[]; readonly learned: number }> {
 	const root = dirname(dirname(jobs));
 	// `limen close` and this line share one rule: a job leaves once every feature it names is done, dropped or archived.
 	const closed = closedFeatures(root);
-	const candidates: Array<
-		FinishedJob & { readonly branch: string; readonly repo: string; readonly landable: boolean }
-	> = [];
-	for (const id of readdirSync(jobs).sort()) {
+	const candidates: Array<{ readonly id: string; readonly fact: RecordFacts; readonly detail: RecordDetail }> = [];
+	let learned = 0;
+	for (const id of ids) {
 		const job = join(jobs, id);
-		const state = text(join(job, "state"));
-		if (!isTerminal(state) || existsSync(join(job, "group"))) {
+		let fact = facts.get(id);
+		// A job not yet finished is live work and is read each time; a finished one again only after it changes.
+		if (!fact || !isTerminal(fact.state)) {
+			fact = readFacts(job);
+			facts.set(id, fact);
+			learned += isTerminal(fact.state) ? 1 : 0;
+		}
+		if (!isTerminal(fact.state) || fact.group || fact.landed) {
 			continue;
 		}
-		if (!(tab && text(join(job, "origin-tab")) === tab) && !subscribed(job, session)) {
+		if (fact.mine === undefined) {
+			learned += fact.subscribers ? 0 : 1;
+			fact.subscribers ??= readSubscribers(job);
+			fact.mine = Boolean(tab && fact.tab === tab) || fact.subscribers.includes(session);
+		}
+		if (!fact.mine) {
 			continue;
 		}
-		const label = text(join(job, "label")) || id;
-		if (closedJobFeatures(label, id, closed).length > 0) {
-			continue;
+		if (!fact.detail) {
+			fact.detail = readDetail(job, id);
+			learned += 1;
 		}
-		const finishedAt = Date.parse(text(join(job, "finished-at"))) || 0;
-		candidates.push({
-			id,
-			label,
-			state,
-			finishedAt,
-			branch: text(join(job, "branch")),
-			repo: text(join(job, "repo")),
-			landable: text(join(job, "commits")) !== "",
-		});
+		if (closedJobFeatures(fact.detail.label, id, closed).length === 0) {
+			candidates.push({ id, fact, detail: fact.detail });
+		}
 	}
-	// Only a job with commits can land. Without commits it stays until its feature closes or `limen prune` retires the record.
-	const landed = new Set<string>();
+	learned += await markLineLanded(root, candidates);
+	const found = candidates.flatMap(({ id, fact, detail: { label, finishedAt } }) =>
+		fact.landed ? [] : [{ id, label, state: fact.state, finishedAt }],
+	);
+	return { found, learned };
+}
+/**
+ * Marks the line's jobs whose branch landed; returns how many. Only a job with commits can land. Without commits it stays
+ * until its feature closes or `limen prune` retires the record.
+ */
+async function markLineLanded(
+	root: string,
+	candidates: ReadonlyArray<{ readonly fact: RecordFacts; readonly detail: RecordDetail }>,
+): Promise<number> {
+	let landed = 0;
 	for (const [repo, group] of Map.groupBy(
-		candidates.filter(({ landable, branch }) => landable && branch),
-		({ repo }) => repo,
+		candidates.filter(({ detail }) => detail.landable && detail.branch),
+		({ detail }) => detail.repo,
 	)) {
 		try {
 			const unlanded = await unlandedBranches(
 				repo ? join(root, repo) : root,
-				group.map(({ branch }) => branch),
+				group.map(({ detail }) => detail.branch),
 			);
-			for (const job of group) {
-				if (!unlanded.has(job.branch)) {
-					landed.add(job.id);
-				}
+			for (const { fact } of group.filter(({ detail }) => !unlanded.has(detail.branch))) {
+				fact.landed = true;
+				landed += 1;
 			}
 		} catch {
 			// Git state unknown: the job stays visible rather than silently dropped.
 		}
 	}
-	return candidates.filter(({ id }) => !landed.has(id));
+	return landed;
 }
 /**
  * A finished job whose branch already landed owes no wake to any session: it gets the delivered slot `_landed`. Git is

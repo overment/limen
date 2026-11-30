@@ -39,6 +39,26 @@ export function deliveryLeft(job: string, session: string): "nothing" | "open" |
 	}
 	return own ? "open" : "fallback";
 }
+/** Whether `deliveryLeft` is "nothing" for every session: each subscriber heard the job, and any other session counts that. */
+export function owesNone(job: string): boolean {
+	if (!isTerminal(text(join(job, "state")))) {
+		return false;
+	}
+	if (existsSync(join(job, "group")) || !routable(job) || existsSync(join(job, "notify", "delivered", "_landed"))) {
+		return true;
+	}
+	const delivered = deliveredSlots(job);
+	if (delivered.includes("_fallback") || completionStopped(job)) {
+		return true;
+	}
+	let subscribers: string[] = [];
+	try {
+		subscribers = readdirSync(join(job, "notify", "subscribers"));
+	} catch {
+		// No subscriber folder: no session subscribed.
+	}
+	return completionSlots(delivered).length > 0 && subscribers.every((session) => delivered.includes(session));
+}
 // Used-up attempts, or a claim kept blocked for a human, stop automatic completion delivery in every session.
 export function completionStopped(job: string, claims = completionSlots(claimSlots(job))): boolean {
 	return (

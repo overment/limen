@@ -2,12 +2,12 @@
 // Claim age comes from file mtimes (set here with utimes, never by waiting). A live listener's heartbeat keeps an
 // aged claim (F042, 7e43d23); a dead owner's claim is recovered; two unsuccessful attempts stop retries (a14640f).
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, utimesSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { claimDelivery, recordUnconfirmed, recoverClaims, refreshClaim } from "../src/job/wake-delivery.ts";
+import { claimDelivery, owesNone, recordUnconfirmed, recoverClaims, refreshClaim } from "../src/job/wake-delivery.ts";
 
 const SLOT = "coord";
 
@@ -87,4 +87,13 @@ test("after two unsuccessful attempts the claim stays blocked for a human and no
 			assert.deepEqual(events, ["a released", "b released", "b blocked"]);
 		}
 	}
+});
+
+test("a finished job owes no session once each subscriber heard it; a new subscriber is owed its wake", async (t) => {
+	const { dir } = await job(t);
+	["subscribers/coord", "delivered/coord"].map((path) => mkdirSync(join(dir, "notify", path), { recursive: true }));
+	["notify/ready", "state"].map((file) => writeFileSync(join(dir, file), "done\n"));
+	const heard = owesNone(dir);
+	mkdirSync(join(dir, "notify", "subscribers", "later"));
+	assert.deepEqual([heard, owesNone(dir)], [true, false]);
 });
