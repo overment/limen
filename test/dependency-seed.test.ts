@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { restoreSeed, saveSeed, seedFor } from "../host/dependency-seed.ts";
+import { limenFoldersOf } from "../host/limen-home.ts";
+import { sandboxChoiceOf } from "../host/sandbox-choice.ts";
+import { fakeGitHubOfThisFile } from "./fake-github-of-this-file.ts";
+import { pushCommit, repositoryWith } from "./project-repository.ts";
+import { reviewWorld } from "./review-world.ts";
+import { TEST_THAT_STARTS_PROCESSES } from "./session.ts";
+import { tempFolderOfATest } from "./temp-folder.ts";
+import { ALPHA } from "./watch-world.ts";
+
+const files = { "project.lock": "one", ".gitignore": "vendor/\n" };
+const paths = { inputs: ["project.lock", "optional.config"], output: "vendor" };
+const library = (root: string) => join(root, paths.output, "library");
+const api = await fakeGitHubOfThisFile();
+const noDeadline = () => undefined;
+
+function capture(machine: Parameters<typeof sandboxChoiceOf>[1]) {
+	const { data } = limenFoldersOf({ home: machine.home, environment: machine.environment ?? {} });
+	const sandbox = sandboxChoiceOf({}, machine);
+	const seed = seedFor(data, ALPHA, sandbox);
+	assert.ok(seed);
+	const source = realpathSync(repositoryWith(files).folder);
+	mkdirSync(join(source, paths.output));
+	writeFileSync(library(source), "original");
+	saveSeed(seed, source, paths);
+	return { source, seed, sandbox, data };
+}
+
+for (const warm of [true, false]) {
+	test(`both roles start privately, matching key: ${warm}`, TEST_THAT_STARTS_PROCESSES, async () => {
+		const review = reviewWorld(api, "Fake reviewer: approve");
+		const { world } = review;
+		Object.assign(world.parts, { home: realpathSync(world.parts.home) });
+		Object.assign(world.parts.environment, { LIMEN_RUNS_DIR: join(realpathSync(join(world.runsRoot, "..")), "runs") });
+		const { source } = capture(world.parts);
+		pushCommit(review.bare, warm ? files : { ...files, "project.lock": "two" });
+		review.stopWhen(review.endedOrAsked);
+		try {
+			assert.equal(await world.watch(), 0, world.lines.join("\n"));
+			assert.equal(review.issue()?.state, "closed");
+			const builder = world.folderOf("alpha-7-builder-1");
+			const reviewer = world.folderOf("alpha-7-reviewer-2");
+			for (const job of [builder, reviewer]) {
+				const status = readFileSync(join(job.record, "dependency-copy"), "utf8").trim();
+				assert.equal(status, warm ? "restored" : "changed");
+				assert.equal(existsSync(library(job.code)), warm);
+			}
+			if (warm) {
+				writeFileSync(library(builder.code), "builder");
+				assert.equal(readFileSync(library(reviewer.code), "utf8"), "original");
+				assert.equal(readFileSync(library(source), "utf8"), "original");
+			}
+		} finally {
+			review.stopTheEngines();
+		}
+	});
+}
+
+test("a changed profile, added input, occupied destination or damaged copy never replaces checkout files", () => {
+	const home = realpathSync(tempFolderOfATest("seed-"));
+	const { seed, sandbox, data } = capture({ home, platform: "darwin" });
+	const code = realpathSync(repositoryWith(files).folder);
+	const changed = seedFor(data, ALPHA, { ...sandbox, commandVariables: { LANG: "C" } });
+	assert.ok(changed);
+	assert.equal(restoreSeed(changed, code, noDeadline), "changed");
+	assert.notEqual(seedFor(data, "other/alpha", sandbox)?.slot, seed.slot);
+	assert.equal(seedFor(data, ALPHA, { ...sandbox, name: "none" }), undefined);
+	const extra = realpathSync(repositoryWith({ ...files, "optional.config": "extra" }).folder);
+	assert.equal(restoreSeed(seed, extra, noDeadline), "changed");
+	const occupied = realpathSync(repositoryWith(files).folder);
+	symlinkSync(code, join(occupied, paths.output));
+	assert.throws(() => restoreSeed(seed, occupied, noDeadline));
+	const expired = () => {
+		throw Error("deadline");
+	};
+	assert.throws(() => restoreSeed(seed, code, expired), /deadline/);
+	assert.equal(existsSync(join(code, paths.output)), false);
+	writeFileSync(join(seed.slot, "content", "library"), "other");
+	assert.throws(() => restoreSeed(seed, code, noDeadline));
+	assert.equal(existsSync(join(code, paths.output)), false);
+});

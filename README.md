@@ -1,126 +1,115 @@
-<p align="left">
-  <a href="https://mega.dev">
-    <img src="docs/assets/mega-logo-badge.svg" alt="MEGA.dev" width="220" height="60">
-  </a>
-</p>
+![Limen](docs/limen-cover.jpg)
 
 # Limen
 
-> **[Explore the full workflow → Towards Autonomous Product Development](https://mega.dev/autonomous-product-development)**
->
-> This MEGA Drop explains the workflow behind Limen. It includes a live video walkthrough with Pi, Herdr, and Grok Bot. [MEGA.dev](https://mega.dev) shares practical articles, repos, and tools for work with AI.
+**Turn a GitHub issue into a pull request on your own machines. Choose when it needs an independent review.**
 
-You describe a task to an agent in Pi or Herdr.
-The agent uses Limen to plan work, start workers, and request review.
-Jobs run in separate Git worktrees and keep their task, branch, log, state, and session.
-You review the results and approve merges.
+I like writing code with an agent. I don't always want to stay in the conversation until the work is done. So I built Limen. I can write an issue on my laptop, let a Mac at home pick it up, and read the review on my phone.
 
-Experimental software. Commands, prompts, and project files can change.
+> **Limen is my personal setup.** I didn't design it to work out of the box on other machines. I'm sharing it for inspiration. Read the code, adapt it to your workflow or borrow the pieces you find useful. I use Grok Bot to send tasks from my phone or laptop. You can give [this prompt](docs/chat.md) to your own chat or voice assistant.
 
-## Requirements
+[Run your first task](docs/getting-started.md) · [How I work with Limen](docs/working-with-limen.md) · [Under the hood](docs/how-it-works.md)
 
-- macOS or Linux, with Node.js 24 or later and Git.
-- [Pi](https://pi.dev), installed and authenticated. Limen starts jobs on Pi only. The package route is `pi-claude/claude-opus-5-5` at reasoning `high`; it needs the `pi-claude-bridge` Pi package and a Claude Code login.
-- Herdr is optional for interactive job tabs.
-- A Devin account is optional, for jobs that run as Devin cloud sessions (`--engine devin`).
+**[Use Limen from your usual chat →](docs/chat.md)** Give your assistant this prompt once. Ask “What needs me?”, “Draft a task for this bug” or “Send it to Limen.” The assistant can draft without GitHub access. It checks the project’s rules before dispatch.
 
-See the [setup guide](docs/setup.md) for engine and Herdr configuration.
+## What runs where
 
-## Start
+I use [Home Lab](https://github.com/overment/homelab), Limen's companion project, to set up and manage my Mac workers and their tools with nix-darwin. Limen turns GitHub issues into PRs on those machines. You can also run Limen on a single Mac or Linux machine without Home Lab.
 
-Install Limen once:
+1. **Before GitHub**, I talk through what I want with Grok Bot by voice or chat and [track outcomes and priorities in Linear](docs/how-it-works.md#what-if-my-team-plans-in-linear). This step is optional: Limen reads tasks only from GitHub.
+2. **On GitHub**, I write a self-contained issue describing the outcome, how to check it and what to leave alone. I add a label like `run:desk`. If two machines see it, only one can claim the issue.
+3. **On that machine**, [Pi](https://pi.dev/) works in a sandbox. The builder edits files, runs checks and commits locally. The host holds the GitHub credentials, pushes the branch and opens the PR.
+4. **When review is due**, a fresh session checks the exact PR commit. On a second pass it starts with the blockers and what changed. Even `review: always` allows [shortcuts](docs/reference.md#labels-and-stops). For my first task I choose [manual merge](docs/reference.md#rule-of-a-repository), add `review` and leave `fast` off.
 
-```bash
-git clone https://github.com/overment/limen.git
-cd limen
-npm install
-npm link
+My two laptops and two desktop Macs don't share a checkout. The issue, branch and PR are enough to follow the work from another device. I check open PRs and use [`limen doctor --inbox`](docs/reference.md#see-what-needs-a-decision) to find `needs-owner` questions. Reading the inbox changes nothing on GitHub. Posting a comment on a held issue can start another run.
+
+## What does a fresh agent know?
+
+A reviewer starts without the builder’s chat. Both get the project’s rules from the code repository at the base commit. The GitHub issue says what to change this time. A handoff can tell the reviewer what the builder tried, but the reviewer still checks the result.
+
+Suppose a game and its renderer share research on how players notice movement. The game also has its own design notes. With [optional knowledge sources](docs/knowledge.md), the game can request both libraries and the renderer just the research. The operator approves the exact versions for each project on each machine. A run can start with one short page and search the rest when needed, without opening either source repository.
+
+[See what reaches the first turn and what stays on demand →](docs/how-it-works.md#what-reaches-the-first-turn)
+
+## Install and setup
+
+> **1.0 alpha** · Already use Limen? [Check the migration notes](MIGRATION.md) **before installing or updating**. Keep version 0.1 separate. For an existing 1.0 installation, check the launcher and entry point first.
+
+**[Start with one machine and a disposable private repository →](docs/getting-started.md)**
+
+You'll need macOS or Linux, Node 24+, Git, GitHub CLI and Pi with a working model. Linux also needs bubblewrap. You pay your model provider directly if you use a paid model.
+
+Only connect **private repositories where you trust everyone who can supply work**. A run label can turn someone else's issue into a task. [Keep public reports separate](docs/limitations.md#reports-and-tasks).
+
+Your coding agent can run the commands and edit the configuration. Here's where you step in:
+
+1. **Check the tools and install Limen.** You sign in to GitHub CLI and to your model provider in Pi. Your agent can check the tools, clone Limen and run the installer.
+2. **Create and install [both GitHub Apps](docs/github-apps.md).** Open the links from `limen apps create` in your browser. Create the builder and reviewer Apps, then install both on just the private test repository.
+3. **Connect the repository.** Your agent runs `limen repo add`. You review and merge the setup PR. In `~/.config/limen/config.json`, your agent sets the model and points `runsFolder` outside `$HOME`, then verifies the setup with `limen doctor --repo <repo> --engine --json`.
+4. **Try one issue.** With `limen watch` running in the foreground, open a test issue and add `review`, then your run label (`run:desk` in the guide). Check the PR and its review. Stop the idle watch before enabling the optional login service below.
+
+**[Initialize project knowledge →](docs/initialize.md)** Before the first real task, paste this prompt into a conversation with your agent in the target project. It asks about your users, trade-offs, tech stack, tools and coding style, then proposes a small change for you to review. You can use it again on an existing project.
+
+[Machine configuration, field by field](docs/reference.md#configuration-of-a-machine) · [Setup steps 1–4](docs/reference.md#install-and-setup) · [Troubleshooting](docs/reference.md#troubleshooting)
+
+<details>
+<summary>Step 5 · Optional login service for macOS or Linux</summary>
+
+**5. Start the watch at login (optional).** First verify a foreground run, wait for publication and stop the idle watch. The service starts `~/.local/bin/limen watch` and writes to `~/.local/share/limen/watch.log`.
+
+```sh
+cd ~/.local/share/limen/app
+fill() {
+	node -e '
+const template = process.argv[1];
+const entities = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
+const asXml = (value) => value.replace(/[&<>]/g, (sign) => entities[sign]);
+const written = template.endsWith(".plist") ? asXml : (value) => value;
+const text = require("node:fs").readFileSync(template, "utf8");
+process.stdout.write(text.replace(/@(HOME|PATH)@/g, (_, name) => written(process.env[name])));
+' "$1"
+}
 ```
 
-In your project’s Git repository, run:
+`fill` inserts your current `$HOME` and `$PATH` and escapes XML entities for the plist. In the same shell, run only the block for your platform.
 
-```bash
-cd /path/to/your-project
-limen init
+On macOS:
+
+```sh
+mkdir -p ~/Library/LaunchAgents
+fill templates/service/limen.watch.plist > ~/Library/LaunchAgents/limen.watch.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/limen.watch.plist
 ```
 
-Open Pi (`pi`) in that directory, or start an agent tab in Herdr.
-Before you ask for code, define these project files:
+On Linux:
 
-- `spec/vision.md`: what the project should do, who it serves, and its scope.
-- `.agents/limen/styleguide.md`: code structure, conventions, and required checks.
-
-You can ask the agent to help:
-
-> Help me define the project vision and code styleguide before we start work.
-
-`limen init` preserves existing specs. The repository must have at least one commit before a worker starts.
-
-Planning is committed to Git by default. To keep planning private, run `limen planning private`. Planning files then stay in the canonical project root, and jobs read them through absolute paths. Limen does not copy them into worktrees. `limen planning` shows the current setting. `limen planning committed` restores the default for new jobs.
-
-To update Limen, pull the package clone and use `/reload` in the agent session. A coordinator session that runs older code than the clone holds hears it once, in one line beside its next wake.
-All projects on that computer use the same installed package.
-
-## Work
-
-1. Tell the agent the result you need, such as “Add email sign-in.”
-2. The agent records a ticket, starts jobs, and requests review.
-3. Inspect the result and approve the merge.
-
-The specs describe the work. `spec/build.md` records its state.
-A completed job does not prove that a feature is finished or that its branch is ready to merge.
-
-Workers approve tools automatically and have the same access as your account.
-A Git worktree is not a security sandbox. Read the [security notes](SECURITY.md).
-
-## Picture
-
-After `limen init`, ask the agent:
-
-> Create a Picture map from the code and specs, and open it in my browser.
-
-See the [Picture guide](docs/picture.md) for navigation and updates.
-
-## Project reminders
-
-A project can name rules that every job must follow. Write them in `.agents/limen/reminders.md` and commit the file:
-
-```markdown
-- Every database migration has a down step.
-- The staging database resets each night.
+```sh
+mkdir -p ~/.config/systemd/user
+fill templates/service/limen-watch.service > ~/.config/systemd/user/limen-watch.service
+systemctl --user enable --now limen-watch.service
+sudo loginctl enable-linger $(id -un)
 ```
 
-Limen adds the file to the first prompt of every job, also a continued one, and asks the agent to follow each binding reminder. When the file is absent or empty, the prompt names no reminders. Limen reads the file in the project root, so an edit applies to the next job. Devin jobs run no Limen hooks and get no reminders.
+The launcher holds the absolute Node path. If that path changes, [replace the launcher with the service stopped](MIGRATION.md#change-the-node-path). The installer never overwrites a launcher.
 
-From 2026-10-22 to 2026-11-19, each job also kept a task note (`note.md` in its job folder), and Limen compared the claims of the final message with the shell calls of the session. Both are removed. A job that calls `finish` ends `done` on that call, and the coordinator reads the job's last message.
+</details>
 
-## Complaint log
+## Update
 
-Each Limen agent can record what it dislikes about the system it worked in: Limen, the project, the tools, the docs, or the workflow. Limen asks each agent once. The agent decides. When it has no real complaint, it writes nothing.
+Read [version and update limits](docs/limitations.md#versions-and-updates) before using [the updater](docs/reference.md#update). Don't update the local exercise copy. Update each machine before enabling a new repository rule that older versions can't read.
 
-- **The step.** A job gets the step in its first prompt, once per job. A coordinator gets it at the end of the run that handles the end of its last running job, once per such run. A coordinator session ends by an owner action (`/quit`, Ctrl+D, a closed pane, `/new`), and Pi gives no model turn after that action. So the end of the delegated work is the last time a coordinator acts by itself. A coordinator that starts no job gets no step.
-- **The command.** `limen complain "<one plain sentence: what is bad and why>"` appends one line for each sentence to `spec/complain.md` in the plant root. A job in a worktree writes to the plant root too. A new file starts with the line `# Complaints`.
-- **The line.** `- 2026-11-15 19:31 Europe/Warsaw · session <id> · #limen #<project> · <sentence>`. The time is the local time of the seat, with its zone. The session id is `PI_SESSION_ID`, which the bash tool of Pi gives to each command. The project is the name of the plant root folder, the same name that the finish webhook sends as `plant`.
-- **Safe for parallel writers.** Limen never rewrites a line. One call adds all its lines in one append, so lines from two agents never mix. Two first writers make one title line.
+## Explore
 
-Limen does not commit `spec/complain.md`. The owner reads it and decides what to do.
+| I want to… | Read |
+| :--- | :--- |
+| Tell whether a change helped | [Compare two builds](docs/working-with-limen.md#did-the-change-help) |
+| Plan in Linear and deliver through GitHub | [What reaches Limen](docs/how-it-works.md#what-if-my-team-plans-in-linear) · [One outcome, two repositories](docs/working-with-limen.md#one-outcome-two-repositories) |
+| Leave work running away from my laptop | [Linux VPS](docs/deployment/vps.md) · [Multiple machines](docs/deployment/fleet.md) |
+| Set up a machine or troubleshoot a run | [Daily commands](docs/reference.md#daily-commands) · [Labels and stops](docs/reference.md#labels-and-stops) · [Operator reference](docs/reference.md) |
+| Understand what I'm trusting | [Limitations](docs/limitations.md) · [Design principles](spec/vision.md) |
 
-## Questions for the owner
+## About this project
 
-A decision that waits on the owner goes in one list, not in an agent's last message. `limen ask "question" [--ticket FNNN]` records it: as the ticket's `needs-adam` ask, or as one line in the plant's `spec/asks.md`. `limen asks` lists every open question of every plant on the seat, oldest first, the same words once. `limen answer <id> "answer"` records the answer beside the question and sends one line to the asking coordinator when it still runs. Details: [Questions for the owner](docs/commands.md#questions-for-the-owner).
+I build Limen with my agents for my own work. The guides describe my setup. If you run it, expect to adapt it to your machines and projects. There's no hosted service or support plan.
 
-## Documentation
-
-| Topic | Guide |
-| --- | --- |
-| Setup, models, skills, and project files | [Setup](docs/setup.md) |
-| Jobs, reviews, continuation, and recovery | [Jobs](docs/jobs.md) |
-| CLI commands and options | [Command reference](docs/commands.md) |
-| Code structure, features, and journeys | [Picture](docs/picture.md) |
-| Several teams on one feature | [Team groups](docs/groups.md) |
-| Remote jobs and GitHub requests | [Remote seats](docs/remote.md) |
-| Job and coordinator event webhooks | [Finish webhooks](docs/finish-webhooks.md) |
-| Pane status and job status | [Herdr status](docs/herdr-status.md) |
-| Optional Linear mirror | [Linear](templates/linear.md) |
-
-See [Contributing](CONTRIBUTING.md) for development and checks.
+I welcome [bug reports](CONTRIBUTING.md) and read them separately from agent tasks. I'm not accepting outside contributions or pull requests. Please [report security issues privately](SECURITY.md).

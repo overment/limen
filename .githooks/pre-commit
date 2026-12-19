@@ -1,0 +1,3 @@
+#!/bin/sh
+unset $(git rev-parse --local-env-vars)
+exec npm run --silent check

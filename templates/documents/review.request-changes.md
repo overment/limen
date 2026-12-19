@@ -1,0 +1,3 @@
+{{summary}}
+
+Commit: {{run.commit}}

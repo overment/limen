@@ -1,33 +1,24 @@
 # Vision
 
-## Product principles
+## Principles
 
-- One human; many focused Pi sessions; one coordinator conversation.
-- Durable intent, job state, prompts, and decisions in ordinary files and Git.
-- One short job; one isolated worktree; one explicit repository boundary.
-- Fresh review before trust, bought where a mistake is expensive rather than charged on every commit. Each round is a fresh spend and the loop has a ceiling.
-- Evidence before claims of completion. A job ends itself and says so; silence, a clean exit, and an open tab are not proof.
-- Harness mechanisms inform and preserve judgment; no hidden workflow gate.
-- Judgment travels as prose. Wanted behavior comes from the shop manual, the register, the vision, and the styleguide riding the prompt and being recalled at the moment of use; new machinery only where prose cannot reach.
-- Reversible local operations; small dependency-free implementation; inspectable recovery.
-- The test folder `test/` holds at most 3,500 lines. Only Adam changes this number.
-- Notifications reach subscribed coordinators without creating unsolicited ownership.
-- Every reply is read cold by an owner whose clock stopped at their last message: an identifier travels with its meaning, and the reply is as big as the question.
-- Herdr is the visible layout for jobs when it is running; job files and Git remain the source of truth. Each role keeps its own space and the coordinator's holds only the human conversation. A closed tab can be reopened. A tab is not the job.
-- One seat owns the job cabinet; a laptop is a window. Closing the lid must not kill work.
-- The board is the Git branch you checked out. `limen init` writes empty furniture; it is not the cabinet.
-- Outside systems mirror; they never own. Linear reflects feature state only when the operator asks for it. GitHub is a doorbell: mention or label may start a job, merge stays human, and auto-claiming every PR is unsolicited ownership.
+1. **The truth is on GitHub and in Git.** An issue is the task. A pull request is the landing. A merged pull request is the only "done". No session, pane or local file holds a fact that another machine needs.
+2. **Model first.** A part exists only when a model cannot do the thing from inside its own session. Five things need a harness: to outlive a session, to notice an event while not running, to see other sessions, to review with a fresh context, and to share one machine.
+3. **Judgment is prose. Mechanism is code.** Use models where understanding context, ambiguity, relevance, or the reader produces the value. Use code to supply verified facts, tools, and the narrowest boundary that prevents an unacceptable failure: permissions, identity, authorization, allowed side effects, idempotency, exact protocol fields, and verified machine state. Do not replace judgment with a brittle formatter, heuristic, or template merely because it is easy to test. A better model should produce a better result without rewriting code. Prose never grants authority or triggers unintended actions; a required machine envelope does not dictate the writing inside it.
+4. **Structure before rules.** A sandbox, a token that cannot write, and a protected main branch prevent what a prompt can only ask for.
+5. **The prompt is fixed.** Code builds it once for each run, and nothing changes it during the run. The first message of a run holds the whole task. A live builder run may also get a note: a new comment of a person on its issue, or a new title or body of the issue. A note is a copy of text that stays on GitHub, and the builder decides what it means.
+6. **A heartbeat, and no message that can be lost.** The loop reads GitHub on each tick and decides from what it reads. The tick is the heartbeat: `limen watch` reads GitHub each 15 seconds while a tick has activity, then each 30 and each 60 seconds after ticks that have none, and it also wakes at once when the engine of a local run exits (`host/watch-wake.ts`). An input that arrives while a run works stays on GitHub. A note to a live builder run is a copy of it, so no note can lose it: an input that the run did not get starts the next run when that run ended, and so does an input that a run got before it died or was stopped.
+7. **A run is short, and a machine keeps nothing that is the truth.** A dead run starts again from the issue and the branch.
+8. **Reuse.** Git, `gh`, Pi and GitHub do most of the work. Limen has no runtime dependency.
 
-## Current direction
+## Budgets
 
-- Reliable completion is paid for: job files beat the footer and a missed wake, hosted jobs end themselves, a failed turn is visible on the next cue, spawn returns the ID in seconds and hands the job to a supervisor that owns it, and the reaper tells a live owner from a lost one.
-- The remote seat exists. Walkthrough: [docs/vps.md](../docs/vps.md).
-- After the seat is boring: an opt-in GitHub doorbell that spawns on that seat and comments back evidence.
+Proposed. Only the owner changes a budget. `test/structure.test.ts` holds the code to them.
 
-## Research, quality, and picture
-
-Three shapes that stand beside slice, repair, survey, finish, and review. Each is an ordinary Pi session with its own preamble and its own space. None of them merges, and none of them edits the board. They differ in who starts them: the human asks for research, the loop schedules quality, and the coordinator decides when a picture is worth drawing.
-
-- **Research.** The human asks for it; the coordinator never opens one on its own, because a fan-out across models is spend nobody authorized. Then a question gets several answers at once: parallel sessions on deliberately different models, each in its own worktree and space, and one judge session that reads them all and writes the input the spec needs. The judge names where the answers diverged rather than averaging them; one opinion is not research. A report carries the verdict, the tradeoff that decides it, and the source that proves it — a named repository at a named revision, or current documentation the session actually read, never recalled API. Reaching the open web and cloning a dependency to read it is the one capability these sessions need and workers do not have. Research produces a ticket, a decision, or a paragraph of this file; it never produces a merge.
-- **Quality.** A phase over a stretch of landed work, not a gate on one merge, judged against this vision and the styleguide: how the code is organized, what is dead and can go, and where two files claim authority over the same decision. It reports and proposes; every deletion still lands as an ordinary reviewed slice. Its bar is subtraction and unification — a rewrite is out of scope, and a feature that no longer serves the intent is a drop candidate, not a refactor.
-- **Picture.** The coordinator starts it after work lands, detached, so nothing waits on it — and only when the change moves the shape a reader carries in their head. A routine slice earns nothing; an unearned diagram is noise the owner has to read past. The deliverable is a picture the owner takes in at one sitting: how the system fits together and which places each feature and journey crosses. It is a local file, not in Git and not a live feature list; the board owns feature state. Text-first Markdown, so a person can read and correct it. It reads the code, the board, and the feature folders, and never invents state. It is held to the human register — nothing bare, nothing that needs the thread to make sense.
+| Thing | Limit |
+|---|---|
+| One source file of `extension/`, `github/`, `host/`, `loop/`, `apps/`, `bin/`, `cli/` or `machine/` | 400 lines |
+| The fixed prompt of a run: the text that Limen writes | 15 KB |
+| The fixed prompt of a run: the text of the project, its `AGENTS.md` and the files that its rule file lists | 128 KB (set by the owner on 2026-12-05) |
+| Commands | 5 |
+| Roles | 2 |

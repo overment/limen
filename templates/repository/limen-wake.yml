@@ -1,0 +1,35 @@
+name: limen-wake
+
+on:
+  issues:
+    types: [labeled]
+  pull_request_target:
+    types: [closed]
+
+jobs:
+  wake:
+    if: >-
+      github.event.repository.visibility == 'private' && github.event.repository.private == true
+      && ((github.event_name == 'issues' && github.event.action == 'labeled'
+      && github.event.label.name == 'needs-owner')
+      || (github.event_name == 'pull_request_target' && github.event.pull_request.merged == true
+      && startsWith(github.event.pull_request.head.ref, 'run/')
+      && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: limen-wake
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github
+      - run: node .github/limen-wake.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          LIMEN_WAKE_URL: ${{ secrets.LIMEN_WAKE_URL }}
+          LIMEN_WAKE_AUTH: ${{ secrets.LIMEN_WAKE_AUTH }}

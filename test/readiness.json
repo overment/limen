@@ -1,0 +1,75 @@
+{
+	"fixture": 1,
+	"target": {
+		"repository": "private-project",
+		"trust": "private-team",
+		"machine": "private-machine",
+		"assessment": "this-read",
+		"tree": "40a3a9cd174c154a355bef3145c036125060283a443902f0fb17b534091b985c"
+	},
+	"defaultBranch": {
+		"state": "present",
+		"text": "{\"schema\":1,\"capabilities\":[{\"name\":\"render\",\"required\":true,\"inputs\":[\"private.lock\"]}]}"
+	},
+	"grants": {
+		"render": {
+			"repository": "private-project",
+			"trust": "private-team",
+			"revision": "v1",
+			"use": true,
+			"provision": false,
+			"recipe": "private-recipe",
+			"product": "dependencies",
+			"profile": {
+				"os": "linux",
+				"arch": "arm64",
+				"toolchain": "press-4.1",
+				"runtimeAbi": "ink-5",
+				"sandbox": "private-box"
+			},
+			"needs": ["program", "offline-release", "project-dependency", "isolated-display"]
+		}
+	},
+	"observations": {
+		"render": {
+			"source": "job",
+			"target": {
+				"repository": "private-project",
+				"trust": "private-team",
+				"machine": "private-machine",
+				"assessment": "this-read",
+				"tree": "40a3a9cd174c154a355bef3145c036125060283a443902f0fb17b534091b985c"
+			},
+			"revision": "v1",
+			"workspace": {
+				"profile": {
+					"os": "linux",
+					"arch": "arm64",
+					"toolchain": "press-4.1",
+					"runtimeAbi": "ink-5",
+					"sandbox": "private-box"
+				},
+				"tree": "40a3a9cd174c154a355bef3145c036125060283a443902f0fb17b534091b985c",
+				"recipe": "private-recipe",
+				"coverage": "complete",
+				"files": [
+					{
+						"path": "private.lock",
+						"kind": "regular",
+						"sha256": "715dc8493c36579a5b116995100f635e3572fdf8703e708ef1a08d943b36774e"
+					}
+				],
+				"snapshot": {
+					"state": "verified",
+					"key": "3d440929780cd4d6570c38bc182ef37b613c19db151c94702c1131dc9fbec0b6"
+				}
+			},
+			"checks": {
+				"program": "executed",
+				"offline-release": "activated-offline",
+				"project-dependency": "resolved-locally",
+				"isolated-display": "opened-isolated"
+			}
+		}
+	}
+}

@@ -1,9 +1,3 @@
 node_modules/
-coverage/
 .DS_Store
-/.limen/
-/tmp/evidence/
-/Users/
-
-# operator-local Linear mirror config (per-project, never shared)
-spec/linear.md*
+run/

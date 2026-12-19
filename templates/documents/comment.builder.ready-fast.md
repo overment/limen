@@ -1,0 +1,1 @@
+Pull request {{pull-request.link}} is {{pull-request.state}} for this issue. The run ended **{{run.outcome}}**: Limen merges without review if checks pass and rules allow. [Builder handoff]({{pull-request.handoff}})

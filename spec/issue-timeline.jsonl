@@ -1,0 +1,9 @@
+{"kind":"admitted","repositoryId":810001,"issue":42,"at":1893578220000,"interval":1}
+{"kind":"infra.wait","repositoryId":810001,"issue":42,"at":1893578280000,"interval":1}
+{"kind":"infra.clear","repositoryId":810001,"issue":42,"at":1893578340000,"interval":1}
+{"kind":"preparing","repositoryId":810001,"issue":42,"at":1893578580000,"interval":1}
+{"kind":"prepared","repositoryId":810001,"issue":42,"at":1893578640000,"interval":1}
+{"kind":"closure","repositoryId":810001,"issue":42,"role":"builder","attempt":1,"readback":"sampled"}
+{"kind":"attempt","repositoryId":810001,"issue":42,"role":"builder","attempt":1,"traceId":"98cf40146a783320818e4030ff912e8d"}
+{"kind":"closure","repositoryId":810001,"issue":42,"role":"builder","attempt":2,"readback":"sampled"}
+{"kind":"closure","repositoryId":810001,"issue":63,"role":"builder","attempt":1,"readback":"unknown"}

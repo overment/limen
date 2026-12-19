@@ -1,0 +1,33 @@
+#!/bin/sh
+set -eu
+here=$(cd -- "$(dirname -- "$0")" && pwd -P)
+needs=$(sed -n 's/^[[:space:]]*"node":[[:space:]]*"\(.*\)".*/\1/p' "$here/package.json")
+compare='var r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).engines.node;
+var m=/^>=\s*v?(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(r.trim()),h=process.versions.node.split(".").map(Number);
+if(!m){process.exit(2)}
+var l=[+m[1],+(m[2]||0),+(m[3]||0)];
+for(var i=0;i<3;i++){if(h[i]!==l[i]){process.exit(h[i]<l[i]?1:0)}}'
+
+missing() {
+	echo "Limen needs Node $needs. $1" >&2
+	echo "Get it in one of two ways:" >&2
+	echo "  - the installer from https://nodejs.org" >&2
+	echo "  - a version manager, for example nvm: https://github.com/nvm-sh/nvm" >&2
+	echo "Then open a new terminal and run $here/install again." >&2
+	exit 1
+}
+
+node=$(command -v node || true)
+if [ -z "$node" ]; then
+	missing "No program named node is on PATH."
+fi
+verdict=0
+"$node" -e "$compare" "$here/package.json" || verdict=$?
+if [ "$verdict" -eq 1 ]; then
+	missing "The node on PATH, $node, is version $("$node" --version)."
+fi
+if [ "$verdict" -ne 0 ]; then
+	echo "$here/package.json names no Node version in engines.node that this script can read." >&2
+	exit 1
+fi
+exec "$node" --disable-warning=ExperimentalWarning "$here/bin/install.ts"

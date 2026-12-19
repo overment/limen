@@ -1,0 +1,15 @@
+[Unit]
+Description=limen watch, the loop of Limen
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart="@HOME@/.local/bin/limen" "watch"
+WorkingDirectory=@HOME@/.local/share/limen/app
+Environment="PATH=@PATH@"
+StandardOutput=append:@HOME@/.local/share/limen/watch.log
+StandardError=append:@HOME@/.local/share/limen/watch.log
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

@@ -3,27 +3,55 @@ name: check
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - README.md
+      - "spec/**"
   pull_request:
+    paths-ignore:
+      - README.md
+      - "spec/**"
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: Also run on macOS
+        type: boolean
+        default: true
+
+concurrency:
+  group: check-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  check:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+  linux:
+    name: check (ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-        with:
-          # Stale-overlay detection reads template history; a shallow clone has none.
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run check
-        env:
-          # The GitHub poller refuses a key or state dir below a world-writable directory; Linux /tmp is one.
-          TMPDIR: ${{ runner.temp }}
+      - name: The Linux sandbox of a run
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Types, lint and tests that need no model
+        run: npm run check
+
+  macos:
+    name: check (macos)
+    if: github.event_name == 'workflow_dispatch' && inputs.macos
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Types, lint and tests that need no model
+        run: npm run check

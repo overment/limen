@@ -18,5 +18,15 @@
 		"skipLibCheck": true,
 		"types": ["node"]
 	},
-	"include": ["src/**/*.ts", "hook/**/*.ts", "test/**/*.ts"]
+	"include": [
+		"extension/**/*.ts",
+		"github/**/*.ts",
+		"host/**/*.ts",
+		"loop/**/*.ts",
+		"apps/**/*.ts",
+		"bin/**/*.ts",
+		"cli/**/*.ts",
+		"machine/**/*.ts",
+		"test/**/*.ts"
+	]
 }

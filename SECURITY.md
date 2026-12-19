@@ -1,13 +1,9 @@
 # Security
 
-This tool is process/worktree isolation, not a hostile-code sandbox.
+Please don't disclose a suspected vulnerability in an issue, pull request or discussion. If **Security → Report a vulnerability** is available on GitHub, you can use that channel.
 
-`limen spawn` launches `pi --approve` as the calling user. Limen starts no OMP process: it refuses `--engine omp` and `LIMEN_ENGINE=omp`. A worker can run the same commands you can, read the same environment, and write wherever you can write. Review candidate diffs before merging. Do not point `limen` at an untrusted repository if that would expose credentials. Pi keeps its auth store in `~/.pi`; a `pi-claude` model signs in through Claude Code.
+Include the version, platform, boundary you expected to hold, what you observed and a minimal reproduction with dummy data. Don't send credentials, real repository contents, private host details, complete logs or run records. Only test on systems and repositories you control.
 
-Windows is unsupported. PID and process-group signals are POSIX-only.
+If a credential may have escaped, restrict access and revoke it at the issuer first. Removing it from a file isn't enough. Check the associated GitHub installations, activity and affected machines. Preserve relevant evidence privately.
 
-On Linux, escaped-descendant containment does not signal at all: identity verification is macOS-only, and unverified processes are never signaled. Group-level TERM/KILL is the real boundary there. A cleanup note records what could not be confirmed.
-
-## Reporting
-
-Email [adam@overment.com](mailto:adam@overment.com) or open a private GitHub security advisory on this repository. Please do not file a public issue for an exploitable bug in spawn, stop, or the wake extension until there is a fix.
+I maintain this project for my own work. There is no guaranteed response time or supported release window. Read the [trust boundaries](docs/limitations.md) before giving a machine access.

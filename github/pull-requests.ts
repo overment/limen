@@ -1,0 +1,160 @@
+import type { Exec } from "../host/exec.ts";
+import { type Fields, fieldsOf, labelNamesOf, loginOf, numberIn, readObject, readPages, textIn } from "./api-json.ts";
+import { branchName, sameName } from "./names.ts";
+
+export type ListedPullRequest = {
+	readonly number: number;
+	readonly head: string;
+	readonly branch: string;
+	readonly fromThisRepository: boolean;
+	readonly toTheDefaultBranch: boolean;
+	readonly author: string;
+	readonly labels: readonly string[];
+	readonly change: string;
+};
+type PullRequestNow = {
+	readonly open: boolean;
+	readonly merged: boolean;
+	readonly head: string;
+	readonly mergeState: string;
+	readonly base: string | undefined;
+};
+
+const PULL_REQUESTS_ON_ONE_PAGE = 100;
+const FILES_ON_ONE_PAGE = 100;
+const STATE_BEFORE_GITHUB_COMPUTED_IT = "unknown";
+
+const partOf = (fields: Fields, name: string, what: string) => fieldsOf(fields[name], `the ${name} of ${what}`);
+
+function listedPullRequestOf(value: unknown, repository: string) {
+	const what = "a pull request of the list";
+	const fields = fieldsOf(value, what);
+	const head = partOf(fields, "head", what);
+	const base = partOf(fields, "base", what);
+	const headRepository = head.repo === null ? undefined : partOf(head, "repo", what);
+	const target = partOf(base, "repo", what);
+	const defaultBranch = textIn(target, "default_branch", what);
+	const labels = labelNamesOf(fields);
+	const sha = textIn(head, "sha", what);
+	const baseBranch = textIn(base, "ref", what);
+	const number = numberIn(fields, "number", what);
+	const state = textIn(fields, "state", what);
+	if (!Number.isSafeInteger(number) || number <= 0 || (state !== "open" && state !== "closed")) {
+		throw new Error(`invalid number or state of ${what}`);
+	}
+	return {
+		number,
+		state,
+		base: baseBranch,
+		target: textIn(target, "full_name", what),
+		head: sha,
+		branch: textIn(head, "ref", what),
+		fromThisRepository: headRepository !== undefined && sameName(textIn(headRepository, "full_name", what), repository),
+		toTheDefaultBranch: baseBranch === defaultBranch,
+		author: loginOf(fields.user, `the user of ${what}`),
+		labels,
+		change: JSON.stringify([sha, textIn(fields, "updated_at", what), [...labels].sort()]),
+	};
+}
+
+type RunOfAnIssue = { readonly issue: number; readonly writer: string };
+
+export const isThePullRequestOfTheRun = (listed: ListedPullRequest, { issue, writer }: RunOfAnIssue) =>
+	listed.branch === branchName(issue) &&
+	listed.fromThisRepository &&
+	listed.toTheDefaultBranch &&
+	sameName(listed.author, writer);
+
+type Publication = RunOfAnIssue & { readonly branch: string; readonly base: string };
+
+export function pullRequestsOfTheRun(gh: Exec, repository: string, run: Publication) {
+	if (run.branch !== branchName(run.issue)) {
+		throw new Error(`the branch does not match issue #${run.issue}`);
+	}
+	const owner = repository.split("/")[0] ?? "";
+	const path = `repos/${repository}/pulls?state=all&per_page=${PULL_REQUESTS_ON_ONE_PAGE}&head=${owner}:${run.branch}`;
+	const listed = readPages(gh, path, "the pull requests of a branch").map((value) =>
+		listedPullRequestOf(value, repository),
+	);
+	const closed = listed.filter((pull) => pull.state === "closed").map((pull) => pull.number);
+	const open = listed.filter((pull) => pull.state === "open");
+	if (open.length === 0) {
+		return { closed };
+	}
+	const matches = open.filter(
+		(pull) => isThePullRequestOfTheRun(pull, run) && sameName(pull.target, repository) && pull.base === run.base,
+	);
+	const [pull] = matches;
+	if (!pull) {
+		const numbers = open.map((each) => `#${each.number}`).join(", ");
+		throw new Error(`pull request ${numbers} does not match the expected author, source branch or default base`);
+	}
+	if (matches.length > 1) {
+		throw new Error(`found ${matches.length} open pull requests for the run branch`);
+	}
+	const conflict = listed.some(
+		(each) =>
+			(each !== pull && each.number === pull.number) ||
+			(each.fromThisRepository && each.branch === pull.branch && each.head !== pull.head),
+	);
+	return { closed, openPullRequest: pull.number, listedHead: pull.head, conflict };
+}
+
+export function checkDefaultBase(gh: Exec, repository: string, base: string): void {
+	const fields = readObject(gh, `repos/${repository}`, repository);
+	if (
+		!sameName(textIn(fields, "full_name", repository), repository) ||
+		textIn(fields, "default_branch", repository) !== base
+	) {
+		throw new Error("cannot confirm the expected repository and default branch");
+	}
+}
+
+export function readPullRequest(gh: Exec, repository: string, number: number): PullRequestNow {
+	const what = `the pull request #${number}`;
+	const fields = readObject(gh, `repos/${repository}/pulls/${number}`, what);
+	const computed = fields.mergeable !== null && typeof fields.mergeable_state === "string";
+	const base = fields.base;
+	return {
+		base: base && typeof base === "object" && "sha" in base && typeof base.sha === "string" ? base.sha : undefined,
+		open: fields.state === "open",
+		merged: fields.merged === true,
+		head: textIn(partOf(fields, "head", what), "sha", what),
+		mergeState: computed ? textIn(fields, "mergeable_state", what) : STATE_BEFORE_GITHUB_COMPUTED_IT,
+	};
+}
+
+export function readBranchTip(gh: Exec, repository: string, branch: string): string {
+	const what = `the branch ${branch}`;
+	const ref = readObject(gh, `repos/${repository}/git/ref/heads/${branch}`, what);
+	const target = partOf(ref, "object", what);
+	if (ref.ref !== `refs/heads/${branch}` || target.type !== "commit") {
+		throw new Error(`GitHub did not return the commit of ${what}.`);
+	}
+	return textIn(target, "sha", what);
+}
+
+export type ChangedPaths = {
+	readonly paths: readonly string[];
+	readonly atBase: ReadonlyMap<string, string>;
+};
+
+export function changedPathsOf(gh: Exec, repository: string, number: number, base: string | undefined): ChangedPaths {
+	const files = readPages(gh, `repos/${repository}/pulls/${number}/files?per_page=${FILES_ON_ONE_PAGE}`, "the files");
+	const paths: string[] = [];
+	const atBase = new Map<string, string>();
+	for (const file of files) {
+		const { filename, previous_filename: previous, status } = fieldsOf(file, "a file of a pull request");
+		if (typeof filename === "string") {
+			paths.push(filename);
+			if (status === "removed") {
+				atBase.set(filename, base ?? "");
+			}
+		}
+		if (typeof previous === "string") {
+			paths.push(previous);
+			atBase.set(previous, base ?? "");
+		}
+	}
+	return { paths, atBase };
+}
