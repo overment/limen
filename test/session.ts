@@ -13,6 +13,7 @@ type RecordingPi = {
 	readonly pi: Pi;
 	readonly on: Partial<Events>;
 	readonly tools: Map<string, Tool>;
+	readonly entries: { readonly type: string; readonly data: object }[];
 	shutdowns: number;
 	processEnds: number;
 };
@@ -43,6 +44,7 @@ function piThatRecordsCalls(): RecordingPi {
 	const recording: RecordingPi = {
 		on: {},
 		tools: new Map(),
+		entries: [],
 		shutdowns: 0,
 		processEnds: 0,
 		pi: {
@@ -51,6 +53,9 @@ function piThatRecordsCalls(): RecordingPi {
 			},
 			on: (event, handler) => {
 				recording.on[event] = handler;
+			},
+			appendEntry: (type, data) => {
+				recording.entries.push({ type, data });
 			},
 		},
 	};

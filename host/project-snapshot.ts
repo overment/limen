@@ -184,7 +184,7 @@ function proofOf({ poll }: ReturnType<typeof observations>, proof: PollEvidence)
 	}
 	return {
 		parents: new Map(proof.parents),
-		titles: new Map(proof.titles),
+		ownerTitles: new Map(proof.ownerTitles),
 		repeated: new Set(proof.repeated),
 		unverifiedPulls: new Set(proof.unverifiedPulls),
 		agreed,
@@ -206,6 +206,7 @@ function capture(input: Input, scope: PictureScope, read: GitRead) {
 	const verified = proofOf(data, proof);
 	const evidence = {
 		defaultHead: undefined,
+		titlesFor: proof.titlesFor,
 		...verified,
 		localHeadsAgree: (branch: string, head: string) => verified.agreed.get(branch) === head,
 	};

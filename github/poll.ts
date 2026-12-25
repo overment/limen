@@ -1,8 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
-import { type Exec, succeeded } from "../host/exec.ts";
-import { type Fields, fieldsOf, listOf, numberIn, parseJson, textIn } from "./api-json.ts";
+import type { Exec } from "../host/exec.ts";
+import { type Fields, fieldsOf, graphqlResponse, listOf, numberIn, textIn } from "./api-json.ts";
+import { BLOCKED_BY, type BlockingIssue, blockedByOf, PART_WITH_THE_LINKS } from "./blocked-by.ts";
 import { sameName } from "./names.ts";
-import { REPOSITORY_FIELDS, TITLE_FIELDS, titlesForRun } from "./nearby-titles.ts";
+import { type NearbyTitles, nearbyTitles, REPOSITORY_FIELDS, TITLE_FIELDS } from "./nearby-titles.ts";
+import { observedParents, observeIdentity } from "./observed-parents.ts";
 import type { ListedPullRequest } from "./pull-requests.ts";
 
 export const ISSUES_ON_ONE_PAGE = 100;
@@ -20,7 +22,7 @@ export const POLL_QUERY = `query($owner: String!, $name: String!, $issues: Boole
     issues(states: OPEN, first: ${ISSUES_ON_ONE_PAGE}, after: $issuesAfter, ${OLDEST_FIRST}) @include(if: $issues) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        id parent { id }
+        id parent { id } ${BLOCKED_BY}
         number updatedAt comments { totalCount } labels(first: ${ISSUE_LABELS_IN_THE_POLL}) { nodes { name } }
         ${TITLE_FIELDS}
       }
@@ -104,11 +106,7 @@ function branchTipOf(node: Fields): string | undefined {
 	return typeof oid === "string" && oid.length > 0 ? oid : undefined;
 }
 
-function polledPullRequestOf(
-	value: unknown,
-	repository: string,
-	defaultBranch: string | undefined,
-): ObservedPullRequest {
+function polledPullRequestOf(value: unknown, repository: string, base: string | undefined): ObservedPullRequest {
 	const node = fieldsOf(value, A_POLLED_PULL_REQUEST);
 	const head = textIn(node, "headRefOid", A_POLLED_PULL_REQUEST);
 	const labels = labelsOf(node);
@@ -123,7 +121,7 @@ function polledPullRequestOf(
 		fromThisRepository:
 			headRepository !== undefined &&
 			sameName(textIn(headRepository, "nameWithOwner", A_POLLED_PULL_REQUEST), repository),
-		toTheDefaultBranch: textIn(node, "baseRefName", A_POLLED_PULL_REQUEST) === defaultBranch,
+		toTheDefaultBranch: textIn(node, "baseRefName", A_POLLED_PULL_REQUEST) === base,
 		author: authorOf(node),
 		labels,
 		updatedAt,
@@ -137,11 +135,11 @@ export type ListedIssue = {
 	readonly labels: readonly string[];
 	readonly change: string;
 	readonly updatedAt: string;
+	readonly blockedBy: readonly BlockingIssue[];
 };
-export type PollEvidence = {
+export type PollEvidence = NearbyTitles & {
 	readonly parents: ReadonlyMap<number, number>;
 	readonly defaultHead: string | undefined;
-	readonly titles: ReadonlyMap<number, string>;
 	readonly repeated: ReadonlySet<number>;
 	readonly unverifiedPulls: ReadonlySet<number>;
 	readonly localHeadsAgree: (branch: string, head: string) => boolean;
@@ -166,13 +164,19 @@ const fieldsAt = (fields: Fields, name: string) => fieldsOf(fields[name], `the f
 const namesOfTheLabels = (node: Fields) =>
 	listOf(fieldsAt(node, "labels").nodes, WHAT).map((label) => textIn(fieldsOf(label, WHAT), "name", WHAT));
 
-function listedIssueOf(value: unknown): ListedIssue {
+function listedIssueOf(value: unknown, repository: string): ListedIssue {
 	const node = fieldsOf(value, `an issue of ${WHAT}`);
 	const labels = namesOfTheLabels(node);
 	const updatedAt = textIn(node, "updatedAt", WHAT);
 	const comments = numberIn(fieldsAt(node, "comments"), "totalCount", WHAT);
 	const change = changeMarkOf({ updatedAt, comments, labels });
-	return { number: numberIn(node, "number", WHAT), labels, change, updatedAt };
+	return {
+		number: numberIn(node, "number", WHAT),
+		labels,
+		change,
+		updatedAt,
+		blockedBy: blockedByOf(node, repository),
+	};
 }
 
 function nextPageOf(connection: Fields): PageToRead {
@@ -195,8 +199,7 @@ function incomplete(connection: Fields | undefined) {
 }
 
 function readOnePage(gh: Exec, repository: string, pages: PagesToRead): OnePage {
-	const answer = succeeded(gh({ argv: pollArgv(repository, pages) }), WHAT);
-	const response = fieldsOf(parseJson(answer, WHAT), WHAT);
+	const response = graphqlResponse(gh({ argv: pollArgv(repository, pages) }), WHAT, PART_WITH_THE_LINKS);
 	const data = fieldsAt(response, "data");
 	const partial = response.errors !== undefined && !(Array.isArray(response.errors) && response.errors.length === 0);
 	return {
@@ -264,38 +267,6 @@ function defaultHeadOf({ repository }: Observation) {
 		: undefined;
 }
 
-function nodeId(value: unknown) {
-	if (
-		value &&
-		typeof value === "object" &&
-		"id" in value &&
-		typeof value.id === "string" &&
-		/^\S{1,128}$/.test(value.id)
-	) {
-		return value.id;
-	}
-	return undefined;
-}
-
-function observeIdentity(numbers: Map<string, number | undefined>, node: Fields, number: number) {
-	const id = nodeId(node);
-	if (id) {
-		numbers.set(id, numbers.has(id) || !Number.isSafeInteger(number) || number <= 0 ? undefined : number);
-	}
-}
-
-function observedParents(issues: ReadonlyMap<number, Fields>, numbers: ReadonlyMap<string, number | undefined>) {
-	const parents = new Map<number, number>();
-	for (const [number, issue] of issues) {
-		const id = nodeId(issue);
-		const parent = numbers.get(nodeId(issue.parent) ?? "");
-		if (id && numbers.get(id) === number && parent && parent !== number && issues.has(parent)) {
-			parents.set(number, parent);
-		}
-	}
-	return parents;
-}
-
 function evidenceForRun(
 	gh: Exec | undefined,
 	pages: readonly Observation[],
@@ -339,13 +310,14 @@ function evidenceForRun(
 	if (current !== undefined) {
 		candidates.delete(current);
 	}
-	const titles = consistent ? titlesForRun(gh, first, candidates) : new Map<number, string>();
+	const titles = nearbyTitles(gh, consistent ? first : {}, candidates);
 	const heads = new Set(pages.map(defaultHeadOf));
 	const defaultHead = heads.size === 1 ? heads.values().next().value : undefined;
-	return { titles, parents, repeated, unverifiedPulls, localHeadsAgree, defaultHead };
+	return { ...titles, parents, repeated, unverifiedPulls, localHeadsAgree, defaultHead };
 }
 
-export function pollRepository(gh: Exec, repository: string, check?: (page: Observation) => void): Poll {
+type CheckPage = (page: Observation) => void;
+export function pollRepository(gh: Exec, repository: string, check?: CheckPage, target?: string): Poll {
 	const issues: ListedIssue[] = [];
 	const pullRequests: ObservedPullRequest[] = [];
 	let repositoryId: number | undefined;
@@ -368,10 +340,12 @@ export function pollRepository(gh: Exec, repository: string, check?: (page: Obse
 		const observation = { ...page, issues: issuesOfThePage, pulls: pullsOfThePage };
 		check?.(observation);
 		observations.push(observation);
-		const defaultBranch = defaultBranchOf(page.repository);
-		issues.push(...listOf(issuesOfThePage?.nodes ?? [], WHAT).map(listedIssueOf));
+		const production = defaultBranchOf(page.repository);
+		const invalid = target && (!production || sameName(target, production));
+		const base = invalid ? undefined : (target ?? production);
+		issues.push(...listOf(issuesOfThePage?.nodes ?? [], WHAT).map((node) => listedIssueOf(node, repository)));
 		pullRequests.push(
-			...listOf(pullsOfThePage?.nodes ?? [], WHAT).map((node) => polledPullRequestOf(node, repository, defaultBranch)),
+			...listOf(pullsOfThePage?.nodes ?? [], WHAT).map((node) => polledPullRequestOf(node, repository, base)),
 		);
 		pages = {
 			issues: issuesOfThePage && nextPageOf(issuesOfThePage),
@@ -380,7 +354,7 @@ export function pollRepository(gh: Exec, repository: string, check?: (page: Obse
 	}
 	const uniqueIssues = [...new Map(issues.map((issue) => [issue.number, issue])).values()];
 	const evidence = (name: string, base: string, current?: number) => {
-		if (repositoryId === undefined || !sameName(name, repository)) {
+		if (target || repositoryId === undefined || !sameName(name, repository)) {
 			return undefined;
 		}
 		const first = scopeOf(observations, name, base);

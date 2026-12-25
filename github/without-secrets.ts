@@ -11,9 +11,12 @@ const TOKENS_WITH_A_KNOWN_START: readonly RegExp[] = [
 	/\bxox[abeprs]-[A-Za-z0-9-]{10,}/g,
 	/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
 ];
-const VALUE_AFTER_THE_WORD_OF_A_LOGIN = /\b(Bearer|Basic|token)(\s+)[A-Za-z0-9._~+/=-]{16,}/gi;
-const VALUE_AFTER_THE_NAME_OF_A_SECRET =
-	/((?:api[_-]?key|token|secret|password|passwd|authorization|credential)[A-Za-z0-9_-]*["']?\s*[:=]\s*["']?)[^\s"',;&]{8,}/gi;
+const VALUE_AFTER_THE_WORD_OF_A_LOGIN = /\b(Bearer|Basic|token(?!\s+==))(\s+)[A-Za-z0-9._~+/=-]{16,}/gi;
+const NAME_OF_A_SECRET = /(?:api[_-]?key|token|secret|password|passwd|authorization|credential)[A-Za-z0-9_-]*/;
+const VALUE_AFTER_THE_NAME_OF_A_SECRET = new RegExp(
+	String.raw`(${NAME_OF_A_SECRET.source}["']?\s*(?::(?!:)|=(?!=))\s*["']?)[^\s"',;&]{8,}`,
+	"gi",
+);
 const PASSWORD_IN_A_URL = /(:\/\/[^\s/:@]+:)[^\s/@]+@/g;
 const LINE_OF_A_PRIVATE_KEY =
 	/^.*-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----.*$|(?![\s\S]))/gm;

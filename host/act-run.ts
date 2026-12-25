@@ -75,10 +75,19 @@ export function endTheProcessesAndPushTheCommits(tick: TickState, local: LocalRu
 	return said([engine, left, commitsThatArePushed(tick, local)]);
 }
 
+function finishLocal(local: LocalRunHere, now: number, tick?: TickState) {
+	const left = endWhatTheRunLeft(local.folder.root, local.facts.run);
+	markOver(local.folder.record, now);
+	const written = tick && endThatIsWritten(tick, local.facts.run);
+	if (tick && local.hasResult && written && !left && tick.read.lock?.data.run !== local.facts.run) {
+		tick.host.finish?.(local, written.mark, now);
+	}
+	return { left, written };
+}
+
 function fenceTheRunThatLostItsLock(tick: TickState, local: LocalRunHere): string {
 	const engine = engineThatIsEnded(local);
-	const left = endWhatTheRunLeft(local.folder.root, local.facts.run);
-	markOver(local.folder.record, tick.host.now());
+	const { left } = finishLocal(local, tick.host.now());
 	const over = `the local run is over with no push and no write to GitHub, and its folder stays in ${local.folder.root}`;
 	return said([engine, left, over]);
 }
@@ -89,8 +98,7 @@ export function endTheLocalRunWithNoPush(
 	mostWaitMs = MOST_WAIT_FOR_AN_ENGINE_TO_END_AFTER_SIGTERM_MS,
 ): string {
 	const engine = engineThatIsAskedToEndAndThenEnded(local.facts.pid, mostWaitMs);
-	const left = endWhatTheRunLeft(local.folder.root, local.facts.run);
-	markOver(local.folder.record, now);
+	const { left } = finishLocal(local, now);
 	const over = `the local run is over with no push, and its folder stays in ${local.folder.root}`;
 	return said([engine, over, left]);
 }
@@ -111,11 +119,10 @@ export function cleanLocal(tick: TickState, action: ActionOf<"clean-local">): st
 	if (!local) {
 		return `clean-local ${action.run}: no local run here`;
 	}
-	const left = endWhatTheRunLeft(local.folder.root, action.run);
-	markOver(local.folder.record, tick.host.now());
-	const over = `cleaned ${action.run}: the local run is over, and its folder stays in ${local.folder.root}`;
+	const { left, written } = finishLocal(local, tick.host.now(), tick);
+	const over = `cleaned ${action.run}: the local run is over, record in ${local.folder.record}`;
 	const recover =
-		local.hasResult && !endThatIsWritten(tick, action.run)
+		local.hasResult && !written
 			? "no matching lock here or end mark on the issue; preserve the handoff and checkout for the owner before retention expires"
 			: "";
 	return over + said([recover, left]);

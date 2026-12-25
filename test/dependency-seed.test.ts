@@ -38,21 +38,30 @@ for (const warm of [true, false]) {
 		Object.assign(world.parts.environment, { LIMEN_RUNS_DIR: join(realpathSync(join(world.runsRoot, "..")), "runs") });
 		const { source } = capture(world.parts);
 		pushCommit(review.bare, warm ? files : { ...files, "project.lock": "two" });
+		const jobs = [world.folderOf("alpha-7-builder-1"), world.folderOf("alpha-7-reviewer-2")];
+		let checked = 0;
+		world.afterEachTick.push(() => {
+			const job = jobs[checked];
+			if (!job || !existsSync(join(job.record, "dependency-copy"))) {
+				return;
+			}
+			assert.equal(existsSync(library(job.code)), warm);
+			if (warm) {
+				assert.equal(readFileSync(library(job.code), "utf8"), "original");
+				writeFileSync(library(job.code), "private edit");
+				assert.equal(readFileSync(library(source), "utf8"), "original");
+			}
+			checked++;
+		});
 		review.stopWhen(review.endedOrAsked);
 		try {
 			assert.equal(await world.watch(), 0, world.lines.join("\n"));
 			assert.equal(review.issue()?.state, "closed");
-			const builder = world.folderOf("alpha-7-builder-1");
-			const reviewer = world.folderOf("alpha-7-reviewer-2");
-			for (const job of [builder, reviewer]) {
+			assert.equal(checked, jobs.length);
+			for (const job of jobs) {
 				const status = readFileSync(join(job.record, "dependency-copy"), "utf8").trim();
 				assert.equal(status, warm ? "restored" : "changed");
-				assert.equal(existsSync(library(job.code)), warm);
-			}
-			if (warm) {
-				writeFileSync(library(builder.code), "builder");
-				assert.equal(readFileSync(library(reviewer.code), "utf8"), "original");
-				assert.equal(readFileSync(library(source), "utf8"), "original");
+				assert.equal(existsSync(job.work), false, world.lines.join("\n"));
 			}
 		} finally {
 			review.stopTheEngines();

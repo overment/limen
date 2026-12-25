@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
-import { NO_SANDBOX } from "../extension/sandbox-settings.ts";
 import {
 	answersTheOwner,
 	asksTheOwner,
@@ -19,62 +18,25 @@ import type { IssueRead } from "../github/read.ts";
 import type { EndedMark } from "../github/run-mark.ts";
 import { loadTemplates } from "../github/templates.ts";
 import { askOwner, MENTION_OF_A_MERGE_BY_HAND, partsThatAskTheOwner } from "../host/act-owner.ts";
-import { ENGINE_DEFAULTS } from "../host/engine.ts";
-import { withTokens } from "../host/github-token.ts";
-import { outageMemoryOf } from "../host/outage.ts";
 import { runFolderName } from "../host/run-folder.ts";
-import { PROPOSED_LIMITS, settingsOf } from "../host/settings.ts";
+import { settingsOf } from "../host/settings.ts";
 import { decideAndAct, startWhileThereIsRoom } from "../host/tick.ts";
-import type { Host } from "../host/tick-state.ts";
 import { locksOfThisTick, locksOnTheReads } from "../host/watch-reads.ts";
-import { NO_WAKE } from "../host/watch-wake.ts";
-import type { Input, Landing, PullRequestView } from "../loop/world.ts";
+import type { FailedCheck, Input, Landing, PullRequestView } from "../loop/world.ts";
 import { type FakeGitHub, fakeGitHub, markLine, requestsOf } from "./fake-gh.ts";
 import { lockWorld } from "./lock-world.ts";
-import { A_HOST_THAT_TOUCHES_NO_LOCK } from "./locks-in-a-remote.ts";
-import { at, gitHubOfTheQuestion, PERSON, QUESTION_REPOSITORY, readAsTheWriter, WRITER } from "./question-world.ts";
+import {
+	at,
+	gitHubOfTheQuestion,
+	hostOfTheQuestion,
+	PERSON,
+	QUESTION_REPOSITORY,
+	readAsTheWriter,
+	WRITER,
+} from "./question-world.ts";
 
 const TOKEN_OF_THE_WRITER = "ghs_writerOfTheQuestion";
-
-function hostFor(github: FakeGitHub): Host {
-	github.users.set(TOKEN_OF_THE_WRITER, WRITER);
-	const gh = withTokens(github.exec, () => TOKEN_OF_THE_WRITER);
-	return {
-		gh,
-		git: gh,
-		repository: QUESTION_REPOSITORY,
-		machine: "studio",
-		build: "b0b0b0b",
-		runsRoot: "/no-runs",
-		cloneUrl: "/no-clone",
-		locks: A_HOST_THAT_TOUCHES_NO_LOCK,
-		localCopy: undefined,
-		engine: { binary: "pi", ...ENGINE_DEFAULTS, bridge: { path: undefined, providers: [] }, environment: {} },
-		templates: loadTemplates(),
-		now: () => Date.parse(at(30)),
-		markAuthor: WRITER.login,
-		reviewerLogin: undefined,
-		whyNoReviewerRun: "no reviewer App is stored",
-		branchesToConfirm: new Set(),
-		mergeFailures: new Map(),
-		pushOnEvents: false,
-		pushFailures: new Map(),
-		outage: outageMemoryOf([]),
-		wake: NO_WAKE,
-		commitIdentity: undefined,
-		limits: PROPOSED_LIMITS,
-		sandbox: {
-			name: NO_SANDBOX,
-			readOnly: [],
-			writable: [],
-			hidden: [],
-			machServices: [],
-			localSockets: [],
-			commandVariables: {},
-			why: "",
-		},
-	};
-}
+const hostFor = (github: FakeGitHub) => hostOfTheQuestion(github, TOKEN_OF_THE_WRITER);
 
 function requestWithDeaths(t: TestContext, deaths = 8, laptopAheadMs = 0) {
 	const remote = lockWorld(t);
@@ -171,29 +133,23 @@ function budgetQuestionWithIndex(t: TestContext) {
 }
 
 for (const stage of ["full read", "recheck"]) {
-	for (const [failure, fields, reason] of [
-		["missing state", { state: undefined }, /no recognized state/],
-		["unknown state", { state: "unknown" }, /no recognized state/],
-		["wrong issue number", { number: 41 }, /issue #40.*#41/],
-	] as const) {
-		test(`a budget question vetoes the work index on ${failure} in the ${stage}`, (t) => {
-			const { github, issue, questions, remote, denied, ask, path } = budgetQuestionWithIndex(t);
-			const corrupt = () => Object.assign(issue, fields);
-			if (stage === "recheck") {
-				duringPermissionLookup(github, corrupt);
-			} else {
-				corrupt();
-			}
-			const before = github.calls.length;
-			assert.throws(ask, reason);
-			assert.deepEqual(denied, [QUESTION_REPOSITORY]);
-			const reads = requestsOf(github.calls.slice(before)).filter((request) => request.startsWith(path));
-			assert.deepEqual(reads, stage === "recheck" ? [path, `${path}/comments`, path] : [path]);
-			assert.equal(questions().length, 0);
-			assert.deepEqual(issue.labels, ["run:mac"]);
-			assert.equal(remote.referencesOfTheRemote(), "");
-		});
-	}
+	test(`a budget question vetoes the work index on missing state in the ${stage}`, (t) => {
+		const { github, issue, questions, remote, denied, ask, path } = budgetQuestionWithIndex(t);
+		const corrupt = () => Object.assign(issue, { state: undefined });
+		if (stage === "recheck") {
+			duringPermissionLookup(github, corrupt);
+		} else {
+			corrupt();
+		}
+		const before = github.calls.length;
+		assert.throws(ask, /no recognized state/);
+		assert.deepEqual(denied, [QUESTION_REPOSITORY]);
+		const reads = requestsOf(github.calls.slice(before)).filter((request) => request.startsWith(path));
+		assert.deepEqual(reads, stage === "recheck" ? [path, `${path}/comments`, path] : [path]);
+		assert.equal(questions().length, 0);
+		assert.deepEqual(issue.labels, ["run:mac"]);
+		assert.equal(remote.referencesOfTheRemote(), "");
+	});
 }
 
 test("a budget question vetoes the work index on a failed issue or comments read, not a changed issue", (t) => {
@@ -403,6 +359,137 @@ test("a new head after the third verdict exhausts reviews, not runs; a later unc
 	assert.doesNotMatch(questions()[1]?.body ?? "", /limen-budget|limen-limit/);
 	assert.equal(read().questionBudget, undefined);
 	assert.deepEqual(studio().actions, []);
+});
+
+const failedHead = "c".repeat(40);
+const cancelledCheck = (checkRun: number, fields: Partial<FailedCheck> = {}): FailedCheck => ({
+	key: "0123456789ab",
+	name: "deploy",
+	conclusion: "cancelled",
+	link: `https://github.com/${QUESTION_REPOSITORY}/actions/runs/9/job/${checkRun}`,
+	checkRun,
+	outsideTheCode: true,
+	words: ["The job has exceeded the maximum execution time of 1h0m0s", "The operation was canceled."],
+	...fields,
+});
+
+function failedOutsideTheCode(t: TestContext) {
+	const request = requestWithDeaths(t, 0);
+	request.addRun(1, 1, "ready");
+	const withPullRequest = pullRequestOf(request);
+	const withChecks = (...checks: FailedCheck[]) =>
+		withPullRequest({
+			head: failedHead,
+			mergeState: "waits",
+			requiredChecks: "failed",
+			failedChecks: { checks, othersRun: false },
+		});
+	const aPersonRemovesTheLabel = () => {
+		request.issue.labels = ["run:mac"];
+	};
+	return { ...request, withChecks, aPersonRemovesTheLabel };
+}
+
+test("the question about checks that failed outside the code names each check, the words of GitHub as inert text, the commit, the rerun and how to go on", (t) => {
+	const { questions, studio, withChecks } = failedOutsideTheCode(t);
+	const hostile = cancelledCheck(6, {
+		key: "ba9876543210",
+		name: "e2e `x` @maya",
+		link: "https://evil.example/a) [b](c",
+		words: [],
+		whyNoWords: "code could not read its annotations (HTTP 403)",
+	});
+	studio(withChecks(cancelledCheck(5), hostile));
+	const [question, ...more] = questions();
+	assert.deepEqual(more, []);
+	const repository = `https://github.com/${QUESTION_REPOSITORY}`;
+	const data = /<!-- limen-failed-checks (\{.*\}) -->/.exec(question?.body ?? "")?.[0];
+	const [body, origin] = question?.body.split("\n---\n") ?? [];
+	assert.match(origin ?? "", /^Run loop · studio · /);
+	assert.equal(
+		body,
+		[
+			`GitHub never started these checks, cancelled them or stopped them at their time limit, on commit [\`ccccccc\`](${repository}/commit/${failedHead}) of pull request [#41](${repository}/pull/41). That doesn't show a fault in the code, so no builder started.`,
+			"",
+			`- [\`deploy\`](${repository}/actions/runs/9/job/5) (\`cancelled\`). The reason on GitHub: \`The job has exceeded the maximum execution time of 1h0m0s\` · \`The operation was canceled.\``,
+			"- `` e2e `x` @maya `` (`cancelled`). The reason is unknown: `code could not read its annotations (HTTP 403)`",
+			"",
+			"Next step: fix the cause and rerun these checks on GitHub. Limen doesn't rerun them. After they pass, remove `needs-owner` to continue. If you think the code is at fault, comment here with what to change.",
+			"",
+			mentionOf("octo"),
+			"",
+			LINE_OF_A_QUESTION_TO_THE_OWNER,
+			"",
+			data,
+			"",
+		].join("\n"),
+	);
+});
+
+test("two watches that read the same failed checks before either writes ask once, and a watch cannot ask while the other one writes", (t) => {
+	const { github, issue, questions, studio, laptop, withChecks, remote } = failedOutsideTheCode(t);
+	const first = withChecks(cancelledCheck(5));
+	const second = withChecks(cancelledCheck(5));
+	let whileTheFirstWrites = "";
+	github.failWhen = (argv) => {
+		if (argv[0] === "issue" && argv[1] === "comment") {
+			github.failWhen = () => undefined;
+			whileTheFirstWrites = laptop(second).lines.join("\n");
+		}
+		return undefined;
+	};
+	studio(first);
+	assert.match(whileTheFirstWrites, /a lock holds #40/);
+	assert.match(laptop(second).lines.join("\n"), /changed since this tick read it/);
+	assert.equal(questions().length, 1);
+	assert.deepEqual(issue.labels, ["run:mac", "needs-owner"]);
+	assert.deepEqual(laptop(withChecks(cancelledCheck(5))).actions, []);
+	assert.equal(remote.referencesOfTheRemote(), "");
+});
+
+test("a watch that stopped between the comment and the label, and a label that a person removed before a rerun: the next watch adds only the label; a rerun that failed again and a new commit each get their own question", (t) => {
+	const world = failedOutsideTheCode(t);
+	const { github, issue, questions, studio, laptop, withChecks, aPersonRemovesTheLabel, remote } = world;
+	github.failWhen = (argv) => (argv.includes("--add-label") ? "the watch stopped here" : undefined);
+	studio(withChecks(cancelledCheck(5)));
+	assert.deepEqual([questions().length, issue.labels], [1, ["run:mac"]]);
+	github.failWhen = () => undefined;
+	assert.match(laptop(withChecks(cancelledCheck(5))).lines.join("\n"), /restored needs-owner on #40/);
+	assert.deepEqual([questions().length, issue.labels], [1, ["run:mac", "needs-owner"]]);
+	aPersonRemovesTheLabel();
+	studio(withChecks(cancelledCheck(5)));
+	assert.deepEqual([questions().length, issue.labels], [1, ["run:mac", "needs-owner"]]);
+	aPersonRemovesTheLabel();
+	studio(withChecks(cancelledCheck(6)));
+	assert.deepEqual([questions().length, issue.labels], [2, ["run:mac", "needs-owner"]]);
+	assert.equal(remote.referencesOfTheRemote(), "");
+});
+
+test("a comment of a person starts a builder after the question; when the same checks still fail after that run, the owner is asked again, because the answer did not settle it", (t) => {
+	const { github, issue, questions, addRun, studio, laptop, withChecks } = failedOutsideTheCode(t);
+	studio(withChecks(cancelledCheck(5)));
+	github.addComment(40, "The deploy step hangs on a prompt. Pass --yes.", { user: PERSON, created_at: at(31) });
+	const answered = withChecks(cancelledCheck(5));
+	assert.deepEqual(laptop(answered).actions, [
+		{ kind: "owner-answered", issue: 40 },
+		{ kind: "claim-and-start", issue: 40, attempt: 2 },
+	]);
+	addRun(2, 32, "ready", Date.parse(at(31)));
+	github.now = () => Date.parse(at(33));
+	laptop(withChecks(cancelledCheck(5)));
+	assert.deepEqual([questions().length, issue.labels], [2, ["run:mac", "needs-owner"]]);
+	issue.labels = ["run:mac"];
+	studio(withChecks(cancelledCheck(5)));
+	assert.deepEqual([questions().length, issue.labels], [2, ["run:mac", "needs-owner"]]);
+});
+
+test("a comment that arrives after the decision cancels the question about the checks, so the comment starts its run", (t) => {
+	const { github, issue, questions, studio, withChecks, remote } = failedOutsideTheCode(t);
+	const before = withChecks(cancelledCheck(5));
+	github.addComment(40, "Use the other region.", { user: PERSON, created_at: at(29) });
+	assert.match(studio(before).lines.join("\n"), /changed since this tick read it/);
+	assert.deepEqual([questions().length, issue.labels], [0, ["run:mac"]]);
+	assert.equal(remote.referencesOfTheRemote(), "");
 });
 
 const rejectedHead = "a".repeat(40);

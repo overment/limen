@@ -1,6 +1,12 @@
 import { readObject } from "../github/api-json.ts";
 import type { CommentOnGitHub } from "../github/comments.ts";
-import { type IssueRead, issueAndCommentsUnchanged, issueStateAndLabels, readIssue } from "../github/read.ts";
+import {
+	type IssueRead,
+	issueAndCommentsUnchanged,
+	issueStateAndLabels,
+	readForRoleQuestion,
+	readIssue,
+} from "../github/read.ts";
 import type { Host } from "./tick-state.ts";
 
 function observeIssue<T>(host: Host, read: () => T): T {
@@ -16,6 +22,10 @@ export function readIssueForTick(host: Host, issue: number, aLockHoldsIt: boolea
 	return observeIssue(host, () =>
 		readIssue(host.gh, host.repository, issue, host.markAuthor, aLockHoldsIt, host.taskOwnerId),
 	);
+}
+
+export function readRoleQuestion(host: Host, issue: number, place: string) {
+	return observeIssue(host, () => readForRoleQuestion(host, issue, place));
 }
 
 export function readIssueAtMerge(host: Host, issue: number) {

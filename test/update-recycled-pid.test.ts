@@ -7,8 +7,9 @@ import { type TestContext, test } from "node:test";
 import { dispatch } from "../bin/dispatch.ts";
 import { updateFactsOf } from "../bin/parts.ts";
 import { LOCAL_RUN_FILE, OVER_FILE, RESULT_FILE } from "../extension/record.ts";
+import { cleanup } from "../host/cleanup.ts";
 import { lockLineOf, WATCH_LOCK_FILE } from "../host/lock-file.ts";
-import { drainFileIn, removeOldRuns, runsToDrain } from "../host/machine.ts";
+import { drainFileIn, readRunsFolder, runsToDrain } from "../host/machine.ts";
 import { localRunText, markOver, readLocalRun, runFolderOf } from "../host/run-folder.ts";
 import { legacyDotRuns } from "../machine/update-legacy.ts";
 import { restoreCopy } from "../machine/update-rollback.ts";
@@ -62,7 +63,7 @@ function closed(runs: string, repository = "octo/alpha", layout: "scoped" | "leg
 	return { local, handoff, over, record };
 }
 
-test("only a later birth for the same PID clears closed runs, without changing history or retention", (t) => {
+test("only a later birth for the same PID clears closed runs, without changing history or retention", async (t) => {
 	const ps = processTable(t);
 	const runs = tempFolderOfATest("limen-pid-");
 	const { local, handoff, over } = closed(runs);
@@ -73,7 +74,9 @@ test("only a later birth for the same PID clears closed runs, without changing h
 	const signals = t.mock.method(process, "kill", () => true);
 	assert.deepEqual(runsToDrain(runs), []);
 	assert.deepEqual(legacyDotRuns(runs), { pending: [], uncertain: [] });
-	removeOldRuns(runs, now + 30 * DAY_MS, assert.fail);
+	const cleaner = cleanup(runs, "studio", assert.fail);
+	cleaner.expire(readRunsFolder(runs).runs, now + 30 * DAY_MS);
+	await cleaner.settled();
 	assert.deepEqual(history(), before);
 	for (const born of [now - 1000, now, now + 1000, later + 2 * DAY_MS]) {
 		ps.born = born;

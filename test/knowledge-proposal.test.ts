@@ -83,36 +83,83 @@ for (const role of ["builder", "reviewer"] as const) {
 	});
 }
 
-test("malformed or oversized data is omitted by both the tool and reader without losing the handoff", async () => {
-	const { evidence, ...incomplete } = proposal;
+test("a lesson in any other shape is kept as free text by the tool and by the reader", async () => {
+	const { claim, uncertainty, ...rest } = proposal;
 	const fields = { outcome: "ready", summary };
-	const legacy = { role: "builder", ...fields };
+	const gap = "A timeout\nproves nothing.";
+	const withAGap = `area: ${rest.area}\nimpact: ${rest.impact}\nevidence: ${rest.evidence}\ngap: ${gap}`;
 	const boundary = "😀".repeat(128);
-	for (const bad of [
-		null,
-		"prose",
-		[proposal],
-		incomplete,
-		{ ...proposal, policy: "yes" },
-		{ ...proposal, issue: 1 },
-		{ ...proposal, evidence: "  " },
-		{ ...proposal, impact: 1 },
-		{ ...proposal, claim: `\u2028${evidence}` },
-		{ ...proposal, uncertainty: "\ud800" },
-		{ ...proposal, area: `${boundary}.` },
-		{ ...proposal, area: boundary, impact: boundary, evidence: boundary, claim: boundary },
-	]) {
+	const kept: readonly (readonly [unknown, unknown])[] = [
+		[proposal, proposal],
+		[
+			{ ...proposal, claim: boundary },
+			{ ...proposal, claim: boundary },
+		],
+		[JSON.stringify(proposal, null, 2), proposal],
+		[
+			"Area: drafts.\r\n\tGap: a timeout proves nothing.\n",
+			{ freeText: "Area: drafts.\n\tGap: a timeout proves nothing." },
+		],
+		["😀".repeat(512), { freeText: "😀".repeat(512) }],
+		["{ not JSON", { freeText: "{ not JSON" }],
+		["42", { freeText: "42" }],
+		[{ ...rest, gap }, { freeText: withAGap }],
+		[JSON.stringify({ ...rest, gap }), { freeText: withAGap }],
+		[[claim, { uncertainty }], { freeText: `${claim}\nuncertainty: ${uncertainty}` }],
+		[{ area: `${boundary}.`, seen: 2 }, { freeText: `area: ${boundary}.\nseen: 2` }],
+		[undefined, undefined],
+		[null, undefined],
+		[" \n", undefined],
+		[{}, undefined],
+	];
+	for (const [given, stored] of kept) {
 		const run = runOnRealFilesAndGit({ finishReadsNoCheckout: true });
 		await run.reflect(fields);
-		assert.equal(await run.call("finish", { ...fields, proposal: bad }), "done");
-		assert.deepEqual(JSON.parse(readFileSync(join(run.dir, "result.json"), "utf8")), legacy);
-		assert.deepEqual(readHandoff(JSON.stringify({ ...legacy, proposal: bad })), legacy);
+		assert.equal(await run.call("finish", { ...fields, proposal: given }), "done");
+		const handoff = { role: "builder", ...fields, ...(stored ? { proposal: stored } : {}) };
+		const raw = readFileSync(join(run.dir, "result.json"), "utf8");
+		assert.deepEqual(JSON.parse(raw), handoff);
+		assert.deepEqual(readHandoff(raw), handoff);
+		assert.deepEqual(readHandoff(JSON.stringify({ role: "builder", ...fields, proposal: given })), handoff);
 	}
-	const valid = { ...legacy, proposal: { ...proposal, claim: boundary } };
-	assert.deepEqual(readHandoff(JSON.stringify(valid)), valid);
-	const last = planPublication(templates, readHandoff(JSON.stringify(legacy)), finished("builder")).at(-1);
-	assert.ok(last?.kind === "comment-that-names-the-pull-request");
-	assert.equal(publishedKnowledge(comment(last.bodyFor(12)), source), undefined);
+});
+
+test("free text at the size limit survives the escapes of its publication", () => {
+	const longest = (text: string) => text.repeat(Math.floor(2048 / text.length));
+	for (const text of ["<a", ">\n", '"', "\\", "@a ", "#1\n", ["x://a", "b@ "].join(":")].map(longest)) {
+		const handoff = readHandoff(JSON.stringify({ role: "builder", outcome: "ready", summary, proposal: text }));
+		const end = planPublication(templates, handoff, finished("builder")).at(-1);
+		assert.ok(end?.kind === "comment-that-names-the-pull-request");
+		assert.ok(publishedKnowledge(comment(end.bodyFor(12)), source)?.untrustedProposal, text.slice(0, 9));
+	}
+});
+
+test("a record that Limen published before free text existed reads as before", () => {
+	const earlier = {
+		schema: 1,
+		repository: source.repository,
+		issue: 7,
+		pullRequest: 12,
+		base,
+		head,
+		maintenance: false,
+		untrustedProposalBase64: Buffer.from(JSON.stringify(proposal)).toString("base64"),
+	};
+	const plan = planPublication(
+		templates,
+		{ role: "builder", outcome: "ready", summary, proposal },
+		finished("builder"),
+	);
+	const end = plan.at(-1);
+	assert.ok(end?.kind === "comment-that-names-the-pull-request");
+	const body = end.bodyFor(12);
+	assert.ok(body.includes(`"knowledge":${JSON.stringify(earlier)}`), body);
+	assert.deepEqual(publishedKnowledge(comment(body), source)?.untrustedProposal, proposal);
+	const without = planPublication(templates, { role: "builder", outcome: "ready", summary }, finished("builder")).at(
+		-1,
+	);
+	assert.ok(without?.kind === "comment-that-names-the-pull-request");
+	assert.equal(publishedKnowledge(comment(without.bodyFor(12)), source), undefined);
 });
 
 test("a commit link is public evidence unless the machine knows the hash as a secret", () => {
@@ -136,9 +183,7 @@ test("secrets do not enter the encoded record and invalid optional data cannot c
 	const known = "synthetic-machine-value";
 	const unsafe = (claim: string) => ({ ...handoff, proposal: { ...proposal, claim } });
 	assert.deepEqual(readHandoff(JSON.stringify(unsafe(known)), [known]), handoff);
-	for (const claim of ["password=synthetic-secret", "x".repeat(513)]) {
-		assert.deepEqual(actions(unsafe(claim)), plain);
-	}
+	assert.deepEqual(actions(unsafe("password=synthetic-secret")), plain);
 });
 
 test("an existing PR, a maintenance run and an unknown PR are distinct host facts", () => {

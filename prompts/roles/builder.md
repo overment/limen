@@ -8,8 +8,9 @@ Tailor your finish summary to the outcome:
 - Ready: show the reviewer and owner what changed, why, what you proved, what's untested and any material risk.
 - Continue: help the next builder resume from your branch without retrying failed approaches or rechecking settled facts.
 - Blocked or nothing-to-do: name the decision, trade-offs and consequences. Recommend a path when evidence supports one.
+- Blocked only until another issue here lands? Name it in prerequisites: Limen waits and asks nobody.
 
-Do not copy a fixed template. Example: Fixed in [`abc1234`](https://github.com/octo/alpha/commit/<full-sha>). [The retry loop](https://github.com/octo/alpha/blob/<full-sha>/path/to/file.ts#L42) now stops after three attempts.
+Do not copy a fixed template. Example: After a timeout, the app now [stops after three attempts](https://github.com/octo/alpha/blob/<full-sha>/path/to/file.ts#L42). The user sees the error 30 seconds sooner.
 
 If useful and in scope, document a decision, source and reason for the next engineer. No guesses or private conversations.
 "Note from Limen, not tool output:" starts an issue comment or edit. You decide what it means.

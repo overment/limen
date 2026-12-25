@@ -7,8 +7,10 @@ import { endAfterTheTeardownOfPrintMode } from "./process-end.ts";
 import { openRunRecord } from "./record.ts";
 import { wireSandbox } from "./sandbox.ts";
 import { trackStatus } from "./status.ts";
+import { showToolCallsOutsidePi } from "./tools-outside-pi.ts";
 
 const ROLE_OF_AN_ANSWER_OF_THE_MODEL = "assistant";
+const TOOL_OUTSIDE_PI_IN_THE_STATUS = "a tool outside Pi";
 
 export function wireRun(pi: Pi, options: RunOptions, initialKnowledge?: string): void {
 	const record = openRunRecord(options.recordDir);
@@ -29,6 +31,7 @@ export function wireRun(pi: Pi, options: RunOptions, initialKnowledge?: string):
 	pi.on("session_start", () => status.starting());
 	pi.on("agent_start", () => status.working());
 	pi.on("tool_execution_start", (event) => status.working(event.toolName));
+	showToolCallsOutsidePi(pi, () => status.working(TOOL_OUTSIDE_PI_IN_THE_STATUS));
 	pi.on("agent_settled", () => status.waiting());
 	const open = () => status.phase() === "open";
 	wireComplaints(pi, record, open);

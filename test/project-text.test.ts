@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { ROLES } from "../extension/roles.ts";
 import { MOST_BYTES_OF_THE_PROJECT_TEXT } from "../github/project-text.ts";
@@ -23,8 +23,9 @@ import { TEST_THAT_STARTS_PROCESSES } from "./session.ts";
 const git = execOf("git");
 const REPOSITORY = "octo/alpha";
 const RULE = ".github/limen.json";
-const promptOf = (...path: string[]) =>
-	readFileSync(join(import.meta.dirname, "..", "prompts", ...path), "utf8").trim();
+const root = join(import.meta.dirname, "..");
+const fileOfDemo = (path: string) => readFileSync(join(root, path), "utf8");
+const promptOf = (...path: string[]) => fileOfDemo(join("prompts", ...path)).trim();
 
 function builtFrom(files: FilesOfATest, role: (typeof ROLES)[number] = "builder") {
 	const { folder, commit } = repositoryWith(files);
@@ -77,8 +78,7 @@ test(
 	"both roles get Limen's policy and setup checks from the base, not the proposed edits",
 	TEST_THAT_STARTS_PROCESSES,
 	() => {
-		const read = (path: string) => readFileSync(join(import.meta.dirname, "..", path), "utf8");
-		const files = Object.fromEntries([RULE, ...PROJECT_TEXT_OF_DEMO].map((path) => [path, read(path)]));
+		const files = Object.fromEntries([RULE, ...PROJECT_TEXT_OF_DEMO].map((path) => [path, fileOfDemo(path)]));
 		const { rule } = ruleOfFile(files[RULE]);
 		const { folder, commit } = repositoryWith(files);
 		gitIn(folder, "switch", "-q", "-c", "run/7");
@@ -176,3 +176,52 @@ test(
 		assert.ok(built.text.includes(`<project_file path="a.md">\n${rest}\n</project_file>`));
 	},
 );
+
+test("the project text of Limen holds no word that the Claude bridge rewrites", () => {
+	for (const path of PROJECT_TEXT_OF_DEMO) {
+		assert.doesNotMatch(fileOfDemo(path), /\bpi\b/i, path);
+	}
+});
+
+const HEADING_OR_BOLD_START = /^(?:#+ (.+)|\*\*(.+?)\*\*.*)$/gm;
+const sectionsOf = (path: string) =>
+	[...fileOfDemo(path).matchAll(HEADING_OR_BOLD_START)].map(([, heading, bold]) => heading ?? bold ?? "");
+const anchorOf = (section: string) =>
+	section
+		.toLowerCase()
+		.replaceAll(/[^\w\- ]/g, "")
+		.replaceAll(" ", "-");
+
+function namesInQuotesThatLeadNowhere(text: string): string[] {
+	return text.split(/[;|\n]/).flatMap((part) => {
+		const file = /`([^`]+\.md)`/.exec(part)?.[1];
+		const exists = (name: string) =>
+			file ? sectionsOf(file).includes(name) : existsSync(join(root, "spec", "choices", `${name}.md`));
+		return [...part.matchAll(/“([^”]+)”/g)].map(([, name]) => name ?? "").filter((name) => !exists(name));
+	});
+}
+
+function pathsThatLeadNowhere(text: string): string[] {
+	return [...text.matchAll(/`([\w.-]+)\/([\w./-]+)`/g)]
+		.filter(([, folder = "", rest = ""]) => existsSync(join(root, folder)) && !existsSync(join(root, folder, rest)))
+		.map(([path]) => path);
+}
+
+function linksThatLeadNowhere(path: string, text: string): string[] {
+	return [...text.matchAll(/\]\(([^)]+)\)/g)]
+		.map(([, link]) => link ?? "")
+		.filter((link) => {
+			const [file = "", anchor] = decodeURI(link).split("#");
+			const target = join(dirname(path), file);
+			return !existsSync(join(root, target)) || (anchor && !sectionsOf(target).map(anchorOf).includes(anchor));
+		});
+}
+
+test("each page, section and path that the project text of Limen names exists", () => {
+	for (const path of PROJECT_TEXT_OF_DEMO) {
+		const text = fileOfDemo(path);
+		assert.deepEqual(namesInQuotesThatLeadNowhere(text), [], path);
+		assert.deepEqual(pathsThatLeadNowhere(text), [], path);
+		assert.deepEqual(linksThatLeadNowhere(path, text), [], path);
+	}
+});

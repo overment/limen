@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -108,4 +108,18 @@ test("the pre-commit hook starts the check without the local Git variables of th
 		[],
 	);
 	assert.ok(variables.includes(`PATH=${environment.PATH}`));
+});
+
+test("the check of finish reads no Git configuration that a live command names in .git/commondir", () => {
+	const base = mkdtempSync(join(tmpdir(), "limen-commondir-"));
+	const code = gitFolder(base, "code");
+	const elsewhere = gitFolder(base, "elsewhere");
+	const marker = join(base, "ran-outside-the-sandbox");
+	appendFileSync(join(elsewhere, ".git", "config"), `[core]\n\tfsmonitor = "touch '${marker}'; false"\n`);
+	writeFileSync(join(code, ".git", "commondir"), `${join(elsewhere, ".git")}\n`);
+	writeFileSync(join(code, "left.txt"), "not committed\n");
+	assert.deepEqual(uncommittedFilesOf(code), ["?? left.txt"]);
+	assert.equal(existsSync(marker), false);
+	spawnSync("git", ["status"], { cwd: code, env: withoutLocalGitVariables() });
+	assert.equal(existsSync(marker), true, "a plain call of Git runs the command that this configuration names");
 });

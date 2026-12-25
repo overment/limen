@@ -8,6 +8,7 @@ export type ShellSpawn = {
 export type ToolOfPi = {
 	readonly name: string;
 	readonly description?: string;
+	readonly parameters?: object;
 	execute(id: string, params: unknown, signal: unknown, update: unknown, context?: object): Promise<unknown>;
 };
 export type ShellOptions = {

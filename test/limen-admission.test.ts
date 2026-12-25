@@ -10,7 +10,8 @@ test("admission explains a proposed issue locally without dispatch, fallbacks or
 	const { parts, calls } = limenWorld();
 	const home = realpathSync(parts.watch.home);
 	const config = join(home, "settings");
-	writeFileSync(config, JSON.stringify({ repositories: ["private/project"], places: ["mac"] }));
+	const deep = { provider: "one", model: "large-model", thinking: "high" };
+	writeFileSync(config, JSON.stringify({ repositories: ["private/project"], places: ["mac"], engines: { deep } }));
 	const forbidden = () => assert.fail("no engine, GitHub or Git");
 	const network = t.mock.method(globalThis, "fetch", forbidden);
 	const watch = {
@@ -50,6 +51,13 @@ test("admission explains a proposed issue locally without dispatch, fallbacks or
 	await check(["run:other"], "unserved-place");
 	await check(["run:mac", "needs-owner"], "held");
 	await check(["run:mac", "stop"], "stopped");
+	await check(["run:mac", "engine:deep"], "served", 0);
+	await check(["run:mac", "Engine:Deep", "review"], "served", 0);
+	await check(["run:mac", "engine:secret"], "unserved-engine");
+	await check(["run:mac", "engine:"], "unserved-engine");
+	await check(["run:other", "engine:secret"], "unserved-place");
+	await check(["run:mac", "engine:deep", "engine:secret"], "conflicting-engines");
+	await check(["engine:deep"], "no-place");
 	await check(["run:mac", "--engine"], "", 2);
 	writeFileSync(config, "bad");
 	await check(["run:mac"], "unknown-configuration");

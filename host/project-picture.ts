@@ -173,15 +173,19 @@ function linesFor(
 		const inferred =
 			shared === undefined ? " Inferred: overlap unknown." : ` Inferred: #${number} has ${shared} shared ${unit}.`;
 		const rank = [required.has(number), Boolean(shared), state.claimed, Boolean(ref.head), true].indexOf(true);
-		const title = quoted(evidence.titles.get(number));
-		return { rank, number, shared, line: `- #${number} ${state.text} ${title}; ${ref.text}.${inferred}` };
+		return { rank, number, shared, state: state.text, facts: `${ref.text}.${inferred}` };
 	});
 	rows.sort((a, b) => a.rank - b.rank || b.number - a.number);
+	const shown = rows.slice(0, MOST_PICTURE_ROWS);
+	const titles = evidence.titlesFor(shown.map(({ number }) => number));
+	const lines = shown.map(
+		({ number, state, facts }) => `- #${number} ${state} ${quoted(titles.get(number))}; ${facts}`,
+	);
 	const compared = rows.filter((row) => row.shared !== undefined).length;
 	const summary = compared
 		? `Inferred: paths compared for ${compared}/${issues.length} issues; not a conflict verdict.`
 		: "Inferred: unavailable.";
-	return { summary, rows, ownBranch };
+	return { summary, rows: lines, ownBranch };
 }
 
 export function visibleIssues({ poll }: NearbyWork, evidence: PollEvidence) {
@@ -227,11 +231,11 @@ function render(source: PictureSource, evidence: PollEvidence, now: number) {
 	let shown = 0;
 	const missingLinks = links ? `, ${links.length - declarations.length} confirmed links` : "";
 	const omission = () => `Omitted: ${others - shown} issues${missingLinks}.`;
-	for (const row of rows.slice(0, MOST_PICTURE_ROWS)) {
-		if (Buffer.byteLength([...lines, row.line, omission()].join("\n")) > MAX_BYTES) {
+	for (const row of rows) {
+		if (Buffer.byteLength([...lines, row, omission()].join("\n")) > MAX_BYTES) {
 			break;
 		}
-		lines.push(row.line);
+		lines.push(row);
 		shown++;
 	}
 	if (others > shown || (links?.length ?? 0) > declarations.length) {

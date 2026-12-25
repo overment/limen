@@ -10,7 +10,9 @@ export type Values = {
 const PLACEHOLDER = /\{\{\s*([a-z][a-z0-9_.-]*)\s*\}\}/g;
 const PLACE_OF_THE_SUMMARY = "summary";
 export const FACT_OF_THE_ENGINE_ERROR = "run.error";
-const FACTS_OF_LINES = [FACT_OF_THE_ENGINE_ERROR];
+export const FACT_OF_THE_FAILED_CHECKS = "checks.failed";
+export const FACT_OF_THE_PREREQUISITES = "prerequisites.faults";
+const FACTS_OF_LINES = [FACT_OF_THE_ENGINE_ERROR, FACT_OF_THE_FAILED_CHECKS, FACT_OF_THE_PREREQUISITES];
 
 export const placeholdersIn = (template: string): string[] =>
 	[...template.matchAll(PLACEHOLDER)].map(([, name = ""]) => name);

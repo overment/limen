@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { storeApp } from "../apps/config.ts";
 import { readIssue } from "../github/read.ts";
 import { COMMAND_NAME } from "../host/command-name.ts";
-import type { EngineDefaults } from "../host/config.ts";
+import type { EngineDefaults } from "../host/engine-config.ts";
 import { messageOf } from "../host/error-facts.ts";
 import { execOf } from "../host/exec.ts";
 import { type Environment, limenPlacesOf } from "../host/limen-home.ts";

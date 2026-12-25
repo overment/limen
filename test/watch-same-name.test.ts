@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { localRunsHere, readRunsFolder, removeOldRuns } from "../host/machine.ts";
-import { isOver, markOver } from "../host/run-folder.ts";
+import { localRunsHere, readRunsFolder } from "../host/machine.ts";
+import { isOver } from "../host/run-folder.ts";
 import { watchCommand } from "../host/watch.ts";
 import { runMarksOf } from "./fake-gh.ts";
-import { DAY_MS, putRun } from "./runs-world.ts";
+import { putRun } from "./runs-world.ts";
 import { TEST_THAT_STARTS_PROCESSES } from "./session.ts";
 import { FAKE_MODEL, TIMES_LONGER_THAN_A_TEST, watchWorld } from "./watch-world.ts";
 
@@ -79,10 +79,9 @@ test("a restarted watch finishes the second app while the first still works", TE
 	await watchUntil(() => isOver(first.record));
 	assert.deepEqual(outcomes(FIRST), ["ready"]);
 	assert.deepEqual(localRunsHere(runsRoot), []);
-	const now = Date.now();
-	markOver(second.record, now - 15 * DAY_MS);
-	removeOldRuns(runsRoot, now, () => undefined);
-	assert.equal(existsSync(second.root), true);
+	assert.equal(existsSync(second.work), false);
+	assert.equal(existsSync(first.work), false);
+	assert.ok(isOver(second.record));
 	assert.ok(isOver(first.record));
 });
 

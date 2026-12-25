@@ -2,6 +2,7 @@ import { sameName } from "../github/names.ts";
 import { COMMAND_NAME } from "../host/command-name.ts";
 import { type Finding, type NextCommand, requiredPassed, runChecks } from "./check.ts";
 import { appsStepOf } from "./check-app.ts";
+import { type EngineAsked, engineFlagFor } from "./check-engine.ts";
 import { doctorChecks, repositoryChecks } from "./checks.ts";
 import type { DoctorFacts } from "./doctor-facts.ts";
 import { readIdentityOf } from "./read-identity.ts";
@@ -21,6 +22,10 @@ function nextForTheMachine(reading: Reading, failed: Finding): NextCommand {
 	if (failed.id === "builder") {
 		return appsStepOf(reading);
 	}
+	const engine = engineFlagFor(failed.id);
+	if (engine !== undefined) {
+		return { command: `${AGAIN} ${engine}`, why: "Run it again after the fix of the engine." };
+	}
 	return { command: AGAIN, why: "Run it again after each fix above." };
 }
 
@@ -37,9 +42,6 @@ function nextOfTheDoctor(
 	if (failedGroup !== undefined) {
 		return { command: `${AGAIN} --repo ${failedGroup.repository}`, why: "Run it again after the fix above." };
 	}
-	if (machine.some((each) => each.id === "engine" && each.status === "fail")) {
-		return { command: `${AGAIN} --engine`, why: "Run it again after the fix of the engine." };
-	}
 	const notListed = groups.find((group) => !group.inConfiguration);
 	if (notListed !== undefined) {
 		return { command: `${COMMAND_NAME} repo add ${notListed.repository}`, why: "Add it to this machine." };
@@ -47,7 +49,7 @@ function nextOfTheDoctor(
 	return { command: `${COMMAND_NAME} watch`, why: "Start the loop of this machine." };
 }
 
-type DoctorOptions = { readonly repository: string | undefined; readonly engine: boolean };
+type DoctorOptions = { readonly repository: string | undefined; readonly engine: EngineAsked };
 export type DoctorReport = {
 	readonly passed: boolean;
 	readonly machine: readonly Finding[];
@@ -79,7 +81,7 @@ export async function doctorReport(facts: DoctorFacts, options: DoctorOptions): 
 	const reading = readingOf(facts);
 	const machine = await runChecks(doctorChecks(reading, options));
 	const names = options.repository === undefined ? repositoriesOf(reading.config()) : [options.repository];
-	const repositories = await checkRepositories(reading, names, machine);
+	const repositories = reading.config().kind === "wrong" ? [] : await checkRepositories(reading, names, machine);
 	return {
 		passed: requiredPassed(allFindings(machine, repositories)),
 		machine,

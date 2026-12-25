@@ -5,8 +5,7 @@ import { anAnswerWaits, claimsWithinRoom, type StartDecision, type WantsAStart }
 import { forIssueThatMayHaveNoRun, forLocalRun, forRunWithNoLocalRunHere, sayTheStopOnce } from "./stop.ts";
 import { type Action, currentRunOf, type IssueView, type Limits, type MachineView } from "./world.ts";
 
-const actionOfTheDecision = (decision: StartDecision): Action[] =>
-	decision.kind === "wants-a-start" || decision.kind === "nothing" ? [] : [decision];
+const actionOfTheDecision = (decision: StartDecision): Action[] => (decision.kind === "ask-owner" ? [decision] : []);
 
 export function decide(issues: readonly IssueView[], machine: MachineView, limits: Limits, now: number): Action[] {
 	const actions: Action[] = [];

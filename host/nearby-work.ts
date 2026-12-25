@@ -1,5 +1,6 @@
 import { MOST_WORK_INDEX_BYTES } from "../extension/record.ts";
 import { branchName, faultOfTheLabels, parseRunId, readLabels, sameName } from "../github/names.ts";
+import { NOT_CHECKED, type Title } from "../github/nearby-titles.ts";
 import { ISSUE_LABELS_IN_THE_POLL, type ListedIssue, type Poll, type PollEvidence } from "../github/poll.ts";
 import { pullRequestMatch } from "./pull-request-facts.ts";
 import type { LocalRunFacts } from "./run-folder.ts";
@@ -24,12 +25,13 @@ const MOST_TITLE_CHARACTERS = 80;
 const COMMIT = /^(?!0{40}$)[0-9a-f]{40}$/;
 const TITLE_CONTROLS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}<>`]/gu;
 
-export function quoted(title: string | undefined) {
-	if (!title) {
-		return "[title withheld]";
+export function quoted(title: Title = NOT_CHECKED) {
+	if ("withheld" in title) {
+		return `[title withheld: ${title.withheld}]`;
 	}
-	const letters = [...title];
-	const short = letters.length > MOST_TITLE_CHARACTERS ? `${letters.slice(0, MOST_TITLE_CHARACTERS).join("")}…` : title;
+	const { text } = title;
+	const letters = [...text];
+	const short = letters.length > MOST_TITLE_CHARACTERS ? `${letters.slice(0, MOST_TITLE_CHARACTERS).join("")}…` : text;
 	return JSON.stringify(short.replace(TITLE_CONTROLS, " "));
 }
 
@@ -140,7 +142,9 @@ function candidates(
 			const branch = branchName(number);
 			const published = branches.has(branch) || ("remoteHeads" in view && view.remoteHeads.has(branch));
 			const own = "issue" in view && view.issue === number;
-			const rank = [own, state.claimed, published, state.assigned, evidence.titles.has(number), true].indexOf(true);
+			const rank = [own, state.claimed, published, state.assigned, evidence.ownerTitles.has(number), true].indexOf(
+				true,
+			);
 			return { number, state, rank, updatedAt: issue.updatedAt };
 		})
 		.sort((a, b) => a.rank - b.rank || b.number - a.number);
@@ -255,11 +259,13 @@ function withRows(
 		const priority = (n: number) => (n === issue ? -1 : related.indexOf(n) + 1 || related.length + 1);
 		rows.sort((a, b) => priority(a.number) - priority(b.number));
 	}
-	for (const { number, state, updatedAt } of rows.slice(0, MOST_ISSUES)) {
+	const shown = rows.slice(0, MOST_ISSUES);
+	const titles = evidence.titlesFor(shown.map(({ number }) => number));
+	for (const { number, state, updatedAt } of shown) {
 		const { text, pr } = publication(number, work, evidence, host, view);
 		const changed = "issue" in view && Number.isFinite(Date.parse(updatedAt));
 		const update = changed ? `, updated ${new Date(updatedAt).toISOString()}` : "";
-		const line = `- #${number} ${state.text}${update} ${quoted(evidence.titles.get(number))}; ${text}`;
+		const line = `- #${number} ${state.text}${update} ${quoted(titles.get(number))}; ${text}`;
 		if (Buffer.byteLength(["", "", ...heading, ...lines, line, coverage()].join("\n")) > MOST_WORK_INDEX_BYTES) {
 			break;
 		}

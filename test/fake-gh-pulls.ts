@@ -24,7 +24,16 @@ export type FakeReview = {
 	readonly submitted_at: string;
 	readonly body: string;
 };
+export type FakeAnnotation = {
+	readonly path: string;
+	readonly start_line: number;
+	readonly annotation_level: "notice" | "warning" | "failure";
+	readonly message: string;
+	readonly title?: string;
+};
 export type FakeCheck = {
+	readonly id?: number;
+	readonly annotations?: readonly FakeAnnotation[];
 	readonly status: string;
 	readonly conclusion: string | null;
 	readonly name?: string;
@@ -150,6 +159,16 @@ function onePullRequest(api: Api, number: number, rest: string, bare: string): A
 		: undefined;
 }
 
+function annotationsOfACheck({ method, path, github }: Api): Answer | undefined {
+	const [, id] =
+		new RegExp(`^repos/${github.repository}/check-runs/(\\d+)/annotations\\?per_page=50$`).exec(path) ?? [];
+	if (method !== "GET" || id === undefined) {
+		return undefined;
+	}
+	const check = [...github.checks.values()].flat().find((candidate) => candidate.id === Number(id));
+	return check ? ok(check.annotations ?? []) : failed("Not Found", 404);
+}
+
 function contentsAndCommits({ method, path, call, github }: Api): Answer | undefined {
 	const prefix = `repos/${github.repository}`;
 	const [, file] = new RegExp(`^${prefix}/contents/(.+)$`).exec(path) ?? [];
@@ -166,7 +185,8 @@ function contentsAndCommits({ method, path, call, github }: Api): Answer | undef
 	const [, sha, part] = new RegExp(`^${prefix}/commits/([^/]+)/(check-runs|status)`).exec(path) ?? [];
 	const checks = github.checks.get(sha ?? "") ?? [];
 	if (part === "check-runs") {
-		const page = { total_count: checks.length, check_runs: checks };
+		const runs = checks.map(({ annotations, ...run }) => run);
+		const page = { total_count: runs.length, check_runs: runs };
 		return ok(call.argv.includes("--slurp") ? [page] : page);
 	}
 	const status = github.combinedStatuses.get(sha ?? "") ?? { state: "pending", statuses: [] };
@@ -213,7 +233,7 @@ export function pullApi(api: Api, bare: string): Answer | undefined {
 	if (number !== undefined) {
 		return onePullRequest(api, Number(number), rest, bare);
 	}
-	return contentsAndCommits(api) ?? deleteBranch(api, bare);
+	return annotationsOfACheck(api) ?? contentsAndCommits(api) ?? deleteBranch(api, bare);
 }
 
 type ReviewGiven = Omit<FakeReview, "submitted_at" | "id" | "body"> & { readonly body?: string };

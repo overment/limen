@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { dispatch } from "../bin/dispatch.ts";
 import { machineFactsOf } from "../bin/parts.ts";
 import { QUIET_AND_UNTRUSTED } from "../host/engine.ts";
 import { type Answer, type Call, timeOutOf } from "../host/exec.ts";
@@ -14,14 +15,20 @@ import { doctorChecks } from "../machine/checks.ts";
 import { readingOf } from "../machine/reading.ts";
 import { okText } from "./fake-gh.ts";
 import { fakeGitHubOfThisFile } from "./fake-github-of-this-file.ts";
-import { machineWorld } from "./machine-world.ts";
+import { installBoth, machineWorld, repository } from "./machine-world.ts";
+import {
+	homeOfAnOwnerWhoUsesGemini,
+	PACKAGE_OF_ANTIGRAVITY,
+	PACKAGE_OF_THE_CLAUDE_BRIDGE,
+	packageOnTheDisk,
+} from "./provider-packages.ts";
 
 const github = await fakeGitHubOfThisFile();
 
 const PROMPT = "Answer with one word: ready";
 const piAnswering = (probe: Answer) => (call: Call) => (call.argv.includes("--version") ? okText("1.5.0\n") : probe);
 
-async function machineFindings(world: ReturnType<typeof machineWorld>, engine = false) {
+async function machineFindings(world: ReturnType<typeof machineWorld>, engine: boolean | string = false) {
 	const reading = readingOf(machineFactsOf(world.parts));
 	return new Map((await runChecks(doctorChecks(reading, { engine }))).map((finding) => [finding.id, finding]));
 }
@@ -40,6 +47,8 @@ test("the checks of the machine run in this order, and only those that a run can
 			"sandbox true",
 			"node-inside false",
 			"runs-folder false",
+			"web-research false",
+			"meshy false",
 			"builder true",
 			"reviewer false",
 			"engine false",
@@ -169,8 +178,17 @@ test("the engine probe gives Pi the provider, the model and the thinking of a ru
 	);
 });
 
-const withTheBridge = (world: ReturnType<typeof machineWorld>) =>
-	mkdirSync(join(world.home, ".pi", "agent", "npm", "node_modules", "pi-claude-bridge"), { recursive: true });
+const OFF_IN_PI =
+	"The provider's own tools: off, because the provider is part of Pi, which has no tools but those of the run.";
+const OFF_IN_THE_BRIDGE =
+	"The provider's own tools: off, because the bridge removes the tools of Claude Code when it gets the tools of a run.";
+const UNKNOWN = "The provider's own tools: unknown, because Limen does not know the package of this provider.";
+
+function withTheBridge(world: ReturnType<typeof machineWorld>) {
+	const folder = join(world.home, ".pi", "agent", "npm", "node_modules", "pi-claude-bridge");
+	mkdirSync(folder, { recursive: true });
+	writeFileSync(join(folder, "package.json"), JSON.stringify({ name: PACKAGE_OF_THE_CLAUDE_BRIDGE, version: "5.5.0" }));
+}
 
 test("with no engine field the check asks the model that a run uses, and names it", async () => {
 	const world = machineWorld(github, { config: { repositories: ["octo/alpha"], engine: { thinking: "low" } } });
@@ -180,7 +198,7 @@ test("with no engine field the check asks the model that a run uses, and names i
 	const expected = { ...run, thinking: "low" };
 	assert.equal(
 		(await machineFindings(world, true)).get("engine")?.detail,
-		`provider ${expected.provider}, model ${expected.model}, thinking low answered.`,
+		`provider ${expected.provider}, model ${expected.model}, thinking low answered. ${OFF_IN_THE_BRIDGE}`,
 	);
 	const probe = world.calls.find(({ call }) => call.argv.includes("--print"));
 	const argv = probe?.call.argv ?? [];
@@ -207,9 +225,9 @@ test("the engine check runs only with --engine, asks Pi once within 90 s, and na
 	assert.deepEqual((await machineFindings(named, true)).get("engine"), {
 		id: "engine",
 		title: "Engine",
-		required: false,
+		required: true,
 		status: "fail",
-		detail: "provider openai, model gpt-x, thinking high failed: Error: No API key for provider openai",
+		detail: `provider openai, model gpt-x, thinking high failed: Error: No API key for provider openai. ${OFF_IN_PI}`,
 		fix: 'Log in to that provider in Pi, or name another model in the field "engine" of the configuration file.',
 	});
 	const probe = named.calls.filter(({ binary, call }) => binary === "pi" && call.argv.includes("--print"));
@@ -223,7 +241,7 @@ test("the engine check runs only with --engine, asks Pi once within 90 s, and na
 	};
 	assert.equal(
 		(await machineFindings(named, true)).get("engine")?.detail,
-		"provider openai, model gpt-x, thinking high gave no answer within 90 s.",
+		`provider openai, model gpt-x, thinking high gave no answer within 90 s. ${OFF_IN_PI}`,
 	);
 });
 
@@ -249,7 +267,7 @@ test("the engine check uses the bridge and the providers that the configuration 
 	const world = machineWorld(github, { config: { repositories: ["octo/alpha"], engine } });
 	withTheBridge(world);
 	world.answers.pi = piAnswering(okText("ready\n"));
-	assert.equal((await machineFindings(world, true)).get("engine")?.status, "pass");
+	assert.equal((await machineFindings(world, true)).get("engine")?.status, "warning");
 	const probe = world.calls.filter(({ call }) => call.argv.includes("--print")).at(-1);
 	assert.deepEqual(probe?.call.argv.slice(7, 9), ["-e", named]);
 	const gone = join(named, "gone");
@@ -267,6 +285,152 @@ test("the engine check uses the bridge and the providers that the configuration 
 	assert.equal((await machineFindings(notNeeded, true)).get("engine")?.status, "pass");
 	const asked = notNeeded.calls.filter(({ call }) => call.argv.includes("--print")).at(-1);
 	assert.equal(asked?.call.argv.includes("-e"), false);
+});
+
+const TWO_PROFILES = {
+	repositories: ["octo/alpha"],
+	engine: { provider: "standard", model: "default-model", thinking: "high" },
+	engines: {
+		deep: { provider: "one", model: "large-model", thinking: "high", extensions: [tmpdir()] },
+		quick: { provider: "two", model: "small-model", thinking: "off" },
+	},
+};
+const modelsAsked = (world: ReturnType<typeof machineWorld>) =>
+	world.calls
+		.filter(({ binary, call }) => binary === "pi" && call.argv.includes("--print"))
+		.map(({ call }) => call.argv[call.argv.indexOf("--model") + 1]);
+const engineFindings = (findings: Awaited<ReturnType<typeof machineFindings>>) =>
+	[...findings.values()].filter(({ id }) => id.startsWith("engine")).map(({ id, status }) => `${id} ${status}`);
+
+test("--engine asks the default engine and each profile once, and --engine with a name asks that profile alone, with the extensions of a run", async () => {
+	const all = machineWorld(github, { config: TWO_PROFILES });
+	all.answers.pi = piAnswering(okText("ready\n"));
+	assert.deepEqual(engineFindings(await machineFindings(all, true)), [
+		"engine pass",
+		"engine:deep warning",
+		"engine:quick pass",
+	]);
+	assert.deepEqual(modelsAsked(all), ["default-model", "large-model", "small-model"]);
+	const one = machineWorld(github, { config: TWO_PROFILES });
+	one.answers.pi = piAnswering(okText("ready\n"));
+	const findings = await machineFindings(one, "Deep");
+	assert.deepEqual(engineFindings(findings), ["engine:deep warning"]);
+	assert.equal(
+		findings.get("engine:deep")?.detail,
+		`provider one, model large-model, thinking high answered. ${UNKNOWN}`,
+	);
+	assert.deepEqual(modelsAsked(one), ["large-model"]);
+	const argv = one.calls.filter(({ call }) => call.argv.includes("--print")).at(-1)?.call.argv ?? [];
+	assert.ok(argv.includes("--no-extensions"));
+	assert.deepEqual(argv.slice(7, 9), ["-e", tmpdir()]);
+	const none = machineWorld(github, { config: TWO_PROFILES });
+	assert.deepEqual(engineFindings(await machineFindings(none)), ["engine skipped"]);
+	assert.deepEqual(modelsAsked(none), []);
+});
+
+const geminiProfile = (extension: string) => ({
+	repositories: ["octo/alpha"],
+	engines: {
+		gemini: { provider: "antigravity-acp", model: "gemini-3.8-flash", thinking: "low", extensions: [extension] },
+	},
+});
+
+test("--engine asks Gemini with the settings that a run gets, says that its own tools are off, and leaves nothing behind", async () => {
+	const world = machineWorld(github, { config: geminiProfile(packageOnTheDisk(PACKAGE_OF_ANTIGRAVITY, "0.1.27")) });
+	const owner = homeOfAnOwnerWhoUsesGemini();
+	Object.assign(world.parts.watch.environment, { PI_CODING_AGENT_DIR: owner.agent });
+	const asked: { readonly folder: string; readonly enabledTools: unknown }[] = [];
+	world.answers.pi = (call: Call) => {
+		if (call.argv.includes("--version")) {
+			return okText("1.5.0\n");
+		}
+		const folder = call.environment?.PI_CODING_AGENT_DIR ?? "";
+		const settings = JSON.parse(readFileSync(join(folder, "antigravity-acp-provider", "config.json"), "utf8"));
+		asked.push({ folder, enabledTools: settings.enabledTools });
+		return okText("ready\n");
+	};
+	const finding = (await machineFindings(world, "gemini")).get("engine:gemini");
+	assert.equal(finding?.status, "pass");
+	assert.match(finding?.detail ?? "", /answered\. The provider's own tools: off, because the settings of the run give/);
+	assert.deepEqual(
+		asked.map(({ enabledTools }) => enabledTools),
+		[[]],
+	);
+	assert.equal(existsSync(asked[0]?.folder ?? owner.agent), false);
+	assert.ok(existsSync(join(owner.login, "acp_token.json")), "the login of the owner is still there");
+});
+
+test("--engine warns about an old Gemini package that a run still uses, and fails a new engine whose own tools are on without asking it", async () => {
+	const old = machineWorld(github, { config: geminiProfile(packageOnTheDisk(PACKAGE_OF_ANTIGRAVITY, "0.1.23")) });
+	old.answers.pi = piAnswering(okText("ready\n"));
+	const warned = (await machineFindings(old, "gemini")).get("engine:gemini");
+	assert.equal(warned?.status, "warning");
+	assert.match(warned?.detail ?? "", /answered\. The provider's own tools: on, because .* 0\.1\.23 has no setting/);
+	assert.match(warned && "fix" in warned ? warned.fix : "", /^Install pi-antigravity-acp-provider 0\.1\.24 or later/);
+	const extensions = [packageOnTheDisk("pi-antigravity", "0.17.0")];
+	const added = { provider: "antigravity", model: "large-model", thinking: "low", extensions };
+	const world = machineWorld(github, { config: { repositories: ["octo/alpha"], engines: { added } } });
+	const refused = (await machineFindings(world, "added")).get("engine:added");
+	assert.equal(refused?.status, "fail");
+	assert.match(refused?.detail ?? "", /is refused\. The provider's own tools: on, because pi-antigravity lets/);
+	assert.match(refused && "fix" in refused ? refused.fix : "", /^Use pi-antigravity-acp-provider for Gemini/);
+	assert.deepEqual(modelsAsked(world), []);
+});
+
+const LARGE_MODEL_FAILS = (call: Call) =>
+	call.argv.includes("large-model")
+		? { status: 1, stdout: "", stderr: "Error: Unknown provider\n" }
+		: okText(call.argv.includes("--version") ? "1.5.0\n" : "ready\n");
+
+test("limen doctor --engine ends with 1 when one engine fails, names its field and the command to run again, and ends with 0 without the flag", async () => {
+	const doctor = async (...args: string[]) => {
+		const world = machineWorld(github, { config: TWO_PROFILES, repositories: [repository("octo/alpha")] });
+		installBoth(github, "octo", ["alpha"]);
+		world.answers.pi = LARGE_MODEL_FAILS;
+		const code = await dispatch(["doctor", ...args, "--json"], world.parts);
+		const { passed, checks, next } = JSON.parse(world.script.shown());
+		const failed = checks.filter((check: { status: string }) => check.status === "fail");
+		return { code, passed, failed, next: next.command, asked: modelsAsked(world) };
+	};
+	const all = await doctor("--engine");
+	assert.deepEqual([all.code, all.passed, all.next], [1, false, "limen doctor --engine deep"]);
+	assert.deepEqual(all.failed, [
+		{
+			id: "engine:deep",
+			title: "Engine deep",
+			required: true,
+			status: "fail",
+			detail: `provider one, model large-model, thinking high failed: Error: Unknown provider. ${UNKNOWN}`,
+			fix: 'Log in to that provider in Pi, or name another model in the field "engines.deep" of the configuration file.',
+		},
+	]);
+	const deep = await doctor("--engine", "deep");
+	assert.deepEqual([deep.code, deep.asked], [1, ["large-model"]]);
+	const quick = await doctor("--engine", "quick", "--repo", "octo/alpha");
+	assert.deepEqual([quick.code, quick.passed, quick.asked], [0, true, ["small-model"]]);
+	const without = await doctor();
+	assert.deepEqual([without.code, without.asked], [0, []]);
+	const unknown = await doctor("--engine", "other");
+	assert.deepEqual([unknown.code, unknown.asked], [1, []]);
+	assert.equal(
+		unknown.failed[0].detail,
+		"The configuration defines no engine profile other. Its profiles: deep, quick.",
+	);
+});
+
+test("limen doctor --engine ends with 1 when the default engine fails, and a second name is wrong usage", async () => {
+	const config = { ...TWO_PROFILES, engine: { ...TWO_PROFILES.engine, model: "large-model" }, engines: {} };
+	const world = machineWorld(github, { config, repositories: [repository("octo/alpha")] });
+	installBoth(github, "octo", ["alpha"]);
+	world.answers.pi = LARGE_MODEL_FAILS;
+	assert.equal(await dispatch(["doctor", "--engine"], world.parts), 1);
+	assert.ok(
+		world.script.lines().includes("  limen doctor --engine  Run it again after the fix of the engine."),
+		world.script.shown(),
+	);
+	const wrong = machineWorld(github, { config });
+	assert.equal(await dispatch(["doctor", "--engine", "deep", "quick"], wrong.parts), 2);
+	assert.match(wrong.script.shown(), /^limen: Unexpected argument 'quick'/);
 });
 
 test("gh that is not installed, a key that is not in the key folder and a configuration that the read refuses each fail with what to do", async () => {

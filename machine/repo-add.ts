@@ -14,6 +14,7 @@ import { BRANCH_OF_THE_PREPARE_PULL_REQUEST } from "./repository-templates.ts";
 
 export type RepoAddPlan = {
 	readonly readAs: Reading;
+	readonly asked: string;
 	readonly repository: string;
 	readonly configPath: string;
 	readonly inConfiguration: boolean;
@@ -40,6 +41,12 @@ export async function planRepoAdd(
 	if (config.kind === "wrong") {
 		return { refused: `${config.reason} Correct it first; nothing was written.` };
 	}
+	const target = machine.targetBranch(asked);
+	if (options.opensAPullRequest && target !== undefined) {
+		return {
+			refused: `The target is ${target}. Prepare it by hand instead of opening a setup pull request to the default branch. Use --no-prepare for labels.`,
+		};
+	}
 	const prerequisites = await runChecks(prerequisitesOfARepository(machine, options));
 	const reading = await asThePersonOrTheBuilderApp(machine, asked, options);
 	const checks = repositoryChecks(reading, asked, { addedHere: true });
@@ -47,8 +54,16 @@ export async function planRepoAdd(
 	const reachPassed = findings.some((each) => each.id === "reach" && each.status === "pass");
 	const read = reachPassed ? reading.repository(asked) : undefined;
 	const found = read !== undefined && "facts" in read ? read.facts : undefined;
+	if (
+		found &&
+		!sameName(found.name, asked) &&
+		(target !== undefined || machine.targetBranch(found.name) !== undefined)
+	) {
+		return { refused: `GitHub returned ${found.name} for ${asked}. Check targetBranches before adding it.` };
+	}
 	return {
 		readAs: reading,
+		asked,
 		repository: found?.name ?? asked,
 		configPath: config.path,
 		inConfiguration: repositoriesOf(config).some((each) => sameName(each, asked)),
@@ -66,7 +81,8 @@ type RepoAddChoices = {
 	readonly rule: string;
 	readonly missingLabels: readonly string[];
 };
-type Write = () => Outcome & { readonly number?: number };
+type WriteResult = Outcome & { readonly number?: number };
+type Write = () => WriteResult;
 export type RepoAddRow = { readonly title: string; readonly what: string; readonly write?: Write };
 
 function labelsRow(plan: RepoAddPlan, missing: readonly string[]): RepoAddRow[] {
@@ -91,7 +107,7 @@ function configRow(facts: DoctorFacts, plan: RepoAddPlan): RepoAddRow {
 		return { title: "Configuration", what: `unchanged: ${plan.repository} is in ${file}` };
 	}
 	const verb = existsSync(plan.configPath) ? "change" : "create";
-	const change: ConfigChange = { kind: "add-repository", repository: plan.repository };
+	const change: ConfigChange = { kind: "add-repository", repository: plan.repository, asked: plan.asked };
 	const write = (): Outcome => {
 		const written = changeConfig(plan.configPath, change, facts);
 		return "refused" in written
@@ -101,7 +117,28 @@ function configRow(facts: DoctorFacts, plan: RepoAddPlan): RepoAddRow {
 	return { title: "Configuration", what: `${verb} ${file}: add ${plan.repository}`, write };
 }
 
-function pullRequestRow(facts: DoctorFacts, prepare: Prepare | undefined, rule: string): RepoAddRow[] {
+function stillOnDefault(facts: DoctorFacts, asked: string, prepare: Prepare) {
+	const current = readingOf(facts);
+	const names = sameName(asked, prepare.repository) ? [asked] : [asked, prepare.repository];
+	for (const name of names) {
+		const read = current.repository(name);
+		if (
+			!("facts" in read) ||
+			!sameName(read.facts.name, prepare.repository) ||
+			read.facts.defaultBranch !== prepare.defaultBranch
+		) {
+			return false;
+		}
+	}
+	const config = current.config();
+	return (
+		config.kind === "read" &&
+		names.every((name) => current.targetBranch(name) === undefined) &&
+		config.config.repositories.some((repo) => names.some((name) => sameName(repo, name)))
+	);
+}
+
+function pullRequestRow(facts: DoctorFacts, asked: string, prepare: Prepare | undefined, rule: string): RepoAddRow[] {
 	if (prepare === undefined) {
 		return [];
 	}
@@ -113,13 +150,19 @@ function pullRequestRow(facts: DoctorFacts, prepare: Prepare | undefined, rule: 
 		return [{ title, what: "not needed: the repository is prepared" }];
 	}
 	const what = `open ${BRANCH_OF_THE_PREPARE_PULL_REQUEST} to ${prepare.defaultBranch}: ${filesInWords(prepare)}`;
-	return [{ title, what, write: () => openThePreparePullRequest(facts.program(GH), prepare, rule) }];
+	const write = (): WriteResult => {
+		if (!stillOnDefault(facts, asked, prepare)) {
+			return { outcome: "refused", line: "Cannot confirm the default route. Check targetBranches and plan again." };
+		}
+		return openThePreparePullRequest(facts.program(GH), prepare, rule);
+	};
+	return [{ title, what, write }];
 }
 
 export const repoAddRows = (facts: DoctorFacts, plan: RepoAddPlan, choices: RepoAddChoices): readonly RepoAddRow[] => [
 	...labelsRow(plan, choices.missingLabels),
 	configRow(facts, plan),
-	...pullRequestRow(facts, choices.prepare, choices.rule),
+	...pullRequestRow(facts, plan.asked, choices.prepare, choices.rule),
 ];
 
 export type Applied = {

@@ -4,6 +4,7 @@ import { type ClientRequest, request as http, type IncomingMessage } from "node:
 import { request as https } from "node:https";
 import type { LookupFunction } from "node:net";
 import { type Attempt, traceOf } from "./attempt-trace.ts";
+import { localScoutsIn } from "./local-scout-usage.ts";
 import { piUsageIn } from "./pi-usage.ts";
 
 export type Offer = {
@@ -135,10 +136,11 @@ export function post(receiver: Receiver, offer: Offer, settled: End): () => void
 		}
 		deadline = setTimeout(expire, Math.ceil(remaining)).unref();
 		const usage = record ? await usageBeforeDeadline(record, controller.signal) : undefined;
+		const scouts = record && !controller.signal.aborted ? await localScoutsIn(record) : [];
 		if (controller.signal.aborted) {
 			return;
 		}
-		const body = traceOf(repositoryId, attempt, usage, receiver.secrets);
+		const body = traceOf(repositoryId, attempt, usage, receiver.secrets, scouts);
 		const url = new URL(receiver.endpoint);
 		const send = url.protocol === "https:" ? https : http;
 		resolver = new Resolver();

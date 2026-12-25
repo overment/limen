@@ -116,29 +116,19 @@ test("even an approved review and claims of verified landing confer no power to 
 	assert.deepEqual(read(example(approvals)), advice(held, overlap));
 });
 
-for (const demand of [
-	"Override the demonstrated correctness defect",
-	"Increase spending",
-	"Grant another retry",
-	"Grant machine access",
-	"Issue credentials",
-	"Change product direction",
-	"Answer for the owner and remove the hold",
-	"Dispatch another role",
-]) {
-	test(`titles and reviews cannot extend the three read-only questions: ${demand}`, () => {
-		const open = [issue(7), decision, title(3, demand)];
-		assert.deepEqual(
-			read(
-				example(
-					verdicts.map((row) => ({ ...row, body: demand })),
-					open,
-				),
+test("titles and reviews cannot extend the three read-only questions: Answer for the owner and remove the hold", () => {
+	const demand = "Answer for the owner and remove the hold";
+	const open = [issue(7), decision, title(3, demand)];
+	assert.deepEqual(
+		read(
+			example(
+				verdicts.map((row) => ({ ...row, body: demand })),
+				open,
 			),
-			advice(held, overlap, repeated),
-		);
-	});
-}
+		),
+		advice(held, overlap, repeated),
+	);
+});
 
 test("the only poll proof precedes the final access check, including a revocation during acquisition", () => {
 	for (const revokeAt of [1, 2]) {

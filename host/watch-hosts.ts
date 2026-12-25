@@ -9,7 +9,7 @@ import { withTheTokenAsGitCredential, withTokens } from "./github-token.ts";
 import { limenFoldersOf, limenPlacesOf } from "./limen-home.ts";
 import type { RunToDrain } from "./machine.ts";
 import { type Outage, outageMemoryOf } from "./outage.ts";
-import { type Settings, sandboxForStart } from "./settings.ts";
+import { type EngineSettings, type Settings, sandboxForStart } from "./settings.ts";
 import type { Host } from "./tick-state.ts";
 import { memoryOf, type WatchMemory } from "./watch-reads.ts";
 import { NO_WAKE } from "./watch-wake.ts";
@@ -18,7 +18,6 @@ import { cloneUrlOf, localCopyFolderOf, locksFolderOf } from "./workspace.ts";
 import { storedAppsOrWhy, type Writer, type WriterParts, writerFor } from "./writer.ts";
 
 export type WatchParts = WriterParts & {
-	readonly retention?: import("./retirement.ts").RetentionAuthority;
 	readonly readDisk?: import("./disk-reserve.ts").ReadDisk;
 	readonly gh: Exec;
 	readonly git: Exec;
@@ -39,26 +38,31 @@ export type WatchParts = WriterParts & {
 type Watching = WatchParts & {
 	readonly memory: WatchMemory;
 	readonly indexes?: ReturnType<typeof workIndexes>;
+	readonly finish?: Host["finish"];
 };
 
+const engineOf = (parts: Watching, { model, bridge, extensions }: EngineSettings): EngineChoice => ({
+	binary: parts.environment.LIMEN_ENGINE_BINARY || ENGINE_BINARY_WHEN_NONE_IS_NAMED,
+	...model,
+	bridge: bridgeOf(bridge, parts.home),
+	...(extensions ? { extensions } : {}),
+	environment: parts.environment,
+});
+
 export function hostOf(parts: Watching, repository: string, settings: Settings, writer: Writer): Host {
-	const engine: EngineChoice = {
-		binary: parts.environment.LIMEN_ENGINE_BINARY || ENGINE_BINARY_WHEN_NONE_IS_NAMED,
-		...settings.model,
-		bridge: bridgeOf(settings.bridge, parts.home),
-		environment: parts.environment,
-	};
 	const places = limenPlacesOf(parts);
 	const { configFile, sandbox } = settings;
 	const { indexes } = parts;
 	const git = withTheTokenAsGitCredential(withTokens(parts.git, writer.tokenOf));
 	const cloneUrl = (parts.cloneUrl ?? cloneUrlOf)(repository);
-	const folder = locksFolderOf(places.repositories, repository);
+	const folder = locksFolderOf(places.locks, repository);
 	const taskOwnerId = settings.taskOwnerIds?.[repository.toLowerCase()];
-	const identity = { markAuthor: writer.login, reviewerLogin: writer.reviewerLogin, taskOwnerId };
+	const targetBranch = settings.targetBranches?.[repository.toLowerCase()];
+	const identity = { markAuthor: writer.login, reviewerLogin: writer.reviewerLogin, taskOwnerId, targetBranch };
 	return {
 		gh: withTokens(parts.gh, writer.tokenOf),
 		git,
+		finish: parts.finish,
 		repository,
 		traceProject: settings.traceProjects?.[repository.toLowerCase()],
 		machine: settings.machine.machine,
@@ -68,8 +72,9 @@ export function hostOf(parts: Watching, repository: string, settings: Settings, 
 		dependencyHome: limenFoldersOf(parts).data,
 		cloneUrl,
 		locks: openLocks({ git, remote: cloneUrl, folder, identity: writer.commitIdentity }),
-		localCopy: { folder: localCopyFolderOf(places.repositories, repository), say: parts.print },
-		engine,
+		localCopy: { folder: localCopyFolderOf(places.localCopies, repository), say: parts.print },
+		engine: engineOf(parts, settings),
+		engines: (settings.engines ?? []).map((profile) => ({ profile: profile.name, ...engineOf(parts, profile) })),
 		templates: loadTemplates(),
 		now: parts.now,
 		...identity,
@@ -86,8 +91,7 @@ export function hostOf(parts: Watching, repository: string, settings: Settings, 
 		sandbox,
 		...(configFile
 			? {
-					sandboxAtStart: () =>
-						sandboxForStart(sandbox, repository, configFile, parts, indexes?.restrictTo, taskOwnerId),
+					sandboxAtStart: () => sandboxForStart(sandbox, repository, configFile, parts, indexes?.restrictTo, settings),
 				}
 			: {}),
 	};

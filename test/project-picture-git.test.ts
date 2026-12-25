@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { pollRepository } from "../github/poll.ts";
 import type { Exec } from "../host/exec.ts";
 import { readProjectPicture } from "../host/project-snapshot.ts";
-import { gitHubWith, issue, pullRequest, R } from "./poll-world.ts";
+import { gitHubWith, issue, isTitleRead, pullRequest, R, titleChecks } from "./poll-world.ts";
 import { issues, now } from "./project-picture-example.ts";
 import { disposableCheckout, projectRead } from "./project-picture-git.ts";
 import { gitIn } from "./project-repository.ts";
@@ -242,38 +242,36 @@ test("the clock cannot go backwards during Git acquisition even when the poll st
 test("one private title proof per read, and a revoked writer gets facts alone on the next read", () => {
 	const { input } = projectRead(world);
 	const organization = { owner: { __typename: "Organization", id: "org" }, visibility: "PRIVATE" };
-	let permission = "WRITE";
-	const github = gitHubWith(issues, world.pulls, undefined, (page) => {
-		if (page === 1) {
-			return organization;
+	let permission = "write";
+	const poll = gitHubWith(issues, world.pulls, undefined, () => organization);
+	const checks: string[] = [];
+	const gh: Exec = (call) => {
+		if (call.argv.includes("graphql") && !isTitleRead(call)) {
+			return poll.gh(call);
 		}
-		const pageInfo = { hasNextPage: false };
-		const edges = [{ permission, node: { __typename: "User", id: "owner" } }];
-		return {
-			...organization,
-			issues: { pageInfo, totalCount: issues.length, nodes: issues },
-			collaborators: { pageInfo, totalCount: edges.length, edges },
-		};
-	});
-	input.work.poll = pollRepository(github.gh, R);
+		checks.push(isTitleRead(call) ? "titles" : "access");
+		return titleChecks(issues, { owner: permission }, organization)(call);
+	};
+	input.work.poll = pollRepository(gh, R);
 	assert.match(readProjectPicture(input, access, clock).picture, /Choose a policy/);
-	permission = "READ";
+	permission = "read";
 	const result = readProjectPicture(input, access, clock);
 	assert.doesNotMatch(JSON.stringify(result), /Choose a policy|Save drafts/);
-	assert.match(result.picture, /blocked \(needs-owner\) \[title withheld\]/);
-	assert.equal(github.calls.length, 3);
+	assert.match(result.picture, /blocked \(needs-owner\) \[title withheld: author has no write access\]/);
+	assert.deepEqual(checks, ["titles", "access", "titles", "access"]);
+	assert.equal(poll.calls.length, 1);
 });
 
 test("revoked proof held by the caller cannot survive the access recheck", () => {
 	const { input } = projectRead(world);
 	const proof = input.work.poll.forRun(R, "main", 7);
 	assert.ok(proof);
-	const titles = new Map(proof.titles);
-	input.work.poll = { ...input.work.poll, forRun: () => ({ ...proof, titles }) };
+	const ownerTitles = new Map(proof.ownerTitles);
+	input.work.poll = { ...input.work.poll, forRun: () => ({ ...proof, ownerTitles }) };
 	let checks = 0;
 	const check = () => {
 		if (++checks === 2) {
-			titles.clear();
+			ownerTitles.clear();
 		}
 		return scope;
 	};

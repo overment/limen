@@ -1,4 +1,5 @@
 import { questionBeforeStart, reviewerVerdictLimit, reviewsOfTheNewestRequest, withEarlierReviews } from "./budget.ts";
+import { stepThatStartsNoBuilder } from "./failed-checks.ts";
 import {
 	aStoppedBuilderRunHoldsTheLanding,
 	builderRunThatDiedAndNoRunFollowed,
@@ -12,7 +13,8 @@ import {
 	whyAFastTrackCannotMerge,
 } from "./landing.ts";
 import { mustGetAReview, pathsThatCodeNeverMerges, ruleAllowsTheMergeButForItsPaths } from "./merge-rule.ts";
-import { NOTHING, type StartDecision, servesThePlace, startOrAsk } from "./start.ts";
+import { whyItWaits } from "./prerequisites.ts";
+import { NOTHING, type StartDecision, startOrAsk, whyNoStartHere } from "./start.ts";
 import type {
 	Blocker,
 	IssueView,
@@ -86,13 +88,14 @@ function startThatTheGateIsDueFor(issue: IssueView, pullRequest: PullRequestView
 	if (step === "wait") {
 		return undefined;
 	}
-	if (step !== "clear") {
+	const noBlockerForABuilder = step === "clear" || step === "failed-outside-the-code";
+	if (!noBlockerForABuilder) {
 		return step;
 	}
 	if (aStoppedBuilderRunHoldsTheLanding(issue)) {
 		return "builder-run-after-a-stop";
 	}
-	return pullRequestThatAReviewIsDueFor(issue) ? "review" : undefined;
+	return step === "clear" && pullRequestThatAReviewIsDueFor(issue) ? "review" : undefined;
 }
 
 function questionAtTheGate(
@@ -136,6 +139,10 @@ function stepOrAsk(issue: IssueView, machine: MachineView, limits: Limits, now: 
 	if (!pullRequest || pullRequest.merged || !isAtTheGate(issue)) {
 		return NOTHING;
 	}
+	const failed = stepThatStartsNoBuilder(issue, pullRequest);
+	if (failed) {
+		return failed === "wait" ? NOTHING : { kind: "ask-owner", issue: issue.number, ...failed };
+	}
 	const due = startThatTheGateIsDueFor(issue, pullRequest);
 	if (!due) {
 		return NOTHING;
@@ -144,8 +151,9 @@ function stepOrAsk(issue: IssueView, machine: MachineView, limits: Limits, now: 
 	if (question) {
 		return { kind: "ask-owner", issue: issue.number, ...question };
 	}
-	if (!servesThePlace(issue, machine)) {
-		return NOTHING;
+	const notHere = whyNoStartHere(issue, machine);
+	if (notHere) {
+		return notHere;
 	}
 	return {
 		kind: "wants-a-start",
@@ -163,17 +171,23 @@ function goOnOrAsk(issue: IssueView, machine: MachineView, limits: Limits, now: 
 	}
 	const question = questionBeforeStart(issue, limits);
 	if (question) {
-		const reason = `${question.reason}, and the task is not done: the builder run ${continued.run} ended continue`;
+		const reason = `${question.reason}, and the task is not done: the builder run ${continued.run} ended ${continued.outcome}`;
 		return { kind: "ask-owner", issue: issue.number, ...question, reason };
 	}
-	if (!servesThePlace(issue, machine)) {
-		return NOTHING;
+	const notHere = whyNoStartHere(issue, machine);
+	if (notHere) {
+		return notHere;
 	}
 	const oldestUnseen = issue.runs.at(-1)?.endedAt ?? now;
 	return { kind: "wants-a-start", issue: issue.number, attempt: issue.runs.length + 1, oldestUnseen };
 }
 
-export function startOrReview(issue: IssueView, machine: MachineView, limits: Limits, now: number): StartDecision {
+export function startWithNoPrerequisite(
+	issue: IssueView,
+	machine: MachineView,
+	limits: Limits,
+	now: number,
+): StartDecision {
 	const decision = startOrAsk(issue, machine, limits);
 	if (decision.kind !== "nothing") {
 		return decision;
@@ -184,4 +198,9 @@ export function startOrReview(issue: IssueView, machine: MachineView, limits: Li
 	}
 	const step = stepOrAsk(issue, machine, limits, now);
 	return step.kind === "nothing" ? askToMergeByHandOnce(issue) : step;
+}
+
+export function startOrReview(issue: IssueView, machine: MachineView, limits: Limits, now: number): StartDecision {
+	const decision = startWithNoPrerequisite(issue, machine, limits, now);
+	return decision.kind === "wants-a-start" ? (whyItWaits(issue) ?? decision) : decision;
 }

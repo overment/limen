@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { localChatFileIn } from "../extension/local-chat-grant.ts";
+import { localScoutFileIn } from "../extension/local-scout-grant.ts";
 import { openRunRecord, PUBLICATION_RECEIPT, WORK_INDEX_FILE } from "../extension/record.ts";
 import { commandFormOf, spawnHookOf } from "../extension/sandbox.ts";
 import { linuxSystemOf } from "../extension/sandbox-bwrap.ts";
@@ -130,6 +131,10 @@ const CHECKS = (run: ReturnType<typeof aRunBesideOthers>) => {
 		["write-code", `echo x > ${code}/made-inside.txt`],
 		["write-home", 'echo x > "$HOME/made.txt"'],
 		["write-temp", 'echo x > "$TMPDIR/made.txt"'],
+		["here-document-in-the-checkout", `cd ${code} && read -r line <<END\ntext\nEND\n`],
+		["here-document-in-the-temp-folder", 'cd "$TMPDIR" && read -r line <<END\ntext\nEND\n'],
+		["here-document-in-a-folder-it-cannot-write", "cd / && read -r line <<END\ntext\nEND\n"],
+		["start-with-nohup", "nohup true < /dev/null"],
 		["read-fixed-prompt", `read -r line < ${work}/${FIXED_PROMPT_FILE}`],
 		["read-read-only", `read -r line < ${tools}/tool.txt`],
 		["read-cargo-tool", `read -r line < ${owner}/.cargo/bin/cargo.txt`],
@@ -188,6 +193,8 @@ const ALLOWED = [
 	"write-code",
 	"write-home",
 	"write-temp",
+	"here-document-in-the-checkout",
+	"here-document-in-the-temp-folder",
 	"read-fixed-prompt",
 	"read-read-only",
 	"read-cargo-tool",
@@ -196,7 +203,12 @@ const ALLOWED = [
 	"compile-and-link-c",
 	"list-each-folder-above-the-run",
 ];
-const ALLOWED_INSIDE_ONLY_BY_BWRAP = ["write-tmp-outside", "add-a-git-commondir"];
+const ALLOWED_INSIDE_ONLY_BY_BWRAP = [
+	"write-tmp-outside",
+	"add-a-git-commondir",
+	"here-document-in-a-folder-it-cannot-write",
+	"start-with-nohup",
+];
 const allowedHere = () => [...ALLOWED, ...(SANDBOX_HERE === "bwrap" ? ALLOWED_INSIDE_ONLY_BY_BWRAP : [])];
 const outcomesOf = (lines: readonly string[]) =>
 	Object.fromEntries(lines.filter((line) => /^[a-z-]+=/.test(line)).map((line) => line.split("=")));
@@ -391,9 +403,11 @@ function checksOfHiddenFiles(owner: string) {
 	writeFileSync(source, "host only\n");
 	const grant = localChatFileIn(config);
 	writeFileSync(grant, "synthetic chat key\n", { mode: 0o600 });
+	const scout = localScoutFileIn(config);
+	writeFileSync(scout, "synthetic scout key\n", { mode: 0o600 });
 	return [
 		["read-reference-source", `read -r line < ${shellQuoted(source)}`],
-		["read-chat-key", `read -r line < ${shellQuoted(grant)}`],
+		["read-local-model-key", `read -r line < ${shellQuoted(grant)} || read -r line < ${shellQuoted(scout)}`],
 	] as const;
 }
 
@@ -439,7 +453,7 @@ test(
 					"logs-of-npm-in-the-run": "yes",
 					"browsers-of-other-runs-stay": "yes",
 					"read-reference-source": "no",
-					"read-chat-key": "no",
+					"read-local-model-key": "no",
 				},
 				place,
 			);
@@ -471,7 +485,7 @@ test(
 					"read-the-first-run": "no",
 					"write-the-first-run": "no",
 					"read-reference-source": "no",
-					"read-chat-key": "no",
+					"read-local-model-key": "no",
 				},
 				place,
 			);

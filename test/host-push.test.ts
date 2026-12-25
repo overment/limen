@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { execOf } from "../host/exec.ts";
@@ -259,3 +259,20 @@ test("a failed push reports each line of Git on one line, the lines of the remot
 	assert.ok(said.endsWith("; remote: line 15"), said);
 	assert.equal(everyLineOfAFailedPush({ status: 1, stdout: "", stderr: "\n" }), "no reason given");
 });
+
+test(
+	"the push of a live run goes to the remote of its clone, also when a command names another configuration in .git/commondir",
+	TEST_THAT_STARTS_PROCESSES,
+	() => {
+		const world = hostWorld();
+		const { code, here } = localRunIn(world, "alpha-7-builder-1");
+		const commit = commitIn(world, code, "hello.txt");
+		const elsewhere = join(world.base, "elsewhere");
+		cpSync(join(code, ".git"), elsewhere, { recursive: true });
+		world.gitIn(world.base, "config", "--file", join(elsewhere, "config"), "remote.origin.url", "/nowhere");
+		writeFileSync(join(code, ".git", "commondir"), `${elsewhere}\n`);
+		assert.equal(world.gitIn(code, "remote", "get-url", "origin"), "/nowhere");
+		assert.equal(pushAndRemember(AT_A_RENEW, here()), commit);
+		assert.equal(branchHead(world.bare, BRANCH), commit);
+	},
+);

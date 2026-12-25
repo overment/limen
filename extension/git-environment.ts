@@ -1,3 +1,6 @@
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
+
 export const LOCAL_GIT_VARIABLES = [
 	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
 	"GIT_CONFIG",
@@ -24,4 +27,9 @@ export function withoutLocalGitVariables(
 	environment: Readonly<Record<string, string | undefined>> = process.env,
 ): Record<string, string | undefined> {
 	return Object.fromEntries(Object.entries(environment).filter(([name]) => !isLocalGitVariable(name)));
+}
+
+export function variablesThatKeepGitInTheCheckout(checkout: string): Record<string, string> {
+	const git = join(checkout, ".git");
+	return lstatSync(git, { throwIfNoEntry: false })?.isDirectory() ? { GIT_COMMON_DIR: git } : {};
 }

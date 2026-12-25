@@ -26,7 +26,7 @@ const shown = (finding: { status: string; detail: string; fix?: string } | undef
 test("the check instructions warns for a missing file and for an older version, and passes the text of the project", async () => {
 	assert.equal(
 		shown((await checkOf("instructions", { ".github/limen.md": "Version 0 of this file.\n" })).finding),
-		"warning | .github/limen.md is version 0, and this Limen writes version 17. | limen repo add octo/alpha offers it in a pull request.",
+		"warning | .github/limen.md is version 0, and this Limen writes version 19. | limen repo add octo/alpha offers it in a pull request.",
 	);
 	assert.equal(
 		shown((await checkOf("instructions", { ".github/limen.md": "# Our rules for agents\n" })).finding),
@@ -34,7 +34,7 @@ test("the check instructions warns for a missing file and for an older version, 
 	);
 	assert.equal(
 		shown((await checkOf("instructions", { ".github/limen.md": instructionsText() })).finding),
-		"pass | .github/limen.md is version 17.",
+		"pass | .github/limen.md is version 19.",
 	);
 	assert.equal((await checkOf("instructions", {})).finding?.status, "warning");
 });

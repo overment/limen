@@ -1,3 +1,6 @@
+import { join } from "node:path";
+import { meshyGrant } from "../extension/meshy-grant.ts";
+import { readWebGrant, trustedClient } from "../extension/web-grant.ts";
 import { COMMAND_NAME } from "../host/command-name.ts";
 import { ENGINE_BINARY_WHEN_NONE_IS_NAMED } from "../host/engine.ts";
 import { type Answer, type Exec, firstLineOf, STATUS_WHEN_THE_PROCESS_DID_NOT_RUN } from "../host/exec.ts";
@@ -167,4 +170,75 @@ export const configCheck = (reading: Reading): Check => ({
 	title: "Configuration",
 	required: true,
 	run: () => configResult(reading),
+});
+
+function webResearchResult(data: string, trusted: typeof trustedClient): CheckResult {
+	const grant = readWebGrant(join(data, "web-research"));
+	switch (grant) {
+		case "missing":
+			return { status: "pass", detail: "Disabled (no approval)." };
+		case "directory":
+			return {
+				status: "warning",
+				detail: "Invalid or unreadable web-research directory.",
+				fix: "Use a directory you own (0700) with no symlinks in its path.",
+			};
+		case "file":
+			return {
+				status: "warning",
+				detail: "Invalid or unreadable approval file.",
+				fix: "Use a regular web-research/approval file you own (0600, no links, at most 512 bytes).",
+			};
+		case "format":
+			return {
+				status: "warning",
+				detail: "Invalid approval format.",
+				fix: "Check the three lines and pinned store paths in web-research/approval against docs/reference.md.",
+			};
+	}
+	for (const client of ["brave-search", "firecrawl-local"] as const) {
+		try {
+			if (!trusted(grant[client])) {
+				return {
+					status: "warning",
+					detail: `Untrusted Nix client: ${client}.`,
+					fix: "Check the approved binary's ownership, permissions and physical store path.",
+				};
+			}
+		} catch {
+			return {
+				status: "warning",
+				detail: `Missing or unreadable Nix client: ${client}.`,
+				fix: "Restore the approved store binary or update the pin in web-research/approval.",
+			};
+		}
+	}
+	return { status: "pass", detail: "Enabled: web_search, firecrawl_read (sandbox-exec)." };
+}
+
+export const meshyCheck = (data: string): Check => ({
+	id: "meshy",
+	title: "Meshy",
+	required: false,
+	async run() {
+		const approval = await meshyGrant(data);
+		if (approval === "missing") {
+			return { status: "pass", detail: "Disabled (no approval)." };
+		}
+		if (approval === "invalid") {
+			return {
+				status: "warning",
+				detail: "Invalid Meshy approval or key.",
+				fix: "Check the private meshy directory (0700), approval and key (0600, no links) against docs/reference.md.",
+			};
+		}
+		return { status: "pass", detail: "Enabled: meshy_generate, meshy_status, meshy_download (sandbox-exec)." };
+	},
+});
+
+export const webResearchCheck = (data: string, trusted = trustedClient): Check => ({
+	id: "web-research",
+	title: "Web research",
+	required: false,
+	run: () => webResearchResult(data, trusted),
 });

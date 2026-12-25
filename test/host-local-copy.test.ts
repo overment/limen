@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { type Answer, type Call, execOf } from "../host/exec.ts";
 import { lockFileOfTheLocalCopy, lockLineOf } from "../host/lock-file.ts";
 import { headOfBranch, pushWithALease } from "../host/push.ts";
+import type { Sharing } from "../host/shared-objects.ts";
 import { cloneOf, localCopyFolderOf, MOST_MS_OF_A_FULL_CLONE, prepareWorkspace } from "../host/workspace.ts";
 import { branchHead } from "./fake-gh.ts";
 import { hostWorld } from "./host-world.ts";
@@ -16,6 +17,11 @@ import { TEST_THAT_STARTS_PROCESSES } from "./session.ts";
 const USER_OF_THE_COPY = join(import.meta.dirname, "local-copy-user.ts");
 const A_PROCESS_THAT_DOES_NOT_EXIST = 2_147_483_646;
 const SHORT_WAIT_FOR_THE_LOCK_MS = 120;
+const sharing: Sharing = {
+	whyNot: () => "this test shares nothing",
+	take: () => assert.fail("this test shares nothing"),
+};
+const WHOLE = "with a whole copy of its objects, because this test shares nothing.";
 type Refusal = (call: Call) => boolean;
 
 function copyWorld(refuses: Refusal = () => false) {
@@ -32,6 +38,7 @@ function copyWorld(refuses: Refusal = () => false) {
 		folder,
 		say: (line: string) => lines.push(line),
 		mostWaitForTheLockMs: SHORT_WAIT_FOR_THE_LOCK_MS,
+		sharing,
 	};
 	const source = { git, cloneUrl: world.bare, localCopy };
 	const next = { clone: 0 };
@@ -58,7 +65,7 @@ test(
 			return execOf("git")(call);
 		};
 		const folder = localCopyFolderOf(join(world.base, "repositories"), "Octo/Alpha");
-		const localCopy = { folder, say: () => undefined };
+		const localCopy = { folder, say: () => undefined, sharing };
 		assert.equal(MOST_MS_OF_A_FULL_CLONE, 180_000);
 		cloneOf({ git, cloneUrl: world.bare, localCopy: undefined }, [], join(world.base, "with-no-copy"));
 		cloneOf({ git, cloneUrl: world.bare, localCopy }, [], join(world.base, "first-use"));
@@ -89,7 +96,7 @@ test(
 		]);
 		assert.deepEqual(verbs(), [BUILD, WITH_THE_COPY]);
 		assert.deepEqual(lines, [
-			`The local copy ${folder} gave the project to ${to} after a build of the copy with git clone --bare.`,
+			`The local copy ${folder} gave the project to ${to} after a build of the copy with git clone --bare, ${WHOLE}`,
 		]);
 		assert.equal(world.gitIn(folder, "rev-parse", "--is-bare-repository"), "true");
 		assert.equal(world.gitIn(folder, "rev-parse", "main"), world.gitIn(world.bare, "rev-parse", "main"));
@@ -123,7 +130,7 @@ test(
 			"+refs/heads/*:refs/heads/*",
 		]);
 		assert.deepEqual(verbs(), [["fetch"], WITH_THE_COPY]);
-		assert.deepEqual(lines, [`The local copy ${folder} gave the project to ${to} after git fetch.`]);
+		assert.deepEqual(lines, [`The local copy ${folder} gave the project to ${to} after git fetch, ${WHOLE}`]);
 		assert.equal(world.gitIn(folder, "rev-parse", "main"), main);
 		assert.equal(world.gitIn(folder, "rev-parse", "run/7"), branch);
 		assert.equal(world.gitIn(folder, "for-each-ref", "refs/heads/run/1"), "");
@@ -146,7 +153,7 @@ test(
 		assert.match(noGitFolder.lines[0] ?? "", / did not give the project to .*: git fetch failed \(exit 128\): fatal: /);
 		assert.match(
 			noGitFolder.lines[1] ?? "",
-			/ gave the project to .* after a build of the copy with git clone --bare\.$/,
+			/ gave the project to .* after a build of the copy with git clone --bare, with a whole copy/,
 		);
 		assert.equal(noGitFolder.lines.length, 2);
 		assert.equal(noGitFolder.world.gitIn(noGitFolder.folder, "fsck", "--no-dangling"), "");
@@ -235,7 +242,7 @@ test(
 		const source = {
 			git: checkoutFails,
 			cloneUrl: world.bare,
-			localCopy: { folder, say: (line: string) => lines.push(line) },
+			localCopy: { folder, say: (line: string) => lines.push(line), sharing },
 		};
 		assert.throws(
 			() => cloneOf(source, [], join(world.base, "code")),
@@ -291,9 +298,9 @@ test(
 			ends.map((end) => end.output).join("\n"),
 		);
 		const said = ends.flatMap((end) => end.output.split("\n").filter((line) => line.startsWith("The local copy")));
-		assert.deepEqual(said.map((line) => line.replace(/^.* after /, "")).sort(), [
-			"a build of the copy with git clone --bare.",
-			"git fetch.",
+		assert.deepEqual(said.map((line) => line.replace(/^.* after (.*?), with .*$/, "$1")).sort(), [
+			"a build of the copy with git clone --bare",
+			"git fetch",
 		]);
 		assert.equal(world.gitIn(folder, "fsck", "--no-dangling"), "");
 		for (const to of targets) {

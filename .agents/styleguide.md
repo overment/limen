@@ -4,7 +4,7 @@ How code is written and organized here. It does not cover product scope or how t
 
 ## Shape
 
-- Small, direct TypeScript that Node 24 and Pi run as it is. No build step.
+- Small, direct TypeScript that Node 24 and the engine run as it is. No build step.
 - One file, one job. Do not add `index.ts`, `types.ts`, `utils.ts`, barrels, enums or a shared helper bag.
 - Plain functions, union types and early returns. No classes and no frameworks.
 - No runtime dependency.
@@ -52,7 +52,7 @@ A name may be long when it replaces a sentence. A name that needs a comment is t
 
 TypeScript in strict mode, Biome's recommended rules plus the rules that `biome.json` names, and the tests. A warning fails the check. The rules and their reasons:
 
-- No `any`: it turns the checker off for everything that it touches. Declare the part of an outside API that the code uses, as `extension/pi-api.ts` does for Pi.
+- No `any`: it turns the checker off for everything that it touches. Declare the part of an outside API that the code uses, in one file that has the name of that API, as `extension/` does for the engine.
 - No non-null assertion (`x!`) and no cast to silence the checker. Write a check, a narrowed type or an early return.
 - Lines of 120 columns at most. Braces on every `if`, `for` and `else` body.
 - Flat control flow: no `else` after `return`, because it only adds nesting, and no nested ternary, because the reader must evaluate every branch.
@@ -64,7 +64,7 @@ TypeScript in strict mode, Biome's recommended rules plus the rules that `biome.
 
 - A new behavior has a test that fails without it. Check that once: break the line and see the test fail.
 - A test starts a program only when that program, or real Git, is what it tests, and it waits on an event, never on a fixed sleep. Each start can wait seconds on a busy Mac.
-- `npm run check` stays under 45 seconds on a quiet machine. A change that takes it over finds the slowest test files (`node --test` prints the time of each test) and cuts program starts.
+- The target for `npm run check` is 45 seconds on a quiet machine. A busy one needs longer: runs on a shared Mac took 64 to 124 seconds in December 2026, with nothing wrong. Before you blame a change, time the base commit on the same machine. A change that adds time finds the slowest test files (`node --test` prints the time of each test) and cuts program starts.
 
 ## Avoid
 

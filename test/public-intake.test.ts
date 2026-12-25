@@ -12,6 +12,7 @@ import { repositoriesOfEachTick } from "../host/settings.ts";
 import { watchCommand } from "../host/watch.ts";
 import { REVIEWER } from "./app-command-world.ts";
 import { apiPathOf, type FakeUser, fieldOf, OWNER, ok } from "./fake-gh.ts";
+import { linkReadOf } from "./fake-gh-links.ts";
 import { fakeGitHubOfThisFile } from "./fake-github-of-this-file.ts";
 import { lockIn } from "./locks-in-a-remote.ts";
 import { ISSUE, reviewWorld } from "./review-world.ts";
@@ -65,7 +66,7 @@ function scene(visibility: unknown, issue: object, configure = true) {
 	github.permissions.set(visitor.login, "write");
 	world.writeConfig(configure ? pinned : config);
 	const gh: Exec = (call) => {
-		if (apiPathOf(call.argv) !== "graphql") {
+		if (apiPathOf(call.argv) !== "graphql" || linkReadOf(call)) {
 			return world.parts.gh(call);
 		}
 		if (fieldOf(call.argv, "number", call.stdin)) {
@@ -159,11 +160,50 @@ test("no claim for a labelled report, edit, outside assignment or incomplete his
 	}
 });
 
+test("only a verified assignment can prompt a role question on a pinned repository", async () => {
+	const role = { name: "role:reviewer" };
+	for (const actor of [owner, outsider]) {
+		const review = reviewWorld(api, task.body, { labels: [label.name, role.name] });
+		const { world, github } = review;
+		world.writeConfig(pinned);
+		const gh = publicGitHub(review, () => ({
+			labels: page([label, role]),
+			timelineItems: page([assigned, { ...assigned, actor, label: role }]),
+		}));
+		assert.equal(await watchUntil(review, gh, () => true), 0);
+		assert.equal(github.comments.length, actor === owner ? 1 : 0, world.lines.join("\n"));
+		assert.equal(review.issue()?.labels.includes("needs-owner"), actor === owner, world.lines.join("\n"));
+		assert.deepEqual(localRunsHere(world.runsRoot), []);
+	}
+});
+
+test(
+	"only the pinned owner chooses the engine of a run: another actor's engine label refuses the issue, and the owner's label reaches the start",
+	TEST_THAT_STARTS_PROCESSES,
+	async () => {
+		const engine = { name: "engine:deep" };
+		const engines = { deep: { ...FAKE_MODEL, model: "large-model" } };
+		for (const actor of [owner, outsider]) {
+			const world = scene("PUBLIC", {
+				...task,
+				labels: page([label, engine]),
+				timelineItems: page([assigned, { ...assigned, actor, label: engine }]),
+			});
+			world.writeConfig({ ...pinned, engines });
+			assert.equal(await world.run(), 0);
+			const models = localRunsHere(world.runsRoot).map(({ facts }) => [facts.model, facts.engineProfile]);
+			assert.deepEqual(models, actor === owner ? [["fake/large-model off", "deep"]] : [], world.lines.join("\n"));
+		}
+	},
+);
+
 test("the watch checks visibility on every page and rejects partial pinned polls", () => {
 	const repository = { nameWithOwner: ALPHA, databaseId: 1, visibility: "PRIVATE" };
 	const first = { repository, issues: page([]), pulls: page([]), cost: 1, partial: false };
 	const check = checkWatchPage({ repository: ALPHA, taskOwnerId: pin });
 	check(first);
+	const routed = checkWatchPage({ repository: ALPHA, taskOwnerId: pin, targetBranch: "staging" });
+	assert.throws(() => routed({ ...first, repository: { ...repository, visibility: "INTERNAL" } }), /private/);
 	for (const visibility of ["PUBLIC", "INTERNAL", undefined]) {
 		assert.throws(() => check({ ...first, repository: { ...repository, visibility } }));
 	}
@@ -264,7 +304,7 @@ type ReviewWorld = ReturnType<typeof reviewWorld>;
 
 function publicGitHub({ world, github, issue }: ReviewWorld, edit: () => object): Exec {
 	return (call) => {
-		if (apiPathOf(call.argv) !== "graphql") {
+		if (apiPathOf(call.argv) !== "graphql" || linkReadOf(call)) {
 			return world.parts.gh(call);
 		}
 		const number = Number(fieldOf(call.argv, "number", call.stdin));

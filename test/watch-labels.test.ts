@@ -3,6 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { labelsOfAMachine } from "../github/names.ts";
 import type { Call } from "../host/exec.ts";
 import { labelsOfEachRepositoryOnce } from "../host/watch-labels.ts";
 import { BUILDER_OF_THE_WORLDS, fakeGitHub, pollOf, requestsOf } from "./fake-gh.ts";
@@ -85,6 +86,19 @@ test("the watch creates each missing label of the machine as the builder App whe
 	]);
 });
 
+test("the watch creates one engine label for each profile of its machine, and none for a profile of another machine", async () => {
+	const world = worldThatStopsAfter(1);
+	const engines = { deep: { ...FAKE_MODEL, model: "large-model" }, quick: FAKE_MODEL };
+	world.writeConfig({ repositories: [ALPHA], places: ["mac"], engine: FAKE_MODEL, engines });
+	const alpha = world.githubOf(ALPHA);
+	alpha.labels.set("engine:other", COLOR_OF_A_LABEL_THAT_A_PERSON_CHOSE);
+	assert.equal(await world.watch(), 0, world.lines.join("\n"));
+	assert.deepEqual(
+		[...alpha.labels.keys()],
+		["engine:other", "run:mac", "engine:deep", "engine:quick", "needs-owner", "review", "stop", "fast"],
+	);
+});
+
 test("a repository that has each label of the machine costs one read of its labels in all ticks, and gets no write and no line", async () => {
 	const world = worldThatStopsAfter(3);
 	theLabelsOfTheMachineExistIn(world.githubOf(ALPHA), PLACES);
@@ -129,7 +143,7 @@ test("a label that cannot be created does not stop the watch: the other labels a
 test("a repository whose writer does not work is not checked, and it is checked once in the first tick in which its writer works", () => {
 	const github = fakeGitHub(ALPHA, join(mkdtempSync(join(tmpdir(), "limen-watch-labels-")), "alpha.git"));
 	const lines: string[] = [];
-	const makeSureOfTheLabels = labelsOfEachRepositoryOnce(["mac"], (line) => lines.push(line));
+	const makeSureOfTheLabels = labelsOfEachRepositoryOnce(labelsOfAMachine(["mac"]), (line) => lines.push(line));
 	const host = { gh: github.exec, repository: ALPHA };
 	makeSureOfTheLabels([ALPHA], new Map([[ALPHA, "The App is not installed."]]));
 	makeSureOfTheLabels([], new Map([[ALPHA, host]]));

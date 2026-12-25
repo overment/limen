@@ -33,6 +33,7 @@ test("one poll of a repository with 100 open issues and 40 open pull requests is
 		labels: ["run:mac"],
 		change: JSON.stringify([AT, 2, ["run:mac"]]),
 		updatedAt: AT,
+		blockedBy: [],
 	});
 });
 
@@ -68,7 +69,7 @@ test("only a personal owner's unedited issue title is evidence, never a change m
 	const { gh, calls } = gitHubWith(rows, []);
 	const poll = pollRepository(gh, R);
 	const evidence = poll.forRun(R, "main", 100);
-	assert.deepEqual([...(evidence?.titles ?? [])], [[1, "A draft"]]);
+	assert.deepEqual([...(evidence?.ownerTitles ?? [])], [[1, "A draft"]]);
 	assert.equal(poll.forRun("another/demo", "main", 100), undefined);
 	assert.equal(poll.forRun(R, "next", 100), undefined);
 	assert.deepEqual(poll.issues, pollOf(rows.length, 0).poll.issues);

@@ -1,8 +1,10 @@
 import { GITHUB, installLinkOf } from "../apps/manifest.ts";
 import { fieldsOf, listOf, parseJson, textIn } from "../github/api-json.ts";
-import { placeLabel } from "../github/names.ts";
-import { DEFAULT_RULE, RULE_FILE } from "../github/repository-rule.ts";
+import { engineLabel, placeLabel, sameName } from "../github/names.ts";
+import { DEFAULT_RULE, RULE_FILE, targetRuleProblem } from "../github/repository-rule.ts";
+import { validDefaultForTarget } from "../github/target-branch.ts";
 import { COMMAND_NAME } from "../host/command-name.ts";
+import { messageOf } from "../host/error-facts.ts";
 import { MERGE_METHODS } from "../loop/world.ts";
 import type { Check, CheckResult } from "./check.ts";
 import { identityInWords, type ReadIdentity } from "./read-identity.ts";
@@ -57,6 +59,36 @@ export const reachCheck = (reading: Reading, repository: string): Check => ({
 	run: () => reachResult(reading, repository),
 });
 
+function targetResult(reading: Reading, repository: string, branch: string): CheckResult {
+	const read = reading.repository(repository);
+	const fix = `Check targetBranches for ${repository} and access to the non-default branch ${branch}.`;
+	if (
+		!("facts" in read) ||
+		!read.facts.isPrivate ||
+		!read.facts.privateVisibility ||
+		!sameName(read.facts.name, repository)
+	) {
+		return { status: "fail", detail: `Cannot verify the private repository ${repository} for target ${branch}.`, fix };
+	}
+	if (!validDefaultForTarget(read.facts.defaultBranch, branch)) {
+		return { status: "fail", detail: `Target ${branch} must not be the default branch.`, fix };
+	}
+	try {
+		const commit = reading.targetCommit(repository);
+		return { status: "pass", detail: `The target branch is ${branch} at ${commit}.` };
+	} catch (error) {
+		return { status: "fail", detail: `Cannot verify target ${branch}: ${messageOf(error)}`, fix };
+	}
+}
+
+export const targetCheck = (reading: Reading, repository: string, branch: string): Check => ({
+	id: "target",
+	title: "Target branch",
+	required: true,
+	needs: "reach",
+	run: () => targetResult(reading, repository, branch),
+});
+
 export function issuesCheck(reading: Reading, repository: string): Check {
 	const issuesResult = (): CheckResult => {
 		const read = reading.repository(repository);
@@ -75,16 +107,22 @@ export function issuesCheck(reading: Reading, repository: string): Check {
 const sameLabel = (a: string) => (b: string) => a.toLowerCase() === b.toLowerCase();
 
 function labelsResult(reading: Reading, repository: string): CheckResult {
-	const places = reading.settings().machine.places.map(placeLabel);
-	const missing = reading.missingLabels(repository).filter((label) => places.some(sameLabel(label)));
+	const { places, engines = [] } = reading.settings().machine;
+	const chosenByAPerson = [...places.map(placeLabel), ...engines.map(engineLabel)];
+	const missing = reading.missingLabels(repository).filter((label) => chosenByAPerson.some(sameLabel(label)));
 	if (missing.length === 0) {
-		return { status: "pass", detail: `The labels of the places of this machine exist: ${places.join(", ")}.` };
+		const what = engines.length > 0 ? "places and the engine profiles" : "places";
+		return {
+			status: "pass",
+			detail: `The labels of the ${what} of this machine exist: ${chosenByAPerson.join(", ")}.`,
+		};
 	}
+	const flag = reading.targetBranch(repository) === undefined ? "" : " --no-prepare";
 	const [isOrAre, itOrThem] = missing.length === 1 ? ["is", "it"] : ["are", "them"];
 	return {
 		status: "warning",
 		detail: `${missing.join(", ")} ${isOrAre} missing, so an issue cannot ask this machine for a run with ${itOrThem}.`,
-		fix: `${COMMAND_NAME} repo add ${repository} creates ${itOrThem}.`,
+		fix: `${COMMAND_NAME} repo add ${repository}${flag} creates ${itOrThem}.`,
 	};
 }
 
@@ -101,6 +139,17 @@ const contextInWords = (count: number) => `Context: ${count} listed ${count === 
 
 function ruleResult(reading: Reading, repository: string): CheckResult {
 	const read = reading.rule(repository);
+	const target = reading.targetBranch(repository);
+	if (target !== undefined) {
+		const problem = targetRuleProblem(read);
+		if (problem !== undefined) {
+			return {
+				status: "fail",
+				detail: `${RULE_FILE} on ${target}: ${problem}`,
+				fix: `Set "review": "always" and "merge": "owner" in ${RULE_FILE} on ${target}.`,
+			};
+		}
+	}
 	if (!read.found) {
 		return { status: "pass", detail: noRuleFileInWords() };
 	}
@@ -117,8 +166,8 @@ function ruleResult(reading: Reading, repository: string): CheckResult {
 export const ruleCheck = (reading: Reading, repository: string): Check => ({
 	id: "rule",
 	title: "Rule file",
-	required: false,
-	needs: "reach",
+	required: reading.targetBranch(repository) !== undefined,
+	needs: reading.targetBranch(repository) === undefined ? "reach" : "target",
 	run: () => ruleResult(reading, repository),
 });
 
@@ -158,7 +207,7 @@ export const mergeMethodCheck = (reading: Reading, repository: string): Check =>
 	id: "merge-method",
 	title: "Merge method",
 	required: false,
-	needs: "reach",
+	needs: reading.targetBranch(repository) === undefined ? "reach" : "rule",
 	run: () => mergeMethodResult(reading, repository),
 });
 
@@ -194,7 +243,11 @@ export const secretsCheck = (reading: Reading, repository: string): Check => ({
 
 function instructionsResult(reading: Reading, repository: string): CheckResult {
 	const read = reading.file(repository, INSTRUCTIONS_FILE);
-	const fix = `${COMMAND_NAME} repo add ${repository} offers it in a pull request.`;
+	const target = reading.targetBranch(repository);
+	const fix =
+		target === undefined
+			? `${COMMAND_NAME} repo add ${repository} offers it in a pull request.`
+			: `Prepare ${INSTRUCTIONS_FILE} by hand on ${target}.`;
 	if (!read.found) {
 		const detail = `No ${INSTRUCTIONS_FILE}: an agent that is not a run does not learn how to hand work to Limen.`;
 		return { status: "warning", detail, fix };
@@ -217,6 +270,6 @@ export const instructionsCheck = (reading: Reading, repository: string): Check =
 	id: "instructions",
 	title: "Instructions",
 	required: false,
-	needs: "reach",
+	needs: reading.targetBranch(repository) === undefined ? "reach" : "target",
 	run: () => instructionsResult(reading, repository),
 });

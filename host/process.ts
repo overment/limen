@@ -234,8 +234,9 @@ export function endWhatTheRunLeft(runRoot: string, run: string, parts: PartsToEn
 		return notEnded(list.whyNot);
 	}
 	const left = list.processes.filter((each) => mayBeSignaled(each) && isInTheFolder(each.folder, root));
-	return lineOfTheEnded(
-		run,
-		left.filter(({ pid }) => parts.kill(pid)),
-	);
+	const ended = left.filter(({ pid }) => parts.kill(pid));
+	if (left.length && !ended.length) {
+		return notEnded("could not stop a remaining process");
+	}
+	return lineOfTheEnded(run, ended);
 }

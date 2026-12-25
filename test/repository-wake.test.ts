@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { NEEDS_OWNER_LABEL } from "../github/names.ts";
 import { loadTheWakeScript } from "./repository-wake-script.ts";
 import {
+	AUTHOR,
 	bodySent,
 	byAPerson,
 	byTheApp,
@@ -59,6 +60,7 @@ test("the label needs-owner wakes the bot with the first text line of the questi
 		jobId: `${REPOSITORY}#7`,
 		plant: REPOSITORY,
 		branch: "run/7",
+		author: AUTHOR.login,
 		reason: "Blocked: The cart table has no index.",
 		handoff: "Read the last comment on the issue, then answer on the issue.",
 		url: ISSUE_URL,

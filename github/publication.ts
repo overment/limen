@@ -2,6 +2,7 @@ import { outcomeOf, whatTheOutcomeDoes } from "../extension/roles.ts";
 import { FULL_COMMIT } from "../host/build.ts";
 import { messageOf } from "../host/error-facts.ts";
 import { type Exec, firstLineOf, isATimeOut } from "../host/exec.ts";
+import type { ReviewPreview } from "./cloudflare-preview.ts";
 import {
 	commentFor,
 	type Issue,
@@ -9,9 +10,10 @@ import {
 	pullRequestFor,
 	reviewEndedComment,
 	reviewFor,
+	waitingCommentFor,
 } from "./documents.ts";
 import { type Action, type Actor, type Branch, ghCommandFor, runGhCommand } from "./gh.ts";
-import type { BuilderHandoff, Handoff, Opens } from "./handoff.ts";
+import { type BuilderHandoff, type Handoff, type Opens, waitsForOtherIssues } from "./handoff.ts";
 import { knowledgeOfRun } from "./knowledge-record.ts";
 import type { Origin } from "./origin.ts";
 import { type EndedMark, endedMarkLine } from "./run-mark.ts";
@@ -28,6 +30,7 @@ export type FinishedRun = {
 	readonly knowledgeMaintenance?: boolean;
 	readonly mark: EndedMark;
 	readonly review?: { readonly pullRequest: number; readonly commit: string };
+	readonly preview?: ReviewPreview | undefined;
 	readonly openPullRequest?: number;
 	readonly questionToTheOwner?: readonly string[];
 };
@@ -43,7 +46,8 @@ const does = (handoff: Handoff) => whatTheOutcomeDoes(handoff.role, outcomeOf(ha
 type ReadyHandoff = Extract<BuilderHandoff, { outcome: Opens<"builder"> }>;
 export const opensAPullRequest = (handoff: Handoff): handoff is ReadyHandoff =>
 	does(handoff).publishesAPullRequest === true;
-export const endsWithAQuestionToTheOwner = (handoff: Handoff) => does(handoff).asksTheOwner === true;
+export const endsWithAQuestionToTheOwner = (handoff: Handoff) =>
+	does(handoff).asksTheOwner === true && waitsForOtherIssues(handoff).length === 0;
 function pullRequests(templates: TemplateFiles, handoff: Handoff, run: FinishedRun): Action[] {
 	if (!opensAPullRequest(handoff)) {
 		return [];
@@ -71,10 +75,16 @@ function report(templates: TemplateFiles, handoff: Handoff, run: FinishedRun, fo
 		const commit = FULL_COMMIT.test(run.commit) ? { commit: run.commit } : {};
 		const question = endsWithAQuestionToTheOwner(handoff) ? (run.questionToTheOwner ?? []) : [];
 		const updated = run.openPullRequest !== undefined;
+		const issues = waitsForOtherIssues(handoff);
+		const waits = issues.length > 0 ? { waitsFor: issues } : {};
 		const bodyFor = (number = run.openPullRequest, commentId?: number) => {
 			const knowledge = knowledgeOfRun(run, handoff, number);
-			const mark = endedMarkLine({ ...run.mark, ...commit, ...knowledge });
+			const mark = endedMarkLine({ ...run.mark, ...commit, ...knowledge, ...waits });
 			const parts = [...question, mark, ...(footer ? [footer] : [])];
+			if (issues.length > 0) {
+				const wait = { repository: run.repository, base: run.code.base, issues };
+				return waitingCommentFor(templates, handoff, run.origin, wait, parts);
+			}
 			const pull = number === undefined ? undefined : { number, updated, repository: run.repository, commentId };
 			return commentFor(templates, handoff, run.issue, run.origin, pull, parts);
 		};
@@ -90,7 +100,7 @@ function report(templates: TemplateFiles, handoff: Handoff, run: FinishedRun, fo
 	const review = reviewFor(templates, handoff, run.origin, at);
 	const knowledge = knowledgeOfRun(run, handoff, run.review.pullRequest);
 	const mark = endedMarkLine({ ...run.mark, ...knowledge });
-	const body = reviewEndedComment(templates, handoff, run.origin, run.repository, run.review.pullRequest, [mark]);
+	const body = reviewEndedComment(templates, handoff, run.origin, at, run.review.pullRequest, [mark], run.preview);
 	return [
 		{ kind: "review", actor: "reviewer", ...run.review, ...review },
 		{ kind: "comment", actor: "builder", issue, body },

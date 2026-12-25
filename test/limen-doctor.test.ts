@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { dispatch } from "../bin/dispatch.ts";
 import { instructionsText } from "../machine/repository-templates.ts";
@@ -54,6 +56,8 @@ const TRANSCRIPT_OF_TWO_REPOSITORIES = [
 	"                            fix: Name a folder outside your home folder in the",
 	'                                 field "runsFolder" of the configuration file;',
 	'                                 README.md, section "Install", shows each field.',
+	"  ✓ pass     Web research   Disabled (no approval).",
+	"  ✓ pass     Meshy          Disabled (no approval).",
 	"  ✓ pass     Builder App    limen-builder-octo (App 5101); its key is in the key",
 	"                            folder ~/.config/limen/keys.",
 	"  ✓ pass     Reviewer App   limen-reviewer-octo (App 5202); its key is in the",
@@ -80,7 +84,7 @@ const TRANSCRIPT_OF_TWO_REPOSITORIES = [
 	"  ✓ pass     Merge method   The repository allows squash, the method of the",
 	"                            rule.",
 	"  ✓ pass     Secrets        The repository has no Actions secret.",
-	"  ✓ pass     Instructions   .github/limen.md is version 17.",
+	"  ✓ pass     Instructions   .github/limen.md is version 19.",
 	"",
 	"octo/beta",
 	"  ✓ pass     Reach          Public; the default branch is main. Read as octo,",
@@ -109,7 +113,7 @@ const TRANSCRIPT_OF_TWO_REPOSITORIES = [
 	"                            fix: limen repo add octo/beta offers it in a pull",
 	"                                 request.",
 	"",
-	"26 of 31 checks passed; 4 warnings, 1 skipped.",
+	"28 of 33 checks passed; 4 warnings, 1 skipped.",
 	"",
 	"Next:",
 	"  limen watch  Start the loop of this machine.",
@@ -120,6 +124,42 @@ test("limen doctor shows the machine and each repository of the configuration as
 	const world = twoRepositories();
 	assert.equal(await dispatch(["doctor"], world.parts), 0);
 	assert.equal(world.script.shown(), TRANSCRIPT_OF_TWO_REPOSITORIES);
+});
+
+test("only the Mac doctor checks hidden web and Meshy approvals without printing their contents", async () => {
+	for (const platform of ["darwin", "linux"]) {
+		const { parts, home, script } = machineWorld(github, {
+			config: { repositories: ["octo/alpha"], sandbox: "none" },
+			repositories: [repository("octo/alpha")],
+		});
+		installBoth(github, "octo", ["alpha"]);
+		const dataHome = join(realpathSync(home), "other-data");
+		const folder = join(dataHome, "limen", "web-research");
+		mkdirSync(folder, { recursive: true, mode: 0o700 });
+		writeFileSync(join(folder, "approval"), "/private/secret-key\n", { mode: 0o600 });
+		const meshyFolder = join(dataHome, "limen", "meshy");
+		mkdirSync(meshyFolder, { mode: 0o700 });
+		writeFileSync(join(meshyFolder, "approval"), "all-sandboxed-repositories\n", { mode: 0o600 });
+		writeFileSync(join(meshyFolder, "key"), "private-meshy-secret-key", { mode: 0o600 });
+		const environment = { ...parts.watch.environment, XDG_DATA_HOME: dataHome };
+		const watch = { ...parts.watch, environment, platform };
+		assert.equal(await dispatch(["doctor", "--json"], { ...parts, watch }), 0, script.shown());
+		assert.doesNotMatch(script.shown(), /secret-key/);
+		const checks = JSON.parse(script.shown()).checks;
+		const meshy = checks.filter(({ id }: { id: string }) => id === "meshy");
+		assert.equal(meshy.length, platform === "linux" ? 0 : 1);
+		if (platform === "darwin") {
+			assert.match(meshy[0].detail, /Enabled: meshy_generate/);
+		}
+		const findings = checks.filter(({ id }: { id: string }) => id === "web-research");
+		if (platform === "linux") {
+			assert.deepEqual(findings, []);
+		} else {
+			assert.equal(findings.length, 1);
+			assert.equal(findings[0].status, "warning");
+			assert.match(findings[0].detail, /Invalid approval format/);
+		}
+	}
 });
 
 test("limen doctor makes 17 requests to GitHub for two repositories, each a read, and none of them writes", async () => {
@@ -194,7 +234,7 @@ test("with no configuration the doctor checks no repository, fails with one line
 		"                                 shows each field.",
 	]);
 	assert.deepEqual(lines.slice(-5), [
-		"8 of 11 checks passed; 1 failed, 1 warning, 1 skipped.",
+		"10 of 13 checks passed; 1 failed, 1 warning, 1 skipped.",
 		"",
 		"Next:",
 		"  limen doctor  Run it again after each fix above.",

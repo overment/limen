@@ -17,17 +17,17 @@ const LIMIT = withThousands(MOST_BYTES_OF_THE_PROJECT_TEXT);
 const capitalized = (sentence: string) => `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}.`;
 const filesInWords = (count: number) => `${count} ${count === 1 ? "file" : "files"}`;
 
-function fixOf(fileToChange: string | undefined): string {
+function fixOf(fileToChange: string | undefined, branch: string): string {
 	if (fileToChange === undefined) {
-		return `Shorten ${FIRST_FILE_OF_THE_PROJECT_TEXT} or a file that the field "${CONTEXT_FIELD}" of ${RULE_FILE} lists, or list fewer files, on the default branch.`;
+		return `Shorten ${FIRST_FILE_OF_THE_PROJECT_TEXT} or a file that the field "${CONTEXT_FIELD}" of ${RULE_FILE} lists, or list fewer files, on ${branch}.`;
 	}
 	if (fileToChange === RULE_FILE) {
-		return `Correct ${RULE_FILE} on the default branch.`;
+		return `Correct ${RULE_FILE} on ${branch}.`;
 	}
 	if (fileToChange === FIRST_FILE_OF_THE_PROJECT_TEXT) {
-		return `Make ${FIRST_FILE_OF_THE_PROJECT_TEXT} a plain text file on the default branch, or remove it.`;
+		return `Make ${FIRST_FILE_OF_THE_PROJECT_TEXT} a plain text file on ${branch}, or remove it.`;
 	}
-	return `Make ${JSON.stringify(fileToChange)} a plain text file on the default branch, or take it out of the field "${CONTEXT_FIELD}" of ${RULE_FILE}.`;
+	return `Make ${JSON.stringify(fileToChange)} a plain text file on ${branch}, or take it out of the field "${CONTEXT_FIELD}" of ${RULE_FILE}.`;
 }
 
 async function checkKnowledge(reading: Reading, repository: string, pins: readonly Reference[]): Promise<CheckResult> {
@@ -48,11 +48,12 @@ async function checkKnowledge(reading: Reading, repository: string, pins: readon
 
 async function contextResult(reading: Reading, repository: string): Promise<CheckResult> {
 	const read = reading.repository(repository);
-	const branch = "facts" in read ? read.facts.defaultBranch : "the default branch";
+	const target = reading.targetBranch(repository);
+	const branch = target ?? ("facts" in read ? read.facts.defaultBranch : "the default branch");
 	const failed = (fault: string, fileToChange: string | undefined): CheckResult => ({
 		status: "fail",
 		detail: capitalized(projectTextCannotBeBuilt(repository, branch, fault)),
-		fix: fixOf(fileToChange),
+		fix: fixOf(fileToChange, target ?? "the default branch"),
 	});
 	let overTheContentsApi: OverTheContentsApi | undefined;
 	const files = projectFilesOf((path): EntryAtACommit => {
@@ -97,6 +98,6 @@ export const contextCheck = (reading: Reading, repository: string): Check => ({
 	id: "context",
 	title: "Project text",
 	required: true,
-	needs: "reach",
+	needs: reading.targetBranch(repository) === undefined ? "reach" : "target",
 	run: () => contextResult(reading, repository),
 });

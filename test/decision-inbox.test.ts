@@ -35,6 +35,8 @@ const observed = (fields: Partial<Observation> = {}): Observation => ({
 	repositoryId: 71,
 	observedAt: now - 1000,
 	issues: [issue(7)],
+	unclaimed: [],
+	legacy: { runs: 0, trees: 0 },
 	...fields,
 });
 function inbox(...issues: HeldIssue[]) {

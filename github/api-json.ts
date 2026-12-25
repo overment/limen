@@ -1,4 +1,4 @@
-import { type Exec, succeeded } from "../host/exec.ts";
+import { type Answer, type Exec, succeeded } from "../host/exec.ts";
 
 export type Fields = Readonly<Record<string, unknown>>;
 
@@ -79,4 +79,22 @@ export function readPages(gh: Exec, path: string, what: string): unknown[] {
 export function readObject(gh: Exec, path: string, what: string): Fields {
 	const answer = succeeded(gh({ argv: ["api", path] }), `the read of ${what}`);
 	return fieldsOf(parseJson(answer, what), what);
+}
+
+const ERRORS_THAT_HIDE_A_PART = ["FORBIDDEN", "NOT_FOUND"];
+
+function hidesOnly(error: unknown, part: string): boolean {
+	const { type, path } = fieldsOf(error, "an error of GraphQL");
+	return ERRORS_THAT_HIDE_A_PART.includes(String(type)) && Array.isArray(path) && path.includes(part);
+}
+
+export function graphqlResponse(answer: Answer, what: string, partThatMayBeHidden: string): Fields {
+	const response = answer.status === 0 ? "" : oneObjectOrItsFault(answer.stdout);
+	if (typeof response !== "string" && Array.isArray(response.errors) && response.errors.length > 0) {
+		const { errors, ...shown } = response;
+		if (response.errors.every((error) => hidesOnly(error, partThatMayBeHidden))) {
+			return shown;
+		}
+	}
+	return fieldsOf(parseJson(succeeded(answer, what), what), what);
 }

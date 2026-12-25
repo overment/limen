@@ -45,6 +45,19 @@ test("a run is attended only when LIMEN_ATTENDED is 1", () => {
 	assert.equal(runOptionsFrom({ LIMEN_RUN_DIR: recordDir }, "/run/work")?.attended, false);
 });
 
+test("the timeout of the shell is the number that the host names, none without one, and stops the start when it is no number of seconds", () => {
+	const timeoutsOf = (value?: string) =>
+		runOptionsFrom(
+			{ LIMEN_RUN_DIR: recordDir, LIMEN_SHELL_TIMEOUT_SECONDS: value, LIMEN_SHELL_MOST_TIMEOUT_SECONDS: value },
+			"/run/work",
+		)?.shellTimeouts;
+	const both = (seconds?: number) => ({ defaultTimeoutSeconds: seconds, mostTimeoutSeconds: seconds });
+	assert.deepEqual([timeoutsOf("120"), timeoutsOf(""), timeoutsOf()], [both(120), both(), both()]);
+	for (const wrong of ["0", "-1", "two minutes"]) {
+		assert.throws(() => timeoutsOf(wrong), /LIMEN_SHELL_TIMEOUT_SECONDS must be a number of seconds above 0/);
+	}
+});
+
 test("the working folder is the checkout below the folder where the run starts", () => {
 	assert.equal(runOptionsFrom({ LIMEN_RUN_DIR: recordDir }, "/run/work")?.workingFolder, "/run/work/code");
 });
@@ -85,7 +98,7 @@ test("a broken sandbox settings file stops the start, and the error names the fi
 	const { commandVariables: _variables, ...withNoCommandVariables } = whole;
 	const aListOfTexts = "must be a list of texts, none of them empty";
 	const fields =
-		"name, readOnly, writable, hidden, machServices, localSockets, commandVariables, shared, references, knowledge, builderRepository";
+		"name, readOnly, writable, hidden, machServices, localSockets, commandVariables, shared, references, knowledge, builderRepository, scoutRepository";
 	const refusals: readonly (readonly [unknown, string])[] = [
 		["[]", "the file must hold one JSON object"],
 		["null", "the file must hold one JSON object"],
@@ -94,6 +107,7 @@ test("a broken sandbox settings file stops the start, and the error names the fi
 		[withNoName, 'the field "name" must be one of sandbox-exec, bwrap, none'],
 		[{ ...whole, references: [] }, 'the field "references" needs a sandbox'],
 		[{ ...whole, builderRepository: "a/b" }, 'the field "builderRepository" needs a sandbox and a repository name'],
+		[{ ...whole, scoutRepository: "a/b" }, 'the field "scoutRepository" needs a sandbox and a repository name'],
 		[withNoHiddenFolders, `the field "hidden" ${aListOfTexts}`],
 		[{ ...whole, readOnly: "/opt/node" }, `the field "readOnly" ${aListOfTexts}`],
 		[{ ...whole, writable: ["/lab", 7] }, `the field "writable" ${aListOfTexts}`],

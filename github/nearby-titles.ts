@@ -1,31 +1,46 @@
-import type { Exec } from "../host/exec.ts";
-import { type Fields, fieldsOf, listOf, numberIn, parseJson, textIn } from "./api-json.ts";
+import { messageOf } from "../host/error-facts.ts";
+import { type Exec, errorOfATimeLimit, isATimeOut, succeeded } from "../host/exec.ts";
+import { type Fields, fieldsOf, listOf, parseJson, textIn } from "./api-json.ts";
+import { permissionsLookedUpOnce } from "./comments.ts";
 import { sameName } from "./names.ts";
-import { mayWrite, PERMISSIONS } from "./triggers.ts";
+import { mayWrite } from "./triggers.ts";
 
 const CHANGES = "RENAMED_TITLE_EVENT TRANSFERRED_EVENT CONVERTED_NOTE_TO_ISSUE_EVENT CONVERTED_FROM_DRAFT_EVENT";
 export const TITLE_FIELDS = `title lastEditedAt author { __typename ... on User { id } }
         timelineItems(itemTypes: [${CHANGES}]) { totalCount }`;
 export const REPOSITORY_FIELDS = "databaseId nameWithOwner visibility owner { __typename id }";
 
-const MOST_COLLABORATORS = 50;
-const MOST_OPEN_ISSUES = 100;
-const PROOF_TIMEOUT_MS = 5000;
-const WHAT = "the optional proof of nearby titles";
-const QUERY = `query($owner: String!, $name: String!) {
-  rateLimit { cost }
+export type Title = { readonly text: string } | { readonly withheld: string };
+export type NearbyTitles = {
+	readonly ownerTitles: ReadonlyMap<number, string>;
+	readonly titlesFor: (numbers: readonly number[]) => ReadonlyMap<number, Title>;
+};
+
+export const NOT_CHECKED: Title = { withheld: "access not checked" };
+export const MOST_MS_OF_ALL_TITLE_CHECKS = 10_000;
+const WHAT = "the read of nearby titles";
+const LOGIN = /^[A-Za-z0-9_-]+$/;
+const HTTP_STATUS = /\(HTTP \d{3}\)/;
+const ACTOR = "actor { ...account }";
+
+const queryOf = (numbers: readonly number[]) => `query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     ${REPOSITORY_FIELDS}
-    collaborators(first: ${MOST_COLLABORATORS}, affiliation: ALL) {
-      totalCount pageInfo { hasNextPage } edges { permission node { __typename id } }
-    }
-    issues(states: OPEN, first: ${MOST_OPEN_ISSUES}) {
-      totalCount pageInfo { hasNextPage } nodes {
-        number ${TITLE_FIELDS}
-      }
+    ${numbers.map((number) => `issue${number}: issue(number: ${number}) { ...titled }`).join("\n    ")}
+  }
+}
+fragment titled on Issue {
+  number title repository { databaseId } author { ...account }
+  timelineItems(last: 1, itemTypes: [${CHANGES}]) {
+    nodes {
+      ... on RenamedTitleEvent { ${ACTOR} }
+      ... on TransferredEvent { ${ACTOR} }
+      ... on ConvertedNoteToIssueEvent { ${ACTOR} }
+      ... on ConvertedFromDraftEvent { ${ACTOR} }
     }
   }
-}`;
+}
+fragment account on Actor { __typename login }`;
 
 function idOf(value: unknown, type: "User" | "Organization") {
 	if (!value || typeof value !== "object" || !("__typename" in value) || value.__typename !== type) {
@@ -34,117 +49,133 @@ function idOf(value: unknown, type: "User" | "Organization") {
 	return "id" in value && typeof value.id === "string" && /^\S+$/.test(value.id) ? value.id : undefined;
 }
 
-function originalTitle({ title, lastEditedAt, author, timelineItems }: Fields) {
-	const id = idOf(author, "User");
-	if (!id || lastEditedAt !== null || typeof title !== "string" || !title) {
-		return undefined;
-	}
-	if (
+function originalTitleBy(owner: string, { title, lastEditedAt, author, timelineItems }: Fields) {
+	const unchanged =
+		lastEditedAt === null &&
 		timelineItems &&
 		typeof timelineItems === "object" &&
 		"totalCount" in timelineItems &&
-		timelineItems.totalCount === 0
-	) {
-		return { id, title };
-	}
-	return undefined;
+		timelineItems.totalCount === 0;
+	return unchanged && idOf(author, "User") === owner && typeof title === "string" && title ? title : undefined;
 }
 
-function completePage(value: unknown, key: "edges" | "nodes", limit: number) {
-	const connection = fieldsOf(value, WHAT);
-	const rows = listOf(connection[key], WHAT);
-	const info = fieldsOf(connection.pageInfo, WHAT);
-	if (info.hasNextPage !== false || rows.length > limit || connection.totalCount !== rows.length) {
-		throw new Error(`Incomplete page in ${WHAT}.`);
-	}
-	return rows.map((row) => fieldsOf(row, WHAT));
+function withinOneTimeLimit(gh: Exec): Exec {
+	const end = performance.now() + MOST_MS_OF_ALL_TITLE_CHECKS;
+	return (call) => {
+		const timeoutMs = Math.ceil(end - performance.now());
+		if (timeoutMs <= 0) {
+			throw errorOfATimeLimit(`No time is left for ${WHAT}.`);
+		}
+		return gh({ ...call, timeoutMs });
+	};
 }
 
-function writersOf(repository: Fields) {
-	const seen = new Set<string>();
-	const writers = new Set<string>();
-	for (const edge of completePage(repository.collaborators, "edges", MOST_COLLABORATORS)) {
-		const id = idOf(edge.node, "User");
-		const permission = PERMISSIONS.find((level) => level.toUpperCase() === edge.permission);
-		if (!id || seen.has(id) || !permission) {
-			throw new Error(`Uncertain permission in ${WHAT}.`);
-		}
-		seen.add(id);
-		if (mayWrite(permission)) {
-			writers.add(id);
-		}
+function faultOf(check: string, error: unknown) {
+	if (isATimeOut(error)) {
+		return `${check} timed out`;
 	}
-	return writers;
+	const status = HTTP_STATUS.exec(messageOf(error))?.[0];
+	return status ? `${check} failed ${status}` : `${check} failed`;
 }
 
-type Original = { readonly id: string; readonly title: string };
+type WhyNoWriter = (account: unknown, who: string) => string | undefined;
 
-function confirmedTitles(repository: Fields, candidates: ReadonlyMap<number, Original>) {
-	const writers = writersOf(repository);
-	const seen = new Set<number>();
-	const titles = new Map<number, string>();
-	for (const row of completePage(repository.issues, "nodes", MOST_OPEN_ISSUES)) {
-		const number = numberIn(row, "number", WHAT);
-		if (!Number.isSafeInteger(number) || number <= 0 || seen.has(number)) {
-			throw new Error(`Invalid or repeated issue in ${WHAT}.`);
+function writersOf(gh: Exec, repository: string): WhyNoWriter {
+	const permissionOf = permissionsLookedUpOnce(gh, repository);
+	const faults = new Map<string, string>();
+	return (account, who) => {
+		if (account === null) {
+			return `${who} unknown`;
 		}
-		seen.add(number);
-		const before = candidates.get(number);
-		const now = originalTitle(row);
-		if (now && before?.id === now.id && before.title === now.title && writers.has(now.id)) {
-			titles.set(number, now.title);
+		const { __typename, login } = fieldsOf(account, WHAT);
+		if (__typename !== "User") {
+			return `${who} is not a person`;
 		}
-	}
-	return titles;
+		if (typeof login !== "string" || !LOGIN.test(login)) {
+			return `${who} unknown`;
+		}
+		try {
+			return faults.get(login) ?? (mayWrite(permissionOf(login)) ? undefined : `${who} has no write access`);
+		} catch (error) {
+			const fault = faultOf("access check", error);
+			faults.set(login, fault);
+			return fault;
+		}
+	};
 }
 
-function proofAtStart(gh: Exec, polled: Fields, organization: string) {
+function titleBy(whyNoWriter: WhyNoWriter, issue: Fields): Title {
+	const text = textIn(issue, "title", WHAT);
+	const changes = listOf(fieldsOf(issue.timelineItems, WHAT).nodes, WHAT);
+	const withheld =
+		whyNoWriter(issue.author, "author") ??
+		changes.map((change) => whyNoWriter(fieldsOf(change, WHAT).actor, "last title editor")).find(Boolean);
+	return withheld ? { withheld } : { text };
+}
+
+function repositoryNow(gh: Exec, polled: Fields, numbers: readonly number[]) {
 	const repository = textIn(polled, "nameWithOwner", WHAT);
 	const [owner, name] = repository.split("/");
-	const argv = ["api", "graphql", "-f", `query=${QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`];
-	const answer = gh({ argv, timeoutMs: PROOF_TIMEOUT_MS });
-	if (answer.status !== 0) {
-		return undefined;
-	}
-	const response = fieldsOf(parseJson(answer.stdout, WHAT), WHAT);
-	if (response.errors !== undefined && !(Array.isArray(response.errors) && response.errors.length === 0)) {
-		return undefined;
-	}
-	const fresh = fieldsOf(fieldsOf(response.data, WHAT).repository, WHAT);
+	const argv = ["api", "graphql", "-f", `query=${queryOf(numbers)}`, "-f", `owner=${owner}`, "-f", `name=${name}`];
+	const response = fieldsOf(parseJson(succeeded(gh({ argv }), WHAT), WHAT), WHAT);
+	const complete = response.errors === undefined || (Array.isArray(response.errors) && response.errors.length === 0);
+	const now = fieldsOf(fieldsOf(response.data, WHAT).repository, WHAT);
+	const sameOwner = (["User", "Organization"] as const).some((type) => {
+		const id = idOf(polled.owner, type);
+		return id !== undefined && idOf(now.owner, type) === id;
+	});
 	if (
-		fresh.databaseId !== polled.databaseId ||
-		!sameName(textIn(fresh, "nameWithOwner", WHAT), repository) ||
-		idOf(fresh.owner, "Organization") !== organization ||
-		fresh.visibility !== "PRIVATE"
+		!complete ||
+		!sameOwner ||
+		now.databaseId !== polled.databaseId ||
+		!sameName(textIn(now, "nameWithOwner", WHAT), repository) ||
+		now.visibility !== "PRIVATE"
 	) {
-		return undefined;
+		throw new Error(`Incomplete or changed repository in ${WHAT}.`);
 	}
-	return fresh;
+	return now;
 }
 
-export function titlesForRun(gh: Exec | undefined, polled: Fields, issues: ReadonlyMap<number, Fields>) {
-	const titles = new Map<number, string>();
-	const owner = idOf(polled.owner, "User");
-	const organization = idOf(polled.owner, "Organization");
-	const candidates = new Map<number, Original>();
-	for (const [number, node] of issues) {
-		const original = originalTitle(node);
-		if (!original || !Number.isSafeInteger(number) || number <= 0) {
-			continue;
-		}
-		if (original.id === owner) {
-			titles.set(number, original.title);
-		} else if (organization && gh) {
-			candidates.set(number, original);
-		}
-	}
-	if (!gh || !organization || polled.visibility !== "PRIVATE" || !candidates.size || issues.size > MOST_OPEN_ISSUES) {
-		return titles;
-	}
+function checkedTitles(gh: Exec, polled: Fields, numbers: readonly number[]): ReadonlyMap<number, Title> {
+	const inTime = withinOneTimeLimit(gh);
 	try {
-		const fresh = proofAtStart(gh, polled, organization);
-		return fresh ? confirmedTitles(fresh, candidates) : titles;
-	} catch {
-		return titles;
+		const now = repositoryNow(inTime, polled, numbers);
+		const whyNoWriter = writersOf(inTime, textIn(polled, "nameWithOwner", WHAT));
+		return new Map(
+			numbers.map((number) => {
+				const issue = fieldsOf(now[`issue${number}`], WHAT);
+				if (issue.number !== number || fieldsOf(issue.repository, WHAT).databaseId !== polled.databaseId) {
+					throw new Error(`Another issue in ${WHAT}.`);
+				}
+				return [number, titleBy(whyNoWriter, issue)];
+			}),
+		);
+	} catch (error) {
+		const withheld = faultOf("title check", error);
+		return new Map(numbers.map((number) => [number, { withheld }]));
 	}
+}
+
+export function nearbyTitles(gh: Exec | undefined, polled: Fields, issues: ReadonlyMap<number, Fields>): NearbyTitles {
+	const owner = idOf(polled.owner, "User");
+	const ownerTitles = new Map<number, string>();
+	const known = new Map<number, Title>();
+	for (const [number, issue] of issues) {
+		const text = owner && originalTitleBy(owner, issue);
+		if (text) {
+			ownerTitles.set(number, text);
+			known.set(number, { text });
+		}
+	}
+	const mayCheck = polled.visibility === "PRIVATE" && (owner ?? idOf(polled.owner, "Organization")) !== undefined;
+	const titlesFor = (numbers: readonly number[]) => {
+		const unknown = numbers.filter((number) => !known.has(number) && issues.has(number));
+		if (gh && mayCheck && unknown.length > 0) {
+			for (const [number, title] of checkedTitles(gh, polled, unknown)) {
+				known.set(number, title);
+			}
+		}
+		return new Map(numbers.map((number) => [number, known.get(number) ?? NOT_CHECKED]));
+	};
+	return { ownerTitles, titlesFor };
 }

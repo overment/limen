@@ -1,24 +1,39 @@
-import { whatTheOutcomeDoes } from "../extension/roles.ts";
+import { ROLE_WHEN_NONE_IS_NAMED, whatTheOutcomeDoes } from "../extension/roles.ts";
 import {
 	budgetQuestionFor,
 	budgetQuestionLine,
 	LINE_OF_A_QUESTION_TO_THE_OWNER,
 	mergeByHandComment,
+	newestQuestionToTheOwner,
 	questionLimitLine,
 } from "../github/answers.ts";
+import { asksAboutTheseChecks, failedChecksComment } from "../github/checks-question.ts";
 import { createLock, deleteLock, shaOfLock } from "../github/claim.ts";
-import { permissionsLookedUpOnce } from "../github/comments.ts";
-import { commitNamed, ownerNeededComment, pullRequestNamed, renderDocument, withOrigin } from "../github/documents.ts";
+import { type CommentOnGitHub, originByTheWriter, permissionsLookedUpOnce } from "../github/comments.ts";
+import {
+	commitNamed,
+	inlineCode,
+	ownerNeededComment,
+	pullRequestNamed,
+	renderDocument,
+	textAboveTheOrigin,
+	withOrigin,
+} from "../github/documents.ts";
 import { changeLabels, commentOnIssue, ensureLabels } from "../github/gh.ts";
-import { NEEDS_OWNER_LABEL } from "../github/names.ts";
+import { ATTEMPT_OF_A_QUESTION, engineLabel, isRoleLabel, NEEDS_OWNER_LABEL, runId } from "../github/names.ts";
+import { ORIGIN_RUN_OF_THE_LOOP } from "../github/origin.ts";
+import { asksAboutThesePrerequisites, prerequisitesComment } from "../github/prerequisites-question.ts";
 import { ID_OF_THE_ISSUE_AS_INPUT, type IssueRead } from "../github/read.ts";
 import { mayWrite } from "../github/triggers.ts";
+import { withoutSecrets } from "../github/without-secrets.ts";
 import { INPUTS_THAT_GIVE_A_NEW_BUDGET, runsAtTheLimit } from "../loop/budget.ts";
-import type { RunMark } from "../loop/world.ts";
+import { inputsNoRunHandled } from "../loop/start.ts";
+import type { IssueView, Prerequisite, QuestionAboutChecks, RunMark } from "../loop/world.ts";
 import { FULL_COMMIT } from "./build.ts";
-import { issueStillMatches, readIssueForTick } from "./issue-read.ts";
+import { issueStillMatches, readIssueForTick, readRoleQuestion } from "./issue-read.ts";
+import { linksAreAsRead } from "./prerequisites.ts";
 import { latestPublishedBuilderEnd } from "./previous-handoff.ts";
-import { type ActionOf, type Host, loopOrigin, type TickState } from "./tick-state.ts";
+import { type ActionOf, type Host, loopOrigin, repositoryName, type TickState } from "./tick-state.ts";
 
 function requesterOf(host: Host, read: IssueRead): string | undefined {
 	const newest = read.view.inputs.filter((input) => INPUTS_THAT_GIVE_A_NEW_BUDGET.includes(input.kind)).at(-1);
@@ -106,6 +121,14 @@ function questionComment(tick: TickState, action: ActionOf<"ask-owner">): string
 	if (action.changesRequestedOnHead) {
 		return withOrigin([sameHeadEvidence(tick), ...parts], question.origin);
 	}
+	if (action.failedChecks) {
+		const { failedChecks: asked } = action;
+		return failedChecksComment(host.templates, { asked, origin: question.origin, repository: host.repository }, parts);
+	}
+	if (action.prerequisites) {
+		const asked = { asked: action.prerequisites, origin: question.origin, repository: host.repository };
+		return prerequisitesComment(host.templates, asked, parts);
+	}
 	const pull = read.view.landing?.pullRequest;
 	if (action.mergeByHand) {
 		const target = pull?.number === action.mergeByHand.pullRequest ? pull : undefined;
@@ -130,10 +153,57 @@ function questionComment(tick: TickState, action: ActionOf<"ask-owner">): string
 	return ownerNeededComment(host.templates, question, parts);
 }
 
-function askOnceAtTheLimit(tick: TickState, action: ActionOf<"ask-owner">, last: RunMark): string {
+type QuestionAskedOnce = {
+	readonly last: Pick<RunMark, "run" | "role" | "sawUpTo">;
+	readonly stillDue: (view: IssueView) => boolean;
+	readonly isThisQuestion: (comment: CommentOnGitHub) => boolean;
+	readonly wasAsked: (read: IssueRead) => boolean;
+};
+
+function questionAtTheLimit({ host }: TickState, last: RunMark): QuestionAskedOnce {
+	const isThisQuestion = budgetQuestionFor(host.markAuthor, last.run);
+	return {
+		last,
+		stillDue: (view) => runsAtTheLimit(view, host.limits)?.at(-1)?.run === last.run,
+		isThisQuestion,
+		wasAsked: ({ comments }) => comments.some(isThisQuestion),
+	};
+}
+
+const INPUT_THAT_ANSWERS_THE_OWNER = "answer";
+
+function questionAboutTheChecks({ host }: TickState, asked: QuestionAboutChecks, last: RunMark) {
+	const isThisQuestion = asksAboutTheseChecks(host.markAuthor, asked);
+	return {
+		last,
+		stillDue: (view: IssueView) => view.runs.at(-1)?.run === last.run && inputsNoRunHandled(view).length === 0,
+		isThisQuestion,
+		wasAsked: ({ comments, view }: IssueRead) => {
+			const newest = newestQuestionToTheOwner(comments, host.markAuthor);
+			const answered = view.inputs.some(({ kind }) => kind === INPUT_THAT_ANSWERS_THE_OWNER);
+			return newest !== undefined && isThisQuestion(newest) && !answered;
+		},
+	};
+}
+
+function questionAboutPrerequisites({ host, read }: TickState, asked: readonly Prerequisite[]): QuestionAskedOnce {
+	const { number, role, runs } = read.view;
+	const newest = runs.at(-1);
+	const repository = repositoryName(host.repository);
+	const run = runId({ repository, issue: number, role, attempt: ATTEMPT_OF_A_QUESTION });
+	const isThisQuestion = asksAboutThesePrerequisites(host.markAuthor, asked);
+	return {
+		last: newest ?? { run, role, sawUpTo: 0 },
+		stillDue: (view) => view.runs.at(-1)?.run === newest?.run && linksAreAsRead(host, read),
+		isThisQuestion,
+		wasAsked: ({ comments }) => comments.some(isThisQuestion),
+	};
+}
+
+function askOnceUnderTheLock(tick: TickState, action: ActionOf<"ask-owner">, question: QuestionAskedOnce): string {
 	const { host } = tick;
 	const { issue } = action;
-	const { run, role, sawUpTo } = last;
+	const { run, role, sawUpTo } = question.last;
 	const expiresAt = host.now() + host.limits.leaseMs;
 	const data = { run, role, sawUpTo, machine: host.machine, expiresAt, build: host.build };
 	const lock = createLock(host.locks, issue, data);
@@ -143,13 +213,11 @@ function askOnceAtTheLimit(tick: TickState, action: ActionOf<"ask-owner">, last:
 	try {
 		const read = readIssueForTick(host, issue, true);
 		const { view } = read;
-		const stillExhausted = runsAtTheLimit(view, host.limits)?.at(-1)?.run === run;
 		const changed = `#${issue} changed since this tick read it, so this machine asks nothing`;
-		if (!view.open || view.stop || view.needsOwner || view.place !== tick.read.view.place || !stillExhausted) {
+		if (!view.open || view.stop || view.needsOwner || view.place !== tick.read.view.place || !question.stillDue(view)) {
 			return changed;
 		}
-		const matchesQuestion = budgetQuestionFor(host.markAuthor, run);
-		const asked = read.comments.some(matchesQuestion);
+		const asked = question.wasAsked(read);
 		if (!asked) {
 			const comment = questionComment({ ...tick, read }, action);
 			if (!issueStillMatches(host, read)) {
@@ -163,7 +231,7 @@ function askOnceAtTheLimit(tick: TickState, action: ActionOf<"ask-owner">, last:
 			}
 			commentOnIssue(host.gh, host.repository, issue, comment);
 		}
-		const unchanged = issueStillMatches(host, read, asked ? undefined : matchesQuestion);
+		const unchanged = issueStillMatches(host, read, asked ? undefined : question.isThisQuestion);
 		if (shaOfLock(host.locks, issue) !== lock.sha || host.now() >= expiresAt) {
 			return `lost the lock of #${issue}, so this machine leaves needs-owner unchanged`;
 		}
@@ -177,7 +245,42 @@ function askOnceAtTheLimit(tick: TickState, action: ActionOf<"ask-owner">, last:
 	}
 }
 
-export function askOwner(tick: TickState, action: ActionOf<"ask-owner">): string {
+const namesOf = (labels: readonly string[]) => labels.map((label) => inlineCode(withoutSecrets(label))).join(", ");
+
+export function askAboutRole(host: Host, issue: number, place: string): string {
+	const read = readRoleQuestion(host, issue, place);
+	if (!read) {
+		return `#${issue} changed since the poll, so this machine asks nothing`;
+	}
+	const labels = read.issue.labels.filter(isRoleLabel);
+	const problem = labels.length > 1 ? "The issue has more than one role label" : "Invalid issue role label";
+	const fix = `Remove the extra or invalid labels. Valid issue roles: ${ROLE_WHEN_NONE_IS_NAMED}.`;
+	const reason = `${problem}: ${namesOf(labels)}. ${fix}`;
+	return askOwner({ host, read, runsHere: [] }, { kind: "ask-owner", issue, reason, invalidLabels: true });
+}
+
+export function askAboutEngines(tick: TickState, issue: number, engines: readonly string[]): string {
+	const fix = "Keep one. With no engine label the run uses the default engine of its machine.";
+	const reason = `The issue has more than one engine label: ${namesOf(engines.map(engineLabel))}. ${fix}`;
+	return askOwner(tick, { kind: "ask-owner", issue, reason, invalidLabels: true });
+}
+
+function postLabelQuestionBeforeHold({ host, read }: TickState, comment: string): boolean {
+	const matches = (posted: CommentOnGitHub) =>
+		originByTheWriter(posted, host.markAuthor)?.run === ORIGIN_RUN_OF_THE_LOOP &&
+		textAboveTheOrigin(posted.body) === textAboveTheOrigin(comment);
+	const last = read.comments.at(-1);
+	if (!issueStillMatches(host, read)) {
+		return false;
+	}
+	if (last && matches(last)) {
+		return true;
+	}
+	commentOnIssue(host.gh, host.repository, read.issue.number, comment);
+	return issueStillMatches(host, read, matches);
+}
+
+export function askOwner(tick: TickState, action: ActionOf<"ask-owner"> & { readonly invalidLabels?: true }): string {
 	const { host, read } = tick;
 	ensureLabels(host.gh, host.repository, [NEEDS_OWNER_LABEL]);
 	if (action.budgetRun) {
@@ -185,11 +288,23 @@ export function askOwner(tick: TickState, action: ActionOf<"ask-owner">): string
 		if (!last) {
 			throw new Error(`The run ${action.budgetRun} is missing from the read of #${action.issue}.`);
 		}
-		return askOnceAtTheLimit(tick, action, last);
+		return askOnceUnderTheLock(tick, action, questionAtTheLimit(tick, last));
+	}
+	if (action.prerequisites) {
+		return askOnceUnderTheLock(tick, action, questionAboutPrerequisites(tick, action.prerequisites));
+	}
+	const newestRun = read.view.runs.at(-1);
+	if (action.failedChecks && newestRun) {
+		return askOnceUnderTheLock(tick, action, questionAboutTheChecks(tick, action.failedChecks, newestRun));
 	}
 	const comment = questionComment(tick, action);
+	if (action.invalidLabels && !postLabelQuestionBeforeHold(tick, comment)) {
+		return `#${action.issue} changed since this tick read it, so this machine leaves needs-owner unchanged`;
+	}
 	changeLabels(host.gh, host.repository, action.issue, { add: [NEEDS_OWNER_LABEL], remove: [] });
-	commentOnIssue(host.gh, host.repository, action.issue, comment);
+	if (!action.invalidLabels) {
+		commentOnIssue(host.gh, host.repository, action.issue, comment);
+	}
 	return `asked the owner on #${action.issue}: ${action.reason}`;
 }
 

@@ -6,8 +6,7 @@ import { timeWithOffset } from "../host/clock.ts";
 import { REPOSITORY_NAME } from "../host/config.ts";
 import { type RunToDrain, runPidGoneOrRecycled } from "../host/machine.ts";
 import { processPresence } from "../host/process.ts";
-import { MOST_LOCAL_BYTES } from "../host/publication-receipt.ts";
-import { type RunFolder, readLocalRun, runFolderOf } from "../host/run-folder.ts";
+import { MOST_LOCAL_BYTES, type RunFolder, readLocalRun, runFolderOf } from "../host/run-folder.ts";
 
 function legacyRecord(folder: RunFolder) {
 	if (!lstatSync(folder.root).isDirectory() || !lstatSync(folder.record).isDirectory()) {

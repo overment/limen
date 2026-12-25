@@ -7,6 +7,7 @@ import type { Answer, Call, Exec } from "../host/exec.ts";
 import { withTokens } from "../host/github-token.ts";
 import { graphqlApi } from "./fake-gh-graphql.ts";
 import { closeIssueCommand, eventsApi, issueJsonOf } from "./fake-gh-issues.ts";
+import { linkReadOf, linksApi } from "./fake-gh-links.ts";
 import { type FakeCheck, type FakeReview, pullApi } from "./fake-gh-pulls.ts";
 
 export type FakeUser = { readonly login: string; readonly type: "User" | "Bot" };
@@ -32,7 +33,11 @@ export type FakeIssue = {
 	closed_at: string | null;
 	closed_by: FakeUser | null;
 	events: FakeEvent[];
+	blockedBy: FakeLink[];
+	hiddenLinks: number;
+	closingCommit: string | undefined;
 };
+export type FakeLink = { readonly issue: number; readonly at?: string; readonly repository?: string };
 type FakeComment = {
 	id: number;
 	issue: number;
@@ -56,6 +61,7 @@ export type FakePullRequest = {
 	polledHead?: string;
 	mergedHead?: string;
 	mergedWith?: string;
+	mergeCommit?: string;
 	head: string;
 	base: string;
 	title: string;
@@ -169,6 +175,8 @@ function authAnswer(call: Call, github: FakeGitHub): Answer | undefined {
 	return withoutTheToken ? failed("Requires authentication", 401) : undefined;
 }
 
+const withNoLinks = () => ({ blockedBy: [], hiddenLinks: 0, closingCommit: undefined });
+
 export function fakeGitHub(repository: string, bare: string): FakeGitHub {
 	const handlers = handlersFor(bare);
 	let nextId = 1000;
@@ -226,6 +234,7 @@ export function fakeGitHub(repository: string, bare: string): FakeGitHub {
 				updated_at: created,
 				user: authorOfAPlanted(github, fields.body ?? ""),
 				events: [],
+				...withNoLinks(),
 				...fields,
 			};
 			const labelled = issue.labels.map((name): FakeEvent => labelEvent("labeled", name, created, issue.user));
@@ -275,8 +284,12 @@ export function requestOf(call: Pick<Call, "argv" | "stdin">): string | undefine
 	if (path !== "graphql") {
 		return path;
 	}
-	const query = fieldOf(call.argv, "query", call.stdin);
-	return query?.includes("collaborators(") ? `the title proof of ${repository}` : pollOf(repository);
+	const query = fieldOf(call.argv, "query", call.stdin) ?? "";
+	const read = linkReadOf(call);
+	if (read) {
+		return `the ${read} of ${repository}#${fieldOf(call.argv, "number", call.stdin)}`;
+	}
+	return query.includes("collaborators(") ? `the title proof of ${repository}` : pollOf(repository);
 }
 
 export const requestsOf = (calls: readonly Pick<Call, "argv" | "stdin">[]) =>
@@ -440,7 +453,13 @@ function handlersFor(bare: string): Handler[] {
 		}
 		const method = valueAfter(call.argv, "--method", "-X") ?? "GET";
 		const request = { method, path, call, github };
-		return graphqlApi(request, bare) ?? eventsApi(request) ?? pullApi(request, bare) ?? readApi(request);
+		return (
+			linksApi(request, bare) ??
+			graphqlApi(request, bare) ??
+			eventsApi(request) ??
+			pullApi(request, bare) ??
+			readApi(request)
+		);
 	};
 	const command: Handler = (call, github) => {
 		const [noun, verb] = call.argv;

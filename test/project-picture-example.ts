@@ -9,9 +9,9 @@ export const other = "c".repeat(40);
 export const title = (number: number, text: string) => ({
 	...issue(number),
 	title: text,
-	author: { __typename: "User", id: "owner" },
+	author: { __typename: "User", id: "owner", login: "owner" },
 	lastEditedAt: null,
-	timelineItems: { totalCount: 0 },
+	timelineItems: { totalCount: 0, nodes: [] },
 });
 export const decision = { ...title(2, "Choose a policy"), labels: { nodes: [{ name: "needs-owner" }] } };
 export const branch = title(3, "Save drafts");

@@ -4,12 +4,16 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { withoutLocalGitVariables } from "../extension/git-environment.ts";
-import { ENGINE_OUTPUT_FILE, SESSION_FOLDER, TASK_FILE } from "../extension/record.ts";
+import { AGENT_FOLDER, ENGINE_OUTPUT_FILE, SESSION_FOLDER, TASK_FILE } from "../extension/record.ts";
 import type { Role } from "../extension/roles.ts";
+import { SHELL_MOST_TIMEOUT_VARIABLE, SHELL_TIMEOUT_VARIABLE } from "../extension/shell-limits.ts";
+import { FIXED_PROMPT_FILE } from "../extension/work-folder.ts";
 import { withoutSecrets } from "../github/without-secrets.ts";
 import type { Seed } from "./dependency-seed.ts";
 import { withoutTokenVariables } from "./github-token.ts";
 import { withoutLangfuseVariables } from "./limen-home.ts";
+import { PROVIDERS_OF_ANTIGRAVITY } from "./own-tools.ts";
+import { settingsOfTheProvider } from "./provider-settings.ts";
 import type { RunFolder } from "./run-folder.ts";
 
 export type BridgeOfTheConfiguration = {
@@ -20,6 +24,9 @@ export type Bridge = { readonly path: string | undefined; readonly providers: re
 
 export const PROVIDERS_THAT_NEED_THE_BRIDGE_WHEN_NONE_IS_NAMED: readonly string[] = ["pi-claude"];
 const BRIDGE_PACKAGE = "pi-claude-bridge";
+const SECONDS_THAT_THE_BRIDGE_GIVES_A_COMMAND_WITH_NO_TIMEOUT = 120;
+const SECONDS_BEFORE_ANTIGRAVITY_ENDS_A_CALL = 180;
+const SECONDS_TO_GIVE_THE_RESULT_BACK = 30;
 
 export function findBridge(home = homedir()): string | undefined {
 	const modules = join(home, ".pi", "agent", "npm", "node_modules");
@@ -49,11 +56,13 @@ export function extensionOfTheProvider(provider: string, bridge: Bridge): string
 }
 
 export type EngineChoice = {
+	readonly profile?: string;
 	readonly binary: string;
 	readonly provider: string;
 	readonly model: string;
 	readonly thinking: string;
 	readonly bridge: Bridge;
+	readonly extensions?: readonly string[];
 	readonly environment: Readonly<Record<string, string | undefined>>;
 };
 type EngineStart = {
@@ -63,6 +72,27 @@ type EngineStart = {
 	readonly name: string;
 	readonly onExit?: (exit: number | null) => void;
 };
+
+export const shellTimeoutVariablesOf = ({ provider, bridge }: Pick<EngineChoice, "provider" | "bridge">) => ({
+	[SHELL_TIMEOUT_VARIABLE]: bridge.providers.includes(provider)
+		? String(SECONDS_THAT_THE_BRIDGE_GIVES_A_COMMAND_WITH_NO_TIMEOUT)
+		: "",
+	[SHELL_MOST_TIMEOUT_VARIABLE]: PROVIDERS_OF_ANTIGRAVITY.includes(provider)
+		? String(SECONDS_BEFORE_ANTIGRAVITY_ENDS_A_CALL - SECONDS_TO_GIVE_THE_RESULT_BACK)
+		: "",
+});
+
+type Packages = Pick<EngineChoice, "provider" | "bridge" | "extensions">;
+
+export function packagesOfTheEngine({ provider, bridge, extensions = [] }: Packages): string[] {
+	const gone = extensions.find((path) => !existsSync(path));
+	if (gone !== undefined) {
+		throw new Error(`The provider ${provider} needs the extension ${gone}, and this path does not exist.`);
+	}
+	const bridgeArguments = extensionOfTheProvider(provider, bridge);
+	const others = extensions.filter((path) => !bridgeArguments.includes(path));
+	return [...bridgeArguments, ...others.flatMap((path) => ["-e", path])];
+}
 
 export const ENGINE_BINARY_WHEN_NONE_IS_NAMED = "pi";
 export const ENGINE_DEFAULTS = { provider: "pi-claude", model: "claude-opus-5-5", thinking: "high" } as const;
@@ -79,13 +109,21 @@ const VARIABLES_OF_THE_SANDBOX_BEFORE_ITS_SETTINGS_FILE = [
 ] as const;
 export const QUIET_AND_UNTRUSTED = ["--no-approve", "--no-extensions", "--no-skills", "--no-prompt-templates"];
 
+export const onlyTheAssembledContext = (work: string): readonly string[] => [
+	"--no-context-files",
+	"--append-system-prompt",
+	join(work, FIXED_PROMPT_FILE),
+];
+
 export function engineArgv(choice: EngineChoice, start: EngineStart): string[] {
-	const bridge = extensionOfTheProvider(choice.provider, choice.bridge);
+	const packages = packagesOfTheEngine(choice);
 	const record = start.folder.record;
 	const session = ["--session-dir", join(record, SESSION_FOLDER), "--name", start.name];
 	const model = ["--provider", choice.provider, "--model", choice.model, "--thinking", choice.thinking];
-	const extensions = ["-e", EXTENSION_OF_THIS_PACKAGE, ...bridge];
-	return ["--mode", "json", ...QUIET_AND_UNTRUSTED, ...extensions, ...session, ...model, `@${join(record, TASK_FILE)}`];
+	const extensions = ["-e", EXTENSION_OF_THIS_PACKAGE, ...packages];
+	const context = onlyTheAssembledContext(start.folder.work);
+	const task = `@${join(record, TASK_FILE)}`;
+	return ["--mode", "json", ...QUIET_AND_UNTRUSTED, ...context, ...extensions, ...session, ...model, task];
 }
 
 export function engineEnvironment(choice: EngineChoice, start: EngineStart): Record<string, string | undefined> {
@@ -99,6 +137,7 @@ export function engineEnvironment(choice: EngineChoice, start: EngineStart): Rec
 		LIMEN_RUN_DIR: record,
 		LIMEN_ROLE: start.role,
 		LIMEN_ATTENDED: "",
+		...shellTimeoutVariablesOf(choice),
 	};
 }
 
@@ -124,7 +163,8 @@ export function startEngine(choice: EngineChoice, start: EngineStart): number {
 	const argv = engineArgv(choice, start);
 	const output = openSync(join(start.folder.record, ENGINE_OUTPUT_FILE), "a");
 	try {
-		const env = engineEnvironment(choice, start);
+		const ownSettings = settingsOfTheProvider(choice, join(start.folder.record, AGENT_FOLDER));
+		const env = { ...engineEnvironment(choice, start), ...ownSettings };
 		const { file, args } = command(choice.binary, argv, start);
 		const child = spawn(file, args, {
 			cwd: start.folder.work,

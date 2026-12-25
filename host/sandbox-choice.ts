@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { localChatFileIn } from "../extension/local-chat-grant.ts";
+import { localScoutFileIn } from "../extension/local-scout-grant.ts";
 import { type RunRecord, SANDBOX_SETTINGS_FILE } from "../extension/record.ts";
 import { handleOf, type Reference } from "../extension/references.ts";
 import {
@@ -44,7 +45,7 @@ const WHAT_EACH_SANDBOX_IS: Readonly<Record<string, string>> = {
 };
 const ONLY_IN_EACH_SANDBOX: Readonly<Record<string, string>> = {
 	bwrap:
-		"A process that a command starts in the background ends when that command ends, so start a server and use it in one command.",
+		"A process that a command starts in the background ends when that command ends, so start a server with the `job` tool.",
 };
 
 const isInside = (folder: string, root: string) => !relative(root, folder).startsWith("..");
@@ -96,16 +97,31 @@ export function sandboxSettingsOf(choice: SandboxChoice): SandboxSettings {
 		...(choice.references ? { references: choice.references } : {}),
 		...(choice.knowledge ? { knowledge: choice.knowledge } : {}),
 		...(choice.builderRepository ? { builderRepository: choice.builderRepository } : {}),
+		...(choice.scoutRepository ? { scoutRepository: choice.scoutRepository } : {}),
 	};
 }
 
 export const textOfTheSandboxSettings = (choice: SandboxChoice): string =>
 	`${JSON.stringify(sandboxSettingsOf(choice), null, "\t")}\n`;
 
-export function writeSandboxSettings(record: RunRecord, choice: SandboxChoice, builderRepository?: string): void {
+export function writeSandboxSettings(
+	record: RunRecord,
+	choice: SandboxChoice,
+	builderRepository?: string,
+	scoutRepository?: string,
+): void {
 	const [config] = choice.hidden;
-	const checkGrant = builderRepository && choice.name !== NO_SANDBOX && config && existsSync(localChatFileIn(config));
-	const settings = checkGrant ? { ...choice, builderRepository } : choice;
+	const hasChat = Boolean(
+		builderRepository && choice.name !== NO_SANDBOX && config && existsSync(localChatFileIn(config)),
+	);
+	const hasScout = Boolean(
+		scoutRepository && choice.name !== NO_SANDBOX && config && existsSync(localScoutFileIn(config)),
+	);
+	const settings: SandboxChoice = {
+		...choice,
+		...(hasChat && builderRepository ? { builderRepository } : {}),
+		...(hasScout && scoutRepository ? { scoutRepository } : {}),
+	};
 	record.replaceWhole(SANDBOX_SETTINGS_FILE, textOfTheSandboxSettings(settings));
 }
 

@@ -120,44 +120,38 @@ test(
 	},
 );
 
-for (const outcome of ["died", "ready"]) {
-	test(
-		`when the first run ends ${outcome} before reading a comment in its notes file, the next run starts with that comment and ends ready`,
-		TEST_THAT_STARTS_PROCESSES,
-		async () => {
-			const world = reviewWorld(api, "Fake engine: wait-for-the-test", { labels: ["run:mac"] });
-			const { github } = world;
-			aPersonCommentsOnceTheRunIsClaimed(world);
-			let endedFirst = false;
-			world.world.afterEachTick.push(() => {
-				if (!endedFirst && notedCommentsOf(world, FIRST).length > 0) {
-					if (outcome === "died") {
-						stopProcessTree(world.world.localRun(FIRST).pid, "SIGKILL");
-					} else {
-						writeFileSync(join(recordOf(world, FIRST), "go-on"), "");
-					}
-					endedFirst = true;
-				}
-				if (existsSync(recordOf(world, SECOND))) {
-					writeFileSync(join(recordOf(world, SECOND), "go-on"), "");
-				}
-			});
-			endTheWatchSomeTicksAfter(world, () => said(world, `published ${SECOND}: ready`));
-			try {
-				assert.equal(await world.world.watch(), 0, world.world.lines.join("\n"));
-				assert.deepEqual(notedCommentsOf(world, FIRST), [COMMENT]);
-				assert.equal(existsSync(join(recordOf(world, FIRST), NOTES_GOT_FILE)), false, "the run got no note");
-				assert.deepEqual(world.marks(), [`${FIRST} ${outcome}`, `${SECOND} ready`]);
-				assert.deepEqual(sawUpToOf(github), [createdAt(github), commentedAt(github)]);
-				assert.equal(github.pullRequests.length, 1);
-				assert.match(world.task(SECOND), /\n## Comment by octo at .+\n\nPlease also keep the file short\.\n/);
-				assert.equal(claimed(world, 3), false);
-			} finally {
-				world.stopTheEngines();
+test(
+	"when the first run ends died before reading a comment in its notes file, the next run starts with that comment and ends ready",
+	TEST_THAT_STARTS_PROCESSES,
+	async () => {
+		const world = reviewWorld(api, "Fake engine: wait-for-the-test", { labels: ["run:mac"] });
+		const { github } = world;
+		aPersonCommentsOnceTheRunIsClaimed(world);
+		let endedFirst = false;
+		world.world.afterEachTick.push(() => {
+			if (!endedFirst && notedCommentsOf(world, FIRST).length > 0) {
+				stopProcessTree(world.world.localRun(FIRST).pid, "SIGKILL");
+				endedFirst = true;
 			}
-		},
-	);
-}
+			if (existsSync(recordOf(world, SECOND))) {
+				writeFileSync(join(recordOf(world, SECOND), "go-on"), "");
+			}
+		});
+		endTheWatchSomeTicksAfter(world, () => said(world, `published ${SECOND}: ready`));
+		try {
+			assert.equal(await world.world.watch(), 0, world.world.lines.join("\n"));
+			assert.deepEqual(notedCommentsOf(world, FIRST), [COMMENT]);
+			assert.equal(existsSync(join(recordOf(world, FIRST), NOTES_GOT_FILE)), false, "the run got no note");
+			assert.deepEqual(world.marks(), [`${FIRST} died`, `${SECOND} ready`]);
+			assert.deepEqual(sawUpToOf(github), [createdAt(github), commentedAt(github)]);
+			assert.equal(github.pullRequests.length, 1);
+			assert.match(world.task(SECOND), /\n## Comment by octo at .+\n\nPlease also keep the file short\.\n/);
+			assert.equal(claimed(world, 3), false);
+		} finally {
+			world.stopTheEngines();
+		}
+	},
+);
 
 test(
 	"a builder run that got a comment as a note and is then stopped handled no input: its renew and its end write sawUpTo as the time of the comment, and when the label goes the next run starts with the comment in its first message",

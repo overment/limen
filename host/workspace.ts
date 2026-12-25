@@ -3,13 +3,16 @@ import { join } from "node:path";
 import { messageOf } from "./error-facts.ts";
 import { type Exec, succeeded } from "./exec.ts";
 import { MOST_WAIT_FOR_THE_LOCK_OF_A_LOCAL_COPY_MS, waitForTheLockOfTheLocalCopy } from "./lock-file.ts";
+import { type Sharing, sharingOn } from "./shared-objects.ts";
 
 export type LocalCopy = {
 	readonly folder: string;
 	readonly say: (line: string) => void;
 	readonly mostWaitForTheLockMs?: number;
+	readonly sharing?: Sharing;
 };
 type Source = {
+	readonly targetBranch?: string | undefined;
 	readonly git: Exec;
 	readonly cloneUrl: string;
 	readonly localCopy: LocalCopy | undefined;
@@ -25,7 +28,28 @@ export const MOST_MS_OF_A_FULL_CLONE = 180_000;
 export const localCopyFolderOf = (root: string, repository: string) => join(root, `${repository.toLowerCase()}.git`);
 export const locksFolderOf = (root: string, repository: string) => join(root, `${repository.toLowerCase()}.locks.git`);
 
-const objectsFromTheCopyAndNoLinkToIt = (folder: string) => ["--reference", folder, "--dissociate"];
+const objectsFromTheCopy = (folder: string) => ["--reference", folder];
+const objectsFromTheCopyAndNoLinkToIt = (folder: string) => [...objectsFromTheCopy(folder), "--dissociate"];
+
+function howTheCopyGaveItsObjects({ git }: Source, copy: LocalCopy, clone: Clone, to: string): string {
+	const sharing = copy.sharing ?? sharingOn(process.platform);
+	const wholeCopy = (why: string) => {
+		clone(objectsFromTheCopyAndNoLinkToIt(copy.folder));
+		return `a whole copy of its objects, because ${why}`;
+	};
+	const whyNot = sharing.whyNot(copy.folder, to);
+	if (whyNot !== undefined) {
+		return wholeCopy(whyNot);
+	}
+	clone(objectsFromTheCopy(copy.folder));
+	try {
+		sharing.take(git, copy.folder, to);
+		return "its objects shared on the disk";
+	} catch (error) {
+		rmSync(to, { recursive: true, force: true });
+		return wholeCopy(messageOf(error));
+	}
+}
 
 function fetchInto({ git, cloneUrl }: Source, folder: string): void {
 	const argv = [...GC_ENDS_BEFORE_THE_FETCH_ENDS, "fetch", "--quiet", "--prune", cloneUrl, EACH_BRANCH];
@@ -49,8 +73,8 @@ function gaveTheProject(source: Source, copy: LocalCopy, clone: Clone, to: strin
 	for (const step of steps) {
 		try {
 			step.refresh(source, copy.folder);
-			clone(objectsFromTheCopyAndNoLinkToIt(copy.folder));
-			copy.say(`The local copy ${copy.folder} gave the project to ${to} after ${step.name}.`);
+			const how = howTheCopyGaveItsObjects(source, copy, clone, to);
+			copy.say(`The local copy ${copy.folder} gave the project to ${to} after ${step.name}, with ${how}.`);
 			return true;
 		} catch (error) {
 			const gitKeptTheCloneSoTheCopyGaveItsObjects = existsSync(to) && readdirSync(to).length > 0;
@@ -107,6 +131,7 @@ const REMOTE_BRANCHES = `refs/remotes/${REMOTE}/`;
 const REMOTE_DEFAULT = `${REMOTE_BRANCHES}HEAD`;
 const FIELDS_OF_A_REMOTE_BRANCH = "%(refname)%00%(objectname)%00%(symref)";
 const NO_SIGNING_IN_THE_CLONE = ["--config", "commit.gpgsign=false", "--config", "tag.gpgsign=false"];
+const NO_CLEANUP_THAT_ENDS_THE_SHARING = ["--config", "gc.auto=0", "--config", "maintenance.auto=false"];
 
 type RemoteBranch = { readonly name: string; readonly commit: string; readonly pointsTo: string };
 
@@ -144,16 +169,23 @@ export function prepareWorkspace(
 	identity?: GitIdentity,
 ): WorkspaceWithRefs {
 	const { git } = source;
-	cloneOf(source, ["--no-checkout", ...NO_SIGNING_IN_THE_CLONE, ...identityOfTheClone(identity)], code);
+	const settings = [...NO_SIGNING_IN_THE_CLONE, ...NO_CLEANUP_THAT_ENDS_THE_SHARING, ...identityOfTheClone(identity)];
+	cloneOf(source, ["--no-checkout", ...settings], code);
 	const remote = remoteBranchesOf(git, code);
 	const defaultName = remote.find((each) => each.name === REMOTE_DEFAULT)?.pointsTo ?? "";
-	const base = remote.find((each) => each.name === defaultName)?.commit;
-	if (!base) {
+	if (!defaultName.startsWith(REMOTE_BRANCHES) || !remote.some((each) => each.name === defaultName && each.commit)) {
 		throw new Error(`The clone has no default branch: ${REMOTE_DEFAULT} names no branch of ${REMOTE}.`);
 	}
-	const defaultBranch = defaultName.slice(REMOTE_BRANCHES.length);
+	const defaultBranch = source.targetBranch ?? defaultName.slice(REMOTE_BRANCHES.length);
+	const selected = `${REMOTE_BRANCHES}${defaultBranch}`;
+	const base = remote.find((each) => each.name === selected && !each.pointsTo)?.commit;
+	if (!base || (source.targetBranch && selected === defaultName)) {
+		throw new Error(`The clone has no separate development branch ${defaultBranch}.`);
+	}
 	const existing = remote.find((each) => each.name === `${REMOTE_BRANCHES}${branch}`);
-	const startPoint = existing ? `${REMOTE}/${branch}` : `${REMOTE}/${defaultBranch}`;
+	const startPoint = source.targetBranch
+		? (existing?.commit ?? base)
+		: `${REMOTE}/${existing ? branch : defaultBranch}`;
 	gitIn(git, code)("git switch", "switch", "--quiet", "--no-track", "-c", branch, startPoint);
 	const remoteHeads = new Map(
 		remote.filter((ref) => !ref.pointsTo).map((ref) => [ref.name.slice(REMOTE_BRANCHES.length), ref.commit]),

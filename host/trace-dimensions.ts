@@ -2,7 +2,8 @@ import { withoutSecrets } from "../github/without-secrets.ts";
 import type { StartFacts } from "./attempt-facts.ts";
 import type { Attempt } from "./attempt-trace.ts";
 import { BUILD_THAT_GIT_DOES_NOT_NAME, FULL_COMMIT } from "./build.ts";
-import { NAME_IN_A_LABEL, REPOSITORY_NAME } from "./config.ts";
+import { REPOSITORY_NAME } from "./config.ts";
+import { NAME_IN_A_LABEL } from "./config-fields.ts";
 import { activityFields } from "./pi-activity.ts";
 import type { PiUsage } from "./pi-usage.ts";
 
@@ -17,6 +18,7 @@ export type Measurement = {
 	readonly branch: string | undefined;
 	readonly pullRequest: number | undefined;
 	readonly sandbox: string | undefined;
+	readonly engineProfile?: string | undefined;
 };
 
 const verified = (value: string | undefined) =>
@@ -64,6 +66,7 @@ function contextOf(run: Attempt, facts: Measurement, repository: string | undefi
 		workerOutcome: label(facts.workerOutcome),
 		ownerHold: facts.ownerHold,
 		sandbox: label(facts.sandbox),
+		engineProfile: label(facts.engineProfile),
 		effort,
 		base: verified(facts.base),
 		candidate: verified(facts.candidate),

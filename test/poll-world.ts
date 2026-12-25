@@ -1,5 +1,5 @@
 import type { Call, Exec } from "../host/exec.ts";
-import { fieldOf, ok } from "./fake-gh.ts";
+import { failed, fieldOf, ok } from "./fake-gh.ts";
 
 export const R = "octo/demo";
 export const HEAD = "1234567890abcdef1234567890abcdef12345678";
@@ -12,6 +12,7 @@ export const issue = (number: number) => ({
 	updatedAt: AT,
 	comments: { totalCount: 2 },
 	labels: { nodes: [{ name: "run:mac" }] },
+	blockedBy: { totalCount: 0, nodes: [] },
 });
 
 export const pullRequest = (number: number, fields: Record<string, unknown> = {}) => ({
@@ -66,4 +67,29 @@ export function gitHubWith(
 		return ok({ data: { rateLimit: { cost: COST_OF_ONE_REQUEST }, repository } });
 	};
 	return { gh, calls };
+}
+
+const ISSUE_IN_THE_QUERY = /(issue\d+): issue\(number: (\d+)\)/g;
+export const isTitleRead = ({ argv, stdin }: Call) =>
+	(fieldOf(argv, "query", stdin) ?? "").includes(": issue(number: ");
+
+export function titleChecks(
+	rows: readonly Readonly<Record<string, unknown>>[],
+	permissions: Readonly<Record<string, string>>,
+	fields: Readonly<Record<string, unknown>>,
+): Exec {
+	return ({ argv, stdin }) => {
+		const query = fieldOf(argv, "query", stdin);
+		if (query === undefined) {
+			const login = /^repos\/octo\/demo\/collaborators\/([^/]+)\/permission$/.exec(argv[1] ?? "")?.[1] ?? "";
+			const permission = permissions[login];
+			return permission ? ok({ permission }) : failed("Not Found", 404);
+		}
+		const issues = [...query.matchAll(ISSUE_IN_THE_QUERY)].map(([, alias = "", number]) => {
+			const row = rows.find((each) => each.number === Number(number));
+			return [alias, row && { repository: { databaseId: REPOSITORY_ID }, ...row }];
+		});
+		const scope = { databaseId: REPOSITORY_ID, nameWithOwner: R, visibility: "PRIVATE" };
+		return ok({ data: { repository: { ...scope, ...Object.fromEntries(issues), ...fields } } });
+	};
 }

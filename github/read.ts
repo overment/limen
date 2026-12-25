@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { ROLE_WHEN_NONE_IS_NAMED } from "../extension/roles.ts";
 import { type Exec, succeeded } from "../host/exec.ts";
 import type { Input, IssueView, QuestionBudget } from "../loop/world.ts";
 import { answersTheOwner, newestQuestionAsksToMergeByHand, newestQuestionBudget } from "./answers.ts";
@@ -13,10 +14,11 @@ import {
 	textIn,
 	textOrEmpty,
 } from "./api-json.ts";
+import type { BlockingIssue } from "./blocked-by.ts";
 import type { Lock } from "./claim.ts";
 import { type CommentOnGitHub, inputKindOf, permissionsLookedUpOnce, readComments, timeOf } from "./comments.ts";
 import { type FastLabel, fastLabelOf, readStopLabel, type StopLabel } from "./label-events.ts";
-import { readLabels } from "./names.ts";
+import { assignmentForRoleQuestion, faultOfTheLabels, isRoleLabel, readLabels } from "./names.ts";
 import { ownerTask } from "./owner-task.ts";
 import type { BlockingReview } from "./reviews.ts";
 import { type MarkOnGitHub, marksIn } from "./run-mark.ts";
@@ -79,7 +81,8 @@ export function commentInputs(gh: Exec, repository: string, comments: readonly C
 		const kind = inputKindOf(comment, permissionOf);
 		if (kind) {
 			const answer = isAnAnswer(comment);
-			inputs.push({ id, kind: answer ? "answer" : kind, at: comment.at });
+			const asksForARun = kind === "request" ? ({ asksForARun: true } as const) : {};
+			inputs.push({ id, kind: answer ? "answer" : kind, at: comment.at, ...asksForARun });
 			texts.push({ id, author: comment.login, at: comment.at, body: comment.body, ...(answer ? { answer } : {}) });
 		}
 	}
@@ -88,6 +91,7 @@ export function commentInputs(gh: Exec, repository: string, comments: readonly C
 
 export type IssueRead = {
 	readonly view: IssueView;
+	readonly blockedBy?: readonly BlockingIssue[];
 	readonly questionBudget?: QuestionBudget;
 	readonly blockingReview?: BlockingReview & { readonly pullRequest: number };
 	readonly issue: IssueText;
@@ -124,7 +128,31 @@ export function issueAndCommentsUnchanged(
 	return isDeepStrictEqual(comments, read.comments);
 }
 
-export const ID_OF_THE_ISSUE_AS_INPUT = "issue";
+type Source = {
+	readonly gh: Exec;
+	readonly repository: string;
+	readonly markAuthor: string;
+	readonly taskOwnerId?: number | undefined;
+};
+
+function issueAndComments(source: Source, number: number) {
+	const { gh, repository, taskOwnerId } = source;
+	if (taskOwnerId) {
+		return ownerTask(source, number, taskOwnerId);
+	}
+	return { ...issueFrom(gh, repository, number), comments: readComments(gh, repository, number) };
+}
+
+export function readForRoleQuestion(source: Source, number: number, place: string): IssueRead | undefined {
+	const current = issueAndComments(source, number);
+	const { labels } = current.issue;
+	const assignment = assignmentForRoleQuestion(labels);
+	if (!current.open || assignment?.place !== place || !faultOfTheLabels(labels.filter(isRoleLabel))) {
+		return undefined;
+	}
+	return readFrom(source, current, { ...assignment, role: ROLE_WHEN_NONE_IS_NAMED }, false);
+}
+
 export function readIssue(
 	gh: Exec,
 	repository: string,
@@ -133,10 +161,20 @@ export function readIssue(
 	aLockHoldsIt = false,
 	taskOwnerId?: number,
 ): IssueRead {
-	const pinned = taskOwnerId ? ownerTask({ gh, repository, markAuthor }, number, taskOwnerId) : undefined;
-	const { issue, open, author, authorIsABot } = pinned ?? issueFrom(gh, repository, number);
-	const comments = pinned?.comments ?? readComments(gh, repository, number);
-	const labels = readLabels(issue.labels);
+	const source = { gh, repository, markAuthor, taskOwnerId };
+	const current = issueAndComments(source, number);
+	return readFrom(source, current, readLabels(current.issue.labels), !aLockHoldsIt);
+}
+
+export const ID_OF_THE_ISSUE_AS_INPUT = "issue";
+
+function readFrom(
+	{ gh, repository, markAuthor }: Source,
+	{ issue, open, author, authorIsABot, comments }: ReturnType<typeof issueAndComments>,
+	labels: ReturnType<typeof readLabels>,
+	canLand: boolean,
+): IssueRead {
+	const { number } = issue;
 	const ofComments = commentInputs(gh, repository, comments, markAuthor);
 	const inputs: Input[] = [...ofComments.inputs];
 	const texts = new Map<string, InputText>(ofComments.texts.map((text) => [text.id, text]));
@@ -153,6 +191,7 @@ export function readIssue(
 		open,
 		place: labels.place,
 		role: labels.role,
+		...(labels.engines.length > 0 ? { engines: labels.engines } : {}),
 		needsOwner: labels.needsOwner,
 		...(stop ? { stop: { said: stop.said } } : {}),
 		...(askedToMergeByHand ? { askedToMergeByHand } : {}),
@@ -169,6 +208,6 @@ export function readIssue(
 		...(stop ? { stop } : {}),
 		...(questionBudget ? { questionBudget } : {}),
 	};
-	const aLandingCanReadTheLabel = labels.fast && !aLockHoldsIt && !labels.stop;
+	const aLandingCanReadTheLabel = canLand && labels.fast && !labels.stop;
 	return aLandingCanReadTheLabel ? { ...read, fastLabel: fastLabelOf(gh, repository, number) } : read;
 }

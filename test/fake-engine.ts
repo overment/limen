@@ -31,6 +31,7 @@ const CONTINUE_THEN_DIE_ONCE = "continue-then-die-once";
 const CONTINUE_AFTER_A_NOTE = "continue-after-a-note";
 const BEHAVIORS_THAT_CONTINUE_ONCE = [CONTINUE, CONTINUE_THEN_DIE_ONCE, CONTINUE_AFTER_A_NOTE];
 const CONTINUE_IN_EACH_RUN = "continue-in-each-run";
+const NEEDS_ISSUES_ONCE = /^needs-(\d+(?:-\d+)*)$/;
 const FILE_OF_THE_FIRST_STEP = "step-1.txt";
 const FILE_OF_THE_RUN_THAT_DIES = "step-2.txt";
 const SUMMARY_OF_A_CONTINUE = "Step 1 of 2 is committed: step-1.txt.\n\nNext: add hello.txt.";
@@ -232,6 +233,15 @@ if (continuesOnceAndDidNotYet || behavior === CONTINUE_IN_EACH_RUN) {
 if (behavior === CONTINUE_THEN_DIE_ONCE && !existsSync(FILE_OF_THE_RUN_THAT_DIES)) {
 	commit(FILE_OF_THE_RUN_THAT_DIES);
 	process.exit(3);
+}
+const [, needed] = NEEDS_ISSUES_ONCE.exec(behavior) ?? [];
+if (needed && !existsSync(FILE_OF_THE_FIRST_STEP)) {
+	commit(FILE_OF_THE_FIRST_STEP);
+	const prerequisites = needed.split("-").map(Number);
+	const handoff = { role: "builder", outcome: "blocked", summary: "The parser must land first.", prerequisites };
+	writeWhole("result.json", `${JSON.stringify(handoff, null, 2)}\n`);
+	say({ type: "agent_settled" });
+	process.exit(0);
 }
 const notes = BEHAVIORS_THAT_GET_A_NOTE.includes(behavior) ? await notesAsTheExtensionGivesThem() : "";
 if (behavior === WAIT_AFTER_A_NOTE) {

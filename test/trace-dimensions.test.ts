@@ -206,6 +206,14 @@ test("observation filters recover the same usage, estimates and tools as joining
 	}
 });
 
+test("the root names the engine profile of a run that had one, and no other attempt gets the field", () => {
+	const profileOf = (engineProfile?: string) =>
+		rowsOf(traceOf(1, { ...ATTEMPT, measurement: { ...MEASUREMENT, engineProfile } }))[0]?.fields[
+			`${TRACE}engineProfile`
+		];
+	assert.deepEqual([profileOf("deep"), profileOf(), profileOf("two words")], ["deep", undefined, undefined]);
+});
+
 test("legacy attempts keep only known dimensions, even without measurement or repository", () => {
 	for (const run of [ATTEMPT, { ...ATTEMPT, measurement: { ...MEASUREMENT, start: undefined } }]) {
 		const rows = rowsOf(traceOf(1, run, { tools: [{ name: "read", start: 1100, end: 1200, isError: false }] }));

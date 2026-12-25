@@ -152,25 +152,45 @@ test("a poll of a repository that times out skips only that repository for the t
 	assert.ok(second?.includes(`repos/${ALPHA}/issues/1`), (second ?? []).join("\n"));
 });
 
-test("an issue with the label role:reviewer, which an issue cannot ask for, is skipped from the labels of the poll: the watch says so once, reads the issue in no tick, and starts no run on it", async () => {
+test("the watch asks once for each invalid or conflicting issue role and never starts a run under it", async () => {
 	const world = watchWorld([BETA]);
 	world.writeConfig({ repositories: [BETA], engine: FAKE_MODEL });
-	world.githubOf(BETA).addIssue({ number: 6, labels: ["run:mac", "role:reviewer"] });
+	const beta = world.githubOf(BETA);
+	const cases = [
+		{ number: 6, roles: ["role:reviewer"] },
+		{ number: 7, roles: ["role:researcher"] },
+		{ number: 8, roles: ["role:builder", "Role:researcher"] },
+	];
+	for (const { number, roles } of cases) {
+		beta.addIssue({ number, labels: ["run:mac", ...roles] });
+	}
+	beta.addIssue({ number: 9, labels: ["run:mac", "run:linux"] });
+	beta.addIssue({ number: 10, labels: ["run:mac", "role:reviewer", "Stop"] });
+	beta.addIssue({ number: 11, labels: ["run:mac", "role:reviewer", "Needs-Owner"] });
 	world.afterEachTick.push((tick) => {
-		if (tick.number >= 3) {
+		if (tick.number === 3) {
 			world.controller.abort();
 		}
 	});
 	assert.equal(await world.watch(), 0);
-	assert.deepEqual(actionLines(world.lines), [
-		`${BETA}#6: skipped while its labels are bad: The role "reviewer" is not one that an issue can ask for. The roles are: builder.`,
-	]);
-	const afterTheLabelsOfTheMachine = (requests: readonly string[]) => requests.slice(requests.indexOf(pollOf(BETA)));
+	assert.equal(beta.comments.length, cases.length, world.lines.join("\n"));
+	for (const { number, roles } of cases) {
+		assert.deepEqual(beta.issues.get(number)?.labels, ["run:mac", ...roles, "needs-owner"]);
+		const body = beta.comments.find((comment) => comment.issue === number)?.body ?? "";
+		for (const role of roles) {
+			assert.ok(body.includes(role), body);
+		}
+		assert.match(body, /Valid issue roles: builder\./);
+		assert.match(body, /<!-- limen-owner-needed -->/);
+		assert.match(body, /@octo/);
+		assert.equal(lockIn(remoteOf(world, BETA), number), undefined);
+	}
+	assert.match(beta.comments.find((comment) => comment.issue === 8)?.body ?? "", /more than one/i);
 	assert.deepEqual(
-		world.ticks.map((tick) => afterTheLabelsOfTheMachine(requestsOf(tick.calls))),
-		[[pollOf(BETA)], [pollOf(BETA)], [pollOf(BETA)]],
+		world.ticks.slice(1).map((tick) => requestsOf(tick.calls)),
+		[[pollOf(BETA)], [pollOf(BETA)]],
 	);
-	assert.equal(lockIn(remoteOf(world, BETA), 6), undefined);
+	assert.ok(!world.ticks.some((tick) => tick.gitCalls.some((call) => call.argv.includes("push"))));
 });
 
 test("the lock of a run of another machine is read in each tick, with no read of its issue, and it is no activity of this machine, so the sleep steps up: while that machine renews the lock nothing is decided, and in the first tick after the lock expired the watch ends the run died from the view in memory and the lock of that tick, with no read of the issue", async () => {

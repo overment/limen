@@ -72,6 +72,32 @@ test("limen repo add --no-prepare shows the checks and one plan, creates the mis
 	assert.deepEqual(labelsCreated(world), ["run:studio", "run:mac", "needs-owner", "stop", "fast"]);
 });
 
+test("limen repo add creates a label for each engine profile of this machine, and the doctor warns while one is missing", async () => {
+	const engines = { deep: { provider: "one", model: "large-model", thinking: "high" } };
+	const labels = ["run:studio", "run:mac", "needs-owner", "review", "stop", "fast"];
+	const world = machineWorld(github, {
+		config: { ...ONE, engines },
+		repositories: [repository("octo/alpha", { labels })],
+	});
+	installBoth(github, "octo", ["alpha"]);
+	const labelsCheck = async () => {
+		const { terminal, shown } = scriptedTerminal();
+		await dispatch(["doctor", "--json"], { ...world.parts, terminal });
+		const [group] = JSON.parse(shown()).repositories;
+		return group.checks.find((check: { id: string }) => check.id === "labels");
+	};
+	assert.equal(
+		(await labelsCheck()).detail,
+		"engine:deep is missing, so an issue cannot ask this machine for a run with it.",
+	);
+	assert.equal(await dispatch(["repo", "add", "octo/alpha", "--yes", "--no-prepare"], world.parts), 0);
+	assert.deepEqual(labelsCreated(world), ["engine:deep"]);
+	assert.equal(
+		(await labelsCheck()).detail,
+		"The labels of the places and the engine profiles of this machine exist: run:studio, run:mac, engine:deep.",
+	);
+});
+
 test("with the builder not installed and no --anyway, nothing is written, the exit code is 1, and the line names --anyway", async () => {
 	const { world, before: content } = builderMissing();
 	assert.equal(await dispatch(["repo", "add", "octo/beta"], world.parts), 1);

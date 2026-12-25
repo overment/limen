@@ -11,6 +11,7 @@ export type WakeWorld = {
 	readonly fetch: (url: string, init: RequestInit) => Promise<Response>;
 	readonly sleep: (ms: number) => Promise<void>;
 	readonly log: (line: string) => void;
+	readonly output: (line: string) => void;
 };
 type NamesOfTheScript = {
 	readonly needsOwnerLabel: string;
@@ -20,6 +21,7 @@ type NamesOfTheScript = {
 type WakeScript = {
 	readonly NAMES: NamesOfTheScript;
 	readonly wake: (world: WakeWorld) => Promise<number>;
+	readonly nameTheAuthor: (world: WakeWorld) => Promise<number>;
 	readonly firstTextLine: (body: string) => string;
 };
 

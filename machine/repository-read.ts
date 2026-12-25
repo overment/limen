@@ -9,6 +9,7 @@ type MergeMethods = Readonly<Record<MergeMethod, boolean>>;
 type RepositoryFacts = {
 	readonly name: string;
 	readonly isPrivate: boolean;
+	readonly privateVisibility: boolean;
 	readonly defaultBranch: string;
 	readonly hasIssues: boolean;
 	readonly mergeMethods: MergeMethods | undefined;
@@ -43,6 +44,7 @@ export function readRepository(gh: Exec, repository: string): RepositoryRead {
 		facts: {
 			name: textIn(fields, "full_name", what),
 			isPrivate: fields.private === true,
+			privateVisibility: fields.visibility === "private",
 			defaultBranch: textIn(fields, "default_branch", what),
 			hasIssues: fields.has_issues === true,
 			mergeMethods: mergeMethodsIn(fields),
@@ -61,10 +63,11 @@ const KINDS: readonly EntryKind[] = ["file", "dir", "symlink", "submodule"];
 
 const inTheUrl = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 
-export function readContents(gh: Exec, repository: string, path: string): unknown {
+export function readContents(gh: Exec, repository: string, path: string, commit?: string): unknown {
 	const what = path === "" ? `the top level of ${repository}` : `${path} of ${repository}`;
 	const where = path === "" ? `repos/${repository}/contents` : `repos/${repository}/contents/${inTheUrl(path)}`;
-	const answer = gh({ argv: ["api", where] });
+	const ref = commit === undefined ? "" : `?ref=${commit}`;
+	const answer = gh({ argv: ["api", where + ref] });
 	if (saysNotFound(answer)) {
 		return undefined;
 	}

@@ -470,31 +470,6 @@ test("(m) after the owner merges the files of #11 by hand, code closes the issue
 	assert.deepEqual([github.issues.get(7)?.state, github.issues.get(7)?.state_reason], ["closed", "completed"]);
 });
 
-test("(n) the files of #11 on an issue that is a sub-issue on GitHub: the issue gets needs-owner and one comment that mentions the person who asked on it, and its parent gets no comment and no label", async () => {
-	const { world, github, pull, approveOn, stopAfter, actionLines } = mergeWorld(api, { rule: RULE_OF_DEMO });
-	pull.files.push(...FILES_OF_PULL_REQUEST_11);
-	approveOn(HEAD);
-	github.addIssue({ number: 40, title: "The parent on GitHub", created_at: minutesAgo(20) });
-	Object.assign(github.issues.get(7) ?? {}, { parent: 40 });
-	stopAfter(6);
-	assert.equal(await world.watch(), 0, world.lines.join("\n"));
-	assert.deepEqual(actionLines(), [askedToMergeByHand(PROTECTED_FILE_OF_PULL_REQUEST_11)]);
-	const [question = "", ...more] = questionsToMergeByHand(github);
-	assert.deepEqual(more, []);
-	assert.match(question, /^@octo: if you reply before the next run,/m);
-	const writes = github.calls.flatMap(({ argv }) => {
-		const label = argv.includes("edit") && argv.includes("needs-owner") ? ["label"] : [];
-		return argv.includes("comment") && argv.includes("7") ? ["comment"] : label;
-	});
-	assert.deepEqual(writes, ["label", "comment"], "the label parks the issue first, as for each question");
-	assert.deepEqual(github.issues.get(7)?.labels, ["run:mac", "needs-owner"]);
-	assert.deepEqual(github.issues.get(40)?.labels, []);
-	assert.deepEqual(
-		github.comments.filter((comment) => comment.issue === 40),
-		[],
-	);
-});
-
 test("(i) a pull request that changes a file that the field context does not list, also one named AGENTS.md in a folder, is merged by code", async () => {
 	const rule = '{ "merge": "ready", "review": "never", "context": ["spec/vision.md"] }';
 	const { world, github, pull, stopAfter, actionLines } = mergeWorld(api, { rule });

@@ -4,8 +4,7 @@ import { oneObjectOrItsFault } from "../github/api-json.ts";
 import { hasRunIdShape } from "../github/names.ts";
 import { codeOf } from "../host/error-facts.ts";
 import { FRICTION_FILE, frictionIdentity } from "../host/friction.ts";
-import { MOST_LOCAL_BYTES } from "../host/publication-receipt.ts";
-import { localRunFrom, RECORD_FOLDER } from "../host/run-folder.ts";
+import { localRunFrom, MOST_LOCAL_BYTES, RECORD_FOLDER } from "../host/run-folder.ts";
 import {
 	type BuildPair,
 	frictionSummary,

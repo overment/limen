@@ -26,7 +26,6 @@ const FILES_OF_THE_RECORD_OF_A_LIVE_RUN = [
 	"work-index.json",
 ];
 const ENGINE_TIME_IN_EACH_TICK_MS = 20;
-const FILE_THAT_EACH_ISSUE_NAMES = "contract/capability-index.json";
 const ACTION_LINE_OR_THE_LINE_THAT_SAYS_THAT_IT_STOPPED =
 	/^(Not in this tick, after \d+ ticks in a row: )?(octo\/alpha|rook\/beta)#\d+: /;
 
@@ -59,6 +58,12 @@ test(
 			lines.join("\n"),
 		);
 		const runs = ["alpha-1-builder-1", "beta-2-builder-1", "alpha-3-builder-1"];
+		for (const run of runs) {
+			const folder = world.folderOf(run, run.startsWith("beta") ? BETA : ALPHA);
+			assert.equal(existsSync(folder.work), false, lines.join("\n"));
+			assert.ok(existsSync(join(folder.record, "result.json")));
+			assert.equal(existsSync(join(folder.record, "publication")), false);
+		}
 		runs.slice(1).forEach((run, index) => {
 			const before = lines.findIndex((line) => line.endsWith(`: published ${runs[index]}: ready`));
 			const started = lines.findIndex((line) => line.includes(`started ${run}:`));
@@ -72,11 +77,13 @@ test(
 		const others = lines.filter((line) => !ACTION_LINE_OR_THE_LINE_THAT_SAYS_THAT_IT_STOPPED.test(line));
 		const ofTheLocalCopies = others.filter((line) => line.startsWith("The local copy "));
 		assert.deepEqual(
-			ofTheLocalCopies.map((line) => /\/repositories\/(\S+)\.git gave the project to (.*)$/.exec(line)?.slice(1)),
+			ofTheLocalCopies.map((line) =>
+				/\/\.repositories\/(\S+)\.git gave the project to (.*), with .*$/.exec(line)?.slice(1),
+			),
 			[
-				[ALPHA, `${world.folderOf("alpha-1-builder-1").code} after a build of the copy with git clone --bare.`],
-				[BETA, `${world.folderOf("beta-2-builder-1", BETA).code} after a build of the copy with git clone --bare.`],
-				[ALPHA, `${world.folderOf("alpha-3-builder-1").code} after git fetch.`],
+				[ALPHA, `${world.folderOf("alpha-1-builder-1").code} after a build of the copy with git clone --bare`],
+				[BETA, `${world.folderOf("beta-2-builder-1", BETA).code} after a build of the copy with git clone --bare`],
+				[ALPHA, `${world.folderOf("alpha-3-builder-1").code} after git fetch`],
 			],
 			others.join("\n"),
 		);
@@ -96,53 +103,6 @@ test(
 		assert.equal(
 			others.at(-1),
 			"limen watch stopped after its tick. 0 live run(s) go on. The next watch serves only configured repositories.",
-		);
-	},
-);
-
-test(
-	"three issues that name the same file in a line Touches:, one of them a sub-issue of another on GitHub, each start alone, side by side up to the most runs at one time: two start in the first tick, the third when there is room, no issue is told to wait, and the watch makes no separate request for a sub-issue, parent or tree slot",
-	TEST_THAT_STARTS_PROCESSES,
-	async () => {
-		const world = watchWorld([ALPHA], { realPauseMs: ENGINE_TIME_IN_EACH_TICK_MS });
-		const limits = { mostRunsAtOneTime: 2, ...TIMES_LONGER_THAN_A_TEST };
-		world.writeConfig({ repositories: [ALPHA], places: ["mac"], limits, engine: FAKE_MODEL });
-		const github = world.githubOf(ALPHA);
-		for (const number of [1, 2, 3]) {
-			const body = `Add a row.\n\nTouches: ${FILE_THAT_EACH_ISSUE_NAMES}`;
-			github.addIssue({ number, labels: ["run:mac"], body, created_at: minutesAgo(4 - number) });
-		}
-		Object.assign(github.issues.get(2) ?? {}, { parent: 1 });
-		let linesOfTheFirstTick = 0;
-		world.afterEachTick.push((tick) => {
-			if (tick.number === 1) {
-				linesOfTheFirstTick = world.lines.length;
-			}
-			if (github.pullRequests.length === 3 && localRunsHere(world.runsRoot).length === 0) {
-				world.controller.abort();
-			}
-		});
-		assert.equal(await world.watch(), 0, world.lines.join("\n"));
-		const said = world.lines.join("\n");
-		const claimedAt = (issue: number) =>
-			world.lines.findIndex((line) => line.startsWith(`${ALPHA}#${issue}: claimed attempt 1 of #${issue} `));
-		const firstEnd = world.lines.findIndex((line) => / published alpha-\d-builder-1: ready$/.test(line));
-		assert.ok(claimedAt(1) >= 0 && claimedAt(1) < claimedAt(2) && claimedAt(2) < linesOfTheFirstTick, said);
-		assert.ok(firstEnd >= linesOfTheFirstTick && claimedAt(3) > firstEnd, said);
-		assert.deepEqual(github.pullRequests.map((pull) => pull.title).sort(), ["Issue 1", "Issue 2", "Issue 3"]);
-		assert.deepEqual(
-			github.comments.filter((comment) => /wait/i.test(comment.body)).map((comment) => comment.body),
-			[],
-		);
-		assert.doesNotMatch(said, /starts no run yet|busy/);
-		const asked = github.calls.map((call) => requestOf(call) ?? call.argv.join(" "));
-		assert.deepEqual(
-			asked.filter((path) => /sub_issues|\/parent$|limen\/trees/.test(path)),
-			[],
-		);
-		assert.deepEqual(
-			[1, 2, 3].map((number) => github.issues.get(number)?.labels.includes("run:mac")),
-			[true, true, true],
 		);
 	},
 );

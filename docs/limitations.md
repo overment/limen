@@ -21,10 +21,10 @@ Use a private project where you trust the participants. Install the Apps only on
 | What you see | Check before taking action |
 | --- | --- |
 | No progress | Is the host awake, polling successfully and serving the requested place? Check slots, drain, `stop`, `needs-owner`, model access and lease age. No trace doesn't mean idle. |
-| Engine finished, no PR | Compare the local commits, remote branch, issue handoff and open PRs. Keep the workspace. Don't force-push, erase a lock or blindly retry creation. |
+| Engine finished, no PR | Compare the local commits, remote branch, issue handoff and open PRs. Preserve any local-only work outside the runs folder before [expiry](reference.md#what-can-actually-expire). Don't force-push, erase a lock or blindly retry creation. |
 | Conflict after a fix | Compare the branch tip, PR head and check SHAs. Wait if they disagree. |
 | No reviewer | Confirm the reviewer App installation and the current head. Skipped, neutral or absent checks are not proof that tests ran. |
-| Disk filling up | [Preview retention](reference.md#preview-workspace-retention). The [disk guard](reference.md#disk-reserve-for-new-work) pauses claims but does not reserve storage. This watch no longer removes unverified runs after 14 days. Without a trusted retention authority, operators must manage disk capacity separately. |
+| Disk filling up | [Preview retention](reference.md#preview-workspace-retention). [Cleanup](reference.md#what-can-actually-expire) removes clean published workspaces and expires ended runs after seven days. Rescue unpublished work before expiry. The [disk guard](reference.md#disk-reserve-for-new-work) pauses claims but does not reserve storage. |
 
 Concurrency and time limits are not a spending cap. Retries, reviews and model probes consume capacity. Keep a provider-side budget and inspect repeated failures. Local records and optional traces aren't substitutes for verifying publication.
 

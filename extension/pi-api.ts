@@ -2,6 +2,7 @@ export type ToolResult = { content: { type: "text"; text: string }[]; details: o
 type Part = { readonly type?: string; readonly text?: string };
 export type ResultContent = { readonly content?: readonly Part[] };
 type Message = { readonly role?: string };
+type MessageUpdate = { readonly assistantMessageEvent?: { readonly type?: string; readonly delta?: string } };
 export type SettleEvent = { readonly outcome?: string; readonly entries?: readonly unknown[] };
 export type ShutdownEvent = { readonly reason?: string };
 export type SessionContext = { readonly mode?: string };
@@ -28,8 +29,10 @@ export type Events = {
 	agent_before_settle: (event: SettleEvent) => object | undefined;
 	tool_result: (event: ResultContent) => ResultContent | undefined;
 	message_start: (event: { readonly message?: Message }) => void;
+	message_update: (event: MessageUpdate) => void;
 };
 export type Pi = {
 	registerTool(tool: Tool): void;
 	on<K extends keyof Events>(event: K, handler: Events[K]): void;
+	appendEntry?(type: string, data: object): void;
 };

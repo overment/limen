@@ -85,21 +85,6 @@ test("the sandbox TMPDIR leaves room for a Unix socket on macOS and Linux", () =
 	}
 });
 
-test("the fixed prompt is the contract, then the prompt of the role", () => {
-	assert.match(fixedPromptOf("reviewer"), /^# Run contract\n[\s\S]*\n\n# Role: reviewer\n/);
-});
-
-test("both roles can inspect a nearby change but skip optional research for a typo", () => {
-	for (const role of ["builder", "reviewer"] as const) {
-		const prompt = fixedPromptOf(role);
-		assert.match(prompt, /Attempt history and Nearby work/);
-		assert.match(prompt, /git rev-parse --verify refs\/remotes\/origin\/run\/N/);
-		assert.match(prompt, /git diff BASE\.\.\.SHA -- path/);
-		assert.match(prompt, /git log -p BASE -- path/);
-		assert.match(prompt, /typo.*skip optional research, not required checks/i);
-	}
-});
-
 test("local.json reads back whole, a missing file reads as no local run, and a broken one stops with its path", () => {
 	const runsRoot = tempFolderOfATest("limen-runs-");
 	const { folder, record } = createRunFolder(runsRoot, "alpha-7-builder-1");

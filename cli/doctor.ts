@@ -3,7 +3,8 @@ import { admissionOf } from "../machine/admission.ts";
 import { type CapacityFacts, capacityReport } from "../machine/capacity.ts";
 import { allFindings, type DoctorReport, doctorReport } from "../machine/doctor.ts";
 import type { DoctorFacts } from "../machine/doctor-facts.ts";
-import { inboxReport } from "../machine/inbox-read.ts";
+import { inboxReport, validInboxRepository } from "../machine/inbox-read.ts";
+import { UNCLAIMED_MINUTES } from "../machine/inbox-runs.ts";
 import { readinessReport } from "../machine/readiness.ts";
 import { EXIT_WHEN_THE_USAGE_IS_WRONG, endCommand, repositoryNameOrEnd } from "./end.ts";
 import { type Group, showGroups, showSummary } from "./results.ts";
@@ -104,7 +105,10 @@ async function admissionCommand(args: readonly string[], { terminal, local }: Do
 function showInbox(terminal: Terminal, report: Awaited<ReturnType<typeof inboxReport>>) {
 	const state = report.complete ? "complete" : "incomplete";
 	write(terminal, `Decision inbox (${state}, read only) at ${new Date(report.observedAt).toISOString()}`);
-	write(terminal, `Shown: ${report.items.length}. Omitted: ${report.omitted}.`);
+	write(
+		terminal,
+		`Decisions: ${report.items.length}. Unclaimed: ${report.unclaimed.length}. Omitted: ${report.omitted}.`,
+	);
 	if (report.problem) {
 		write(terminal, report.problem);
 	}
@@ -130,19 +134,39 @@ function showInbox(terminal: Terminal, report: Awaited<ReturnType<typeof inboxRe
 		write(terminal, `  Question commit: ${questionCommit ?? "unknown"}`);
 		write(terminal, `  ${item.link}`);
 	}
+	for (const item of report.unclaimed) {
+		write(terminal, `Unclaimed run:* for more than ${UNCLAIMED_MINUTES} min: ${item.link}`);
+	}
+	for (const { repository, runs, trees } of report.warnings) {
+		write(
+			terminal,
+			`Warning: ${repository} has legacy refs (refs/limen/runs/*: ${runs}, refs/limen/trees/*: ${trees}).`,
+		);
+	}
 }
 
 async function inboxCommand(args: readonly string[], { terminal, program, local }: DoctorParts) {
-	if (args.some((arg) => arg !== "--inbox" && arg !== "--json")) {
-		throw endCommand("Only --json may accompany --inbox.", EXIT_WHEN_THE_USAGE_IS_WRONG);
+	const { values } = parseArgs({
+		args: [...args],
+		options: { inbox: { type: "boolean" }, json: FLAGS.json, repo: { ...FLAGS.repo, multiple: true } },
+	});
+	const repository = values.repo?.[0];
+	if (values.repo && (values.repo.length !== 1 || !repository || !validInboxRepository(repository))) {
+		throw endCommand("Use --inbox [--repo <owner/name>] [--json].", EXIT_WHEN_THE_USAGE_IS_WRONG);
 	}
-	const report = await inboxReport(local, program);
-	if (args.includes("--json")) {
+	const report = await inboxReport(local, program, repository);
+	if (values.json) {
 		write(terminal, JSON.stringify(report, null, "\t"));
 	} else {
 		showInbox(terminal, report);
 	}
 	return report.complete ? 0 : EXIT_WHEN_A_REQUIRED_CHECK_FAILS;
+}
+
+function engineAskedIn(args: readonly string[]) {
+	const next = args.indexOf("--engine") + 1;
+	const name = next > 0 ? args[next] : undefined;
+	return name === undefined || name.startsWith("-") ? { args } : { args: args.toSpliced(next, 1), name };
 }
 
 export async function doctorCommand(args: readonly string[], parts: DoctorParts): Promise<number> {
@@ -165,9 +189,10 @@ export async function doctorCommand(args: readonly string[], parts: DoctorParts)
 	if (args.some((arg) => arg === "--capacity" || arg.startsWith("--capacity="))) {
 		return capacityCommand(args, parts);
 	}
-	const { values } = parseArgs({ args: [...args], options: FLAGS });
+	const asked = engineAskedIn(args);
+	const { values } = parseArgs({ args: [...asked.args], options: FLAGS });
 	const repository = repositoryNameOrEnd(values.repo);
-	const engine = values.engine === true;
+	const engine = asked.name ?? values.engine === true;
 	const json = values.json === true;
 	const { terminal } = parts;
 	if (!json) {

@@ -62,8 +62,10 @@ export const reviewsOfTheNewestRequest = (issue: IssueView) =>
 
 export const died = (mark: RunMark) => mark.outcome === OUTCOME_OF_A_DEAD_RUN;
 export const diedBeforeATool = (mark: RunMark) => died(mark) && mark.cause === "no-tool-call";
-export const endedWithContinue = (mark: RunMark) =>
-	mark.state === "ended" && whatTheOutcomeDoes(mark.role, mark.outcome).continuesTheTask === true;
+const waitsForAnotherIssue = (mark: RunMark) => (mark.waitsFor?.length ?? 0) > 0;
+export const endedWithTheTaskOpen = (mark: RunMark) =>
+	mark.state === "ended" &&
+	(whatTheOutcomeDoes(mark.role, mark.outcome).continuesTheTask === true || waitsForAnotherIssue(mark));
 const countsAgainstTheRequest = (mark: RunMark) => !wasStopped(mark);
 
 export const countedRunsOfTheNewestRequest = (issue: IssueView) =>

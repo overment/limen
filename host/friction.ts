@@ -11,8 +11,7 @@ import { OUTCOMES_THAT_THE_LOOP_WRITES, type RunMark } from "../loop/world.ts";
 import { REPOSITORY_NAME } from "./config.ts";
 import { secretsOfTheMachine } from "./engine.ts";
 import type { RunInTheFolder } from "./machine.ts";
-import { MOST_LOCAL_BYTES } from "./publication-receipt.ts";
-import { type LocalRunFacts, localRunFrom, matchesRunFolder, runFolderOf } from "./run-folder.ts";
+import { type LocalRunFacts, localRunFrom, MOST_LOCAL_BYTES, matchesRunFolder, runFolderOf } from "./run-folder.ts";
 import { type Host, repositoryName } from "./tick-state.ts";
 
 export const FRICTION_FILE = "friction.json";

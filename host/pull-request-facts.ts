@@ -1,14 +1,15 @@
-import { checksOf, checksOrNoCheckOf } from "../github/checks.ts";
+import { fastHeadWithItsChecks, type HeadWithItsChecks, headWithItsChecks } from "../github/checks.ts";
 import { permissionsLookedUpOnce } from "../github/comments.ts";
+import { failedChecksOf } from "../github/failed-checks.ts";
 import { branchName } from "../github/names.ts";
 import type { PolledPullRequest } from "../github/poll.ts";
 import {
 	type ChangedPaths,
 	changedPathsOf,
+	conflictsWithTarget,
 	isThePullRequestOfTheRun,
 	type ListedPullRequest,
 	readBranchTip,
-	readPullRequest,
 } from "../github/pull-requests.ts";
 import { type ReviewFacts, reviewFactsOf } from "../github/reviews.ts";
 import { backoffOfTheStep } from "../loop/budget.ts";
@@ -20,15 +21,17 @@ import {
 	waitsForALanding,
 } from "../loop/landing.ts";
 import { ruleAllowsTheMergeButForItsPaths } from "../loop/merge-rule.ts";
-import type { ChecksOfAFastTrack, ChecksVerdict, IssueView, MergeState } from "../loop/world.ts";
+import type { ChecksOfAFastTrack, ChecksVerdict, FailedChecks, IssueView, MergeState } from "../loop/world.ts";
+import { secretsOfTheMachine } from "./engine.ts";
 import { messageOf } from "./error-facts.ts";
-import { pullReviews } from "./pull-inputs.ts";
+import { pullReviews, readPullForIssue } from "./pull-inputs.ts";
 import type { Host } from "./tick-state.ts";
 
 type StateOfThisTick = {
 	readonly mergeState: MergeState;
 	readonly requiredChecks?: ChecksVerdict | undefined;
 	readonly checksOfTheHead?: ChecksOfAFastTrack;
+	readonly failedChecks?: FailedChecks | undefined;
 };
 
 export type PullRequestFacts = {
@@ -44,6 +47,7 @@ export type PullRequestFacts = {
 	readonly requiredChecksPassedOn: string | undefined;
 	readonly checksPassedUnderAHoldOn: string | undefined;
 	readonly headSeenInATickBefore: boolean;
+	readonly failedChecks?: FailedChecks | undefined;
 	readonly stateOfAWait?: StateOfAWait | undefined;
 };
 type StateOfAWait = { readonly state: StateOfThisTick; readonly readAt: number };
@@ -80,6 +84,7 @@ function factsOf(
 		requiredChecksPassedOn: before?.requiredChecksPassedOn,
 		checksPassedUnderAHoldOn: before?.checksPassedUnderAHoldOn,
 		headSeenInATickBefore: before !== undefined,
+		failedChecks: before?.failedChecks,
 	};
 }
 
@@ -90,7 +95,7 @@ function factsOfAPullRequestThatLeftTheList(host: Host, remembered: RememberedPu
 	}
 	const unlisted = { ...known, listed: undefined };
 	remembered.set(issue, unlisted);
-	if (!readPullRequest(host.gh, host.repository, known.facts.number).merged) {
+	if (!readPullForIssue(host, issue, known.facts.number).merged) {
 		remembered.delete(issue);
 		return undefined;
 	}
@@ -126,10 +131,19 @@ export function whyTheBranchWaits(host: Host, issue: number, pullRequest: number
 	return undefined;
 }
 
-export function pullRequestMatch(listed: readonly PolledPullRequest[], issue: number, writer: string) {
+export function pullRequestMatch(
+	listed: readonly PolledPullRequest[],
+	issue: number,
+	writer: string,
+	targetBranch?: string,
+) {
 	const matches = (row: ListedPullRequest) => isThePullRequestOfTheRun(row, { issue, writer });
+	const conflicts = (row: ListedPullRequest) => targetBranch !== undefined && conflictsWithTarget(row, issue);
 	let pull: PolledPullRequest | undefined;
 	for (const each of listed) {
+		if (conflicts(each) || each.conflictingRows?.some(conflicts)) {
+			return { problem: `pull request #${each.number} on ${branchName(issue)} does not target ${targetBranch}` };
+		}
 		if (each.conflictingRows?.some(matches)) {
 			return { problem: `conflicting identities for pull request #${each.number} on ${branchName(issue)}` };
 		}
@@ -157,7 +171,7 @@ export function factsNow(
 	remembered: RememberedPullRequests,
 	issue: number,
 ): FactsOfThisTick | undefined {
-	const { pull: listed, problem } = pullRequestMatch(context.listed, issue, host.markAuthor);
+	const { pull: listed, problem } = pullRequestMatch(context.listed, issue, host.markAuthor, host.targetBranch);
 	if (problem) {
 		throw new Error(problem);
 	}
@@ -201,34 +215,53 @@ function mergeStateOf(state: string, facts: PullRequestFacts): MergeState {
 const CHECKS_OF_A_HEAD_SEEN_IN_THIS_TICK = "pending";
 const CHECKS_THAT_CODE_COULD_NOT_READ = undefined;
 
-function requiredChecksNow(host: Host, remembered: RememberedPullRequests, issue: number): ChecksVerdict | undefined {
+function failedChecksNow(
+	host: Host,
+	remembered: RememberedPullRequests,
+	issue: number,
+	{ verdict, checks }: HeadWithItsChecks<ChecksOfAFastTrack>,
+): Pick<StateOfThisTick, "failedChecks"> {
+	const known = remembered.get(issue);
+	if (verdict !== "failed" || !known) {
+		return {};
+	}
+	const secrets = secretsOfTheMachine(host.engine.environment);
+	const readBefore = known.facts.failedChecks?.checks ?? [];
+	const failedChecks = failedChecksOf({ gh: host.gh, repository: host.repository, secrets, readBefore }, checks);
+	remembered.set(issue, { ...known, facts: { ...known.facts, failedChecks } });
+	return { failedChecks };
+}
+
+type RequiredChecks = Pick<StateOfThisTick, "requiredChecks" | "failedChecks">;
+
+function requiredChecksNow(host: Host, remembered: RememberedPullRequests, issue: number): RequiredChecks {
 	const known = remembered.get(issue);
 	if (!known) {
-		return undefined;
+		return {};
 	}
 	const { facts } = known;
 	if (facts.requiredChecksPassedOn === facts.head) {
-		return "passed";
+		return { requiredChecks: "passed" };
 	}
 	if (facts.checkFailure && host.now() < facts.checkFailure.retryAt) {
-		return CHECKS_THAT_CODE_COULD_NOT_READ;
+		return { requiredChecks: CHECKS_THAT_CODE_COULD_NOT_READ };
 	}
 	if (!facts.headSeenInATickBefore) {
-		return CHECKS_OF_A_HEAD_SEEN_IN_THIS_TICK;
+		return { requiredChecks: CHECKS_OF_A_HEAD_SEEN_IN_THIS_TICK };
 	}
-	let verdict: ChecksVerdict;
+	let read: HeadWithItsChecks<ChecksVerdict>;
 	try {
-		verdict = checksOf(host.gh, host.repository, facts.head);
+		read = headWithItsChecks(host.gh, host.repository, facts.head);
 	} catch (error) {
 		const count = (facts.checkFailure?.count ?? 0) + 1;
 		const retryAt = host.now() + backoffOfTheStep(host.limits.retryBackoffMs, count);
 		remembered.set(issue, { ...known, facts: { ...facts, checkFailure: { count, retryAt } } });
 		throw error;
 	}
-	const passed = verdict === "passed" ? facts.head : undefined;
+	const passed = read.verdict === "passed" ? facts.head : undefined;
 	const next = { ...facts, checkFailure: undefined, requiredChecksPassedOn: passed };
 	remembered.set(issue, { ...known, facts: next });
-	return verdict;
+	return { requiredChecks: read.verdict, ...failedChecksNow(host, remembered, issue, read) };
 }
 
 const CHECKS_THAT_PASSED_UNDER_A_HOLD_FIRST_IN_THIS_TICK = "pending";
@@ -239,13 +272,14 @@ function checksOfAFastTrack(
 	remembered: RememberedPullRequests,
 	issue: number,
 	mergeState: MergeState,
-): ChecksOfAFastTrack {
+): StateOfThisTick {
 	const known = remembered.get(issue);
 	if (!known?.facts.headSeenInATickBefore) {
-		return CHECKS_OF_A_HEAD_SEEN_IN_THIS_TICK;
+		return { mergeState, checksOfTheHead: CHECKS_OF_A_HEAD_SEEN_IN_THIS_TICK };
 	}
 	const { facts } = known;
-	const checks = checksOrNoCheckOf(host.gh, host.repository, facts.head);
+	const read = fastHeadWithItsChecks(host.gh, host.repository, facts.head);
+	const checks = read.verdict;
 	const passedUnderAHold = mergeState === STATE_OF_A_HOLD && checks === "passed";
 	const passedUnderAHoldInTheTickBefore = facts.checksPassedUnderAHoldOn === facts.head;
 	if (passedUnderAHold !== passedUnderAHoldInTheTickBefore) {
@@ -253,16 +287,18 @@ function checksOfAFastTrack(
 		remembered.set(issue, { ...known, facts: { ...facts, checksPassedUnderAHoldOn } });
 	}
 	const firstInThisTick = passedUnderAHold && !passedUnderAHoldInTheTickBefore;
-	return firstInThisTick ? CHECKS_THAT_PASSED_UNDER_A_HOLD_FIRST_IN_THIS_TICK : checks;
+	if (firstInThisTick) {
+		return { mergeState, checksOfTheHead: CHECKS_THAT_PASSED_UNDER_A_HOLD_FIRST_IN_THIS_TICK };
+	}
+	const checksFailedUnderAHold = mergeState === STATE_OF_A_HOLD && checks === "failed";
+	const state: StateOfThisTick = checksFailedUnderAHold
+		? { mergeState: "checks-failed" }
+		: { mergeState, checksOfTheHead: checks };
+	return { ...state, ...failedChecksNow(host, remembered, issue, read) };
 }
 
 const STATE_OF_A_HEAD_IN_ITS_GRACE: StateOfThisTick = { mergeState: "unknown" };
 const STATES_WITH_NO_READ_OF_THE_REQUIRED_CHECKS: readonly MergeState[] = ["unknown", "conflict"];
-
-function stateOfAFastTrack(mergeState: MergeState, checksOfTheHead: ChecksOfAFastTrack): StateOfThisTick {
-	const checksFailedUnderAHold = mergeState === STATE_OF_A_HOLD && checksOfTheHead === "failed";
-	return checksFailedUnderAHold ? { mergeState: "checks-failed" } : { mergeState, checksOfTheHead };
-}
 
 function withTheState(view: IssueView, state: StateOfThisTick): IssueView {
 	const { landing } = view;
@@ -284,12 +320,12 @@ function stateNow(
 	}
 	const fast = fastTrackThatWaitsForItsChecks(withTheState(view, { mergeState }));
 	if (fast) {
-		return stateOfAFastTrack(mergeState, checksOfAFastTrack(host, remembered, issue, mergeState));
+		return checksOfAFastTrack(host, remembered, issue, mergeState);
 	}
 	if (STATES_WITH_NO_READ_OF_THE_REQUIRED_CHECKS.includes(mergeState)) {
 		return { mergeState };
 	}
-	return { mergeState, requiredChecks: requiredChecksNow(host, remembered, issue) };
+	return { mergeState, ...requiredChecksNow(host, remembered, issue) };
 }
 
 const MINUTE_MS = 60_000;
@@ -325,7 +361,7 @@ export function readForTheGate(host: Host, remembered: RememberedPullRequests, v
 		return { view: withTheState(view, before.state) };
 	}
 	const { listed } = known;
-	const now = readPullRequest(host.gh, host.repository, listed.number);
+	const now = readPullForIssue(host, view.number, listed.number);
 	if (!now.open || now.merged || now.head !== listed.head) {
 		remembered.set(view.number, { ...known, headContradicted: true });
 		const reported = now.open && !now.merged ? now.head : "closed";

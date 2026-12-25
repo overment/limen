@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readHandoff } from "../github/handoff.ts";
+import { endsWithAQuestionToTheOwner } from "../github/publication.ts";
 import { withoutSecrets } from "../github/without-secrets.ts";
 
 const builder = { role: "builder", outcome: "ready", summary: "It works.\n\n- `npm test` → pass" };
@@ -32,13 +33,17 @@ test("a result with an unknown role or an outcome outside the list is not a hand
 	assert.throws(() => readHandoff("{half"), SyntaxError);
 });
 
-test("a result of a manager, or with the outcome waiting, is not a handoff: Limen has neither", () => {
-	const read = (fields: object) => () => readHandoff(JSON.stringify(fields));
-	assert.throws(read({ role: "manager", outcome: "done", summary: "s" }), /the role is "manager"/);
-	assert.throws(
-		read({ ...builder, outcome: "waiting", plan: "p", children: [] }),
-		/the outcome "waiting" is not one of ready, ready-fast, continue, blocked, nothing-to-do/,
-	);
+test("a handoff can name the issues that a blocked builder waits for: never its own issue, never with another outcome, and a list that is wrong names none", () => {
+	const blocked = { role: "builder", outcome: "blocked", summary: "The parser must land first." };
+	const read = (fields: object) => readHandoff(JSON.stringify({ ...blocked, ...fields }), [], 8);
+	const waits = read({ prerequisites: [5, 8, 5] });
+	assert.deepEqual(waits, { ...blocked, prerequisites: [5] });
+	assert.equal(endsWithAQuestionToTheOwner(waits), false);
+	for (const fields of [{ prerequisites: [8] }, { prerequisites: [-1] }, { prerequisites: "#5" }, {}]) {
+		assert.deepEqual(read(fields), blocked);
+		assert.equal(endsWithAQuestionToTheOwner(read(fields)), true);
+	}
+	assert.deepEqual(read({ outcome: "ready", prerequisites: [5] }), { ...blocked, outcome: "ready" });
 });
 
 test("a handoff with no summary, as an end of an earlier version of Limen holds it, reads with an empty summary", () => {
@@ -56,6 +61,33 @@ test("lowercase Git IDs and SHA-256 digests survive as words and in GitHub links
 		const links = `[commit](${repo}/commit/${id}) [file](${repo}/blob/${id}/src/main.ts#L42)`;
 		assert.equal(withoutSecrets(id), id);
 		assert.equal(withoutSecrets(links), links);
+	}
+});
+
+test("Rust paths and equality checks after secret names stay readable", () => {
+	for (const code of [
+		"token::parse_identifier",
+		"secret::KeyMaterial",
+		"token == expected_value",
+		"password === expected_hash",
+		"token==expected_value",
+		"password===expected_hash",
+	]) {
+		assert.equal(withoutSecrets(code), code);
+	}
+});
+
+test("the word token introduces a login value but not an equality operator", () => {
+	assert.equal(withoutSecrets("token ==expected_value"), "token ==expected_value");
+	assert.equal(withoutSecrets("token ===expected_hash"), "token ===expected_hash");
+	assert.equal(withoutSecrets("token abcdefghijklmnop"), "token [removed]");
+});
+
+test("a single colon or equals sign after a secret name still hides the value", () => {
+	for (const value of ["abcd1234efgh", "supersecret"]) {
+		assert.equal(withoutSecrets(`token=${value}`), "token=[removed]");
+		assert.equal(withoutSecrets(`api_key: "${value}"`), 'api_key: "[removed]"');
+		assert.equal(withoutSecrets(`password=${value}`), "password=[removed]");
 	}
 });
 

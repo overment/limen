@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { withoutLocalGitVariables } from "../extension/git-environment.ts";
@@ -133,6 +133,11 @@ test(
 			const pull = github.pullRequests[0];
 			assert.ok(pull?.mergedHead, world.lines.join("\n"));
 			assert.deepEqual(verdicts(review), [["APPROVED", pull.mergedHead]]);
+			for (const name of ["alpha-7-builder-1", "alpha-7-reviewer-2"]) {
+				const folder = world.folderOf(name);
+				assert.equal(existsSync(folder.work), false, world.lines.join("\n"));
+				assert.ok(existsSync(join(folder.record, "result.json")));
+			}
 			const pr = `repos/${ALPHA}/pulls/${pull.number}`;
 			const commit = `repos/${ALPHA}/commits/${pull.mergedHead}`;
 			const ticks = world.ticks.map(({ clockMs, calls }) => ({ clockMs, paths: requestsOf(calls) }));
@@ -171,9 +176,9 @@ test(
 		review.github.addIssue({ number: 5, title: "Nearby draft" });
 		let proofs = 0;
 		review.github.failWhen = (argv) => {
-			if (argv.some((field) => field.includes("collaborators("))) {
+			if (argv.some((field) => field.includes(": issue(number:"))) {
 				proofs++;
-				return proofs > 2 ? "No collaborator access" : undefined;
+				return proofs > 2 ? "No title access (HTTP 403)" : undefined;
 			}
 			return undefined;
 		};
@@ -191,8 +196,8 @@ test(
 				assert.match(review.task(run), /#5 open "Nearby draft"/);
 			}
 			for (const run of ["alpha-7-builder-3", "alpha-7-reviewer-4"]) {
-				assert.match(review.task(run), /#5 open \[title withheld\]/);
-				assert.doesNotMatch(review.task(run), /Nearby draft|No collaborator access/);
+				assert.match(review.task(run), /#5 open \[title withheld: title check failed \(HTTP 403\)\]/);
+				assert.doesNotMatch(review.task(run), /Nearby draft|No title access/);
 			}
 			const [pull, ...more] = review.github.pullRequests;
 			assert.deepEqual(more, [], "one pull request only");

@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import type { EndTheProcess } from "./process-end.ts";
 import { type Role, roleNamed } from "./roles.ts";
 import { readSandboxSettings, type SandboxSettings } from "./sandbox-settings.ts";
+import { type ShellTimeouts, shellTimeoutsFrom } from "./shell-limits.ts";
 import { checkoutOf } from "./work-folder.ts";
 
 export type RunOptions = {
@@ -11,6 +12,7 @@ export type RunOptions = {
 	readonly checkouts: readonly string[];
 	readonly workingFolder: string;
 	readonly sandbox?: SandboxSettings;
+	readonly shellTimeouts?: ShellTimeouts;
 	readonly endTheProcess?: EndTheProcess;
 	readonly teardownOfPrintModeMs?: number;
 };
@@ -31,5 +33,6 @@ export function runOptionsFrom(environment: NodeJS.ProcessEnv, engineFolder: str
 		checkouts: [checkout],
 		workingFolder: checkout,
 		sandbox: readSandboxSettings(recordDir),
+		shellTimeouts: shellTimeoutsFrom(environment),
 	};
 }

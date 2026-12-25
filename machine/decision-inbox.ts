@@ -14,6 +14,7 @@ import { type MarkOnGitHub, marksIn } from "../github/run-mark.ts";
 import { repositoryName } from "../host/tick-state.ts";
 import { died, handledInput, isAReview, newestSeen } from "../loop/budget.ts";
 import type { QuestionBudget, RunMark } from "../loop/world.ts";
+import type { unclaimedIssues } from "./inbox-runs.ts";
 
 export type HeldIssue = {
 	readonly id: number;
@@ -29,6 +30,8 @@ export type Observation = {
 	readonly repositoryId: number;
 	readonly observedAt: number;
 	readonly issues: readonly HeldIssue[];
+	readonly unclaimed: ReturnType<typeof unclaimedIssues> | null;
+	readonly legacy: { readonly runs: number; readonly trees: number } | null;
 };
 
 const nextDecision = {
@@ -217,8 +220,8 @@ function gap(before: Observation | undefined, after: Observation | undefined, no
 	if (!before || !after || before.issues === after.issues || !coversHeldIssues(before) || !coversHeldIssues(after)) {
 		return "incomplete";
 	}
-	const { observedAt, ...first } = before;
-	const { observedAt: checked, ...second } = after;
+	const { observedAt } = before;
+	const { observedAt: checked } = after;
 	if (
 		!positive(now) ||
 		!positive(observedAt) ||
@@ -229,12 +232,41 @@ function gap(before: Observation | undefined, after: Observation | undefined, no
 	) {
 		return "stale";
 	}
-	return isDeepStrictEqual(first, second) ? undefined : "changed";
+	return before.repositoryId === after.repositoryId && isDeepStrictEqual(before.issues, after.issues)
+		? undefined
+		: "changed";
 }
 
 function singleRead(rows: readonly Observation[], repository: string) {
 	const matching = rows.filter((row) => row.repository === repository);
 	return matching.length === 1 ? matching[0] : undefined;
+}
+
+function aliasesOf(rows: readonly Observation[]) {
+	const identities = new Map<number, string>();
+	const aliases = new Set<string>();
+	for (const row of rows) {
+		const prior = identities.get(row.repositoryId);
+		if (prior && prior !== row.repository) {
+			aliases.add(prior);
+			aliases.add(row.repository);
+		}
+		identities.set(row.repositoryId, row.repository);
+	}
+	return aliases;
+}
+
+function runFindings(first: Observation, second: Observation) {
+	const { repository, legacy, unclaimed } = second;
+	const counts = legacy && isDeepStrictEqual(legacy, first.legacy) ? legacy : null;
+	const waiting = unclaimed && isDeepStrictEqual(unclaimed, first.unclaimed) ? unclaimed : null;
+	const warnings = counts && (counts.runs || counts.trees) ? [{ repository, kind: "legacy-refs", ...counts }] : [];
+	const issues = (waiting ?? []).map(({ number: issue }) => ({
+		repository,
+		issue,
+		link: `https://github.com/${repository}/issues/${issue}`,
+	}));
+	return { issues, warnings, complete: counts !== null && waiting !== null };
 }
 
 type Failure = { readonly repository: string; readonly reason: string };
@@ -247,22 +279,15 @@ export function confirmedInbox(
 	now: number,
 ) {
 	const items: Item[] = [];
+	const unclaimed: Pick<Item, "repository" | "issue" | "link">[] = [];
+	const warnings = [];
 	const failures: Failure[] = [];
-	const identities = new Map<number, string>();
-	const aliases = new Set<string>();
-	for (const row of [...before, ...after]) {
-		const prior = identities.get(row.repositoryId);
-		if (prior && prior !== row.repository) {
-			aliases.add(prior);
-			aliases.add(row.repository);
-		}
-		identities.set(row.repositoryId, row.repository);
-	}
+	const aliases = aliasesOf([...before, ...after]);
 	for (const repository of repositories) {
 		const first = singleRead(before, repository);
 		const second = singleRead(after, repository);
 		const reason = aliases.has(repository) ? "identity conflict" : gap(first, second, now);
-		if (reason || !second) {
+		if (reason || !first || !second) {
 			failures.push({ repository, reason: reason ?? "incomplete" });
 			continue;
 		}
@@ -272,12 +297,18 @@ export function confirmedInbox(
 				items.push(item);
 			}
 		}
+		const findings = runFindings(first, second);
+		if (!findings.complete) {
+			failures.push({ repository, reason: "Run or ref inventory incomplete or changed" });
+		}
+		warnings.push(...findings.warnings);
+		unclaimed.push(...findings.issues);
 	}
 	items.sort(
 		(a, b) =>
 			(b.waitMs ?? -1) - (a.waitMs ?? -1) || a.repository.localeCompare(b.repository, "en") || a.issue - b.issue,
 	);
-	const omitted = Math.max(0, items.length - MAX_ITEMS);
+	const omitted = [items, unclaimed, warnings].reduce((sum, rows) => sum + Math.max(0, rows.length - MAX_ITEMS), 0);
 	const complete =
 		repositories.length > 0 && !failures.length && !omitted && items.every((item) => item.kind !== "unconfirmed");
 	return {
@@ -287,5 +318,7 @@ export function confirmedInbox(
 		failures: failures.slice(0, MAX_ITEMS),
 		omitted,
 		items: items.slice(0, MAX_ITEMS),
+		unclaimed: unclaimed.slice(0, MAX_ITEMS),
+		warnings: warnings.slice(0, MAX_ITEMS),
 	};
 }

@@ -24,7 +24,12 @@ export type CommentOfTheFake = {
 	readonly user: { readonly login: string; readonly type: string };
 };
 export type BotAnswer = number | "no answer";
-export type Sent = { readonly headers: Headers; readonly body: unknown; readonly redirect: string | undefined };
+export type Sent = {
+	readonly url: string;
+	readonly headers: Headers;
+	readonly body: unknown;
+	readonly redirect: string | undefined;
+};
 export type FakeGitHub = { readonly comments: (read: number) => readonly CommentOfTheFake[] };
 
 const origin = (run: string, role: Role) => ({ run, machine: "studio-1", sandbox: "none", role, model: "opus" });
@@ -52,7 +57,14 @@ export const questionOfARun = (attempt: number, first: string) =>
 	withOrigin([first, "More words.", LINE_OF_A_QUESTION_TO_THE_OWNER], origin(runName("builder", attempt), "builder"));
 
 const repository = { full_name: REPOSITORY, owner: { login: "acme" }, visibility: "private", private: true };
-const issue = { number: ISSUE, title: "The cart keeps its items", html_url: ISSUE_URL, updated_at: LABEL_AT };
+export const AUTHOR = { login: "octo-friend", id: 4711, type: "User" };
+const issue = {
+	number: ISSUE,
+	title: "The cart keeps its items",
+	html_url: ISSUE_URL,
+	updated_at: LABEL_AT,
+	user: AUTHOR,
+};
 
 export const labelEvent = (action: "labeled" | "unlabeled", label: string) => ({
 	name: "issues",
@@ -93,6 +105,7 @@ export type Seen = {
 	readonly code: number;
 	readonly sent: Sent[];
 	readonly lines: string[];
+	readonly outputs: string[];
 	readonly waits: number[];
 	readonly commentReads: number;
 };
@@ -113,6 +126,7 @@ export function worldOf(wake: (world: WakeWorld) => Promise<number>) {
 	return async (scene: Scene): Promise<Seen> => {
 		const sent: Sent[] = [];
 		const lines: string[] = [];
+		const outputs: string[] = [];
 		const waits: number[] = [];
 		const reads = { comments: 0 };
 		const github: FakeGitHub = scene.github ?? { comments: () => [] };
@@ -124,7 +138,7 @@ export function worldOf(wake: (world: WakeWorld) => Promise<number>) {
 					return answerOfGitHub(new URL(url), github, reads);
 				}
 				const body: unknown = JSON.parse(String(init.body));
-				sent.push({ headers: new Headers(init.headers), body, redirect: init.redirect });
+				sent.push({ url, headers: new Headers(init.headers), body, redirect: init.redirect });
 				return botAnswer(scene.bot ?? [200], sent.length - 1);
 			},
 			sleep: async (ms) => {
@@ -133,9 +147,12 @@ export function worldOf(wake: (world: WakeWorld) => Promise<number>) {
 			log: (line) => {
 				lines.push(line);
 			},
+			output: (line) => {
+				outputs.push(line);
+			},
 		};
 		const code = await wake(world);
-		return { code, sent, lines, waits, commentReads: reads.comments };
+		return { code, sent, lines, outputs, waits, commentReads: reads.comments };
 	};
 }
 

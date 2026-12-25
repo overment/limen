@@ -16,6 +16,7 @@ import {
 	projectTextCannotBeBuilt,
 	withThousands,
 } from "../github/project-text.ts";
+import { type ChecksRepair, checksRepairIn } from "../github/run-mark.ts";
 import { FULL_COMMIT } from "./build.ts";
 import type { Exec } from "./exec.ts";
 
@@ -29,6 +30,7 @@ export type RunFolder = {
 type ProjectOfTheRun = {
 	readonly repository: string;
 	readonly defaultBranch: string;
+	readonly targetBranch?: string | undefined;
 	readonly commit: string;
 	readonly files: readonly ProjectFile[];
 };
@@ -37,6 +39,7 @@ export const PROMPTS_OF_THIS_PACKAGE = join(dirname(fileURLToPath(import.meta.ur
 export const MOST_BYTES_OF_THE_TEXT_OF_LIMEN = 15 * 1024;
 const LAST_LINE_BREAK = "\n";
 
+export const MOST_LOCAL_BYTES = 64 * 1024;
 export const WORK_FOLDER = "work";
 export const RECORD_FOLDER = "record";
 
@@ -78,7 +81,8 @@ function fileInItsTags({ path, text }: ProjectFile): string {
 
 function projectSection(project: ProjectOfTheRun, prompts: string): string {
 	const { repository, defaultBranch, commit } = project;
-	const facts = `Repository ${repository} · default branch ${defaultBranch} · commit ${commit}`;
+	const kind = project.targetBranch ? "target" : "default";
+	const facts = `Repository ${repository} · ${kind} branch ${defaultBranch} · commit ${commit}`;
 	return `\n${promptOf(prompts, "project.md")}\n\n${facts}\n${project.files.map(fileInItsTags).join("\n")}\n`;
 }
 
@@ -109,7 +113,7 @@ export function createRunFolder(runsRoot: string, name: string): { folder: RunFo
 type FixedPromptOfTheRun =
 	| { readonly text: string; readonly knowledge?: readonly Reference[] }
 	| { readonly fault: string };
-type Base = { readonly repository: string; readonly defaultBranch: string; readonly commit: string };
+type Base = Omit<ProjectOfTheRun, "files">;
 
 export function fixedPromptOfTheRun(git: Exec, code: string, role: Role, base: Base): FixedPromptOfTheRun {
 	const { repository, commit } = base;
@@ -143,6 +147,7 @@ export type LocalRunFacts = {
 	readonly pid: number;
 	readonly branch: string;
 	readonly defaultBranch: string;
+	readonly targetBranch?: string;
 	readonly base: string;
 	readonly pushed: string;
 	readonly branchOnRemote: boolean;
@@ -150,9 +155,11 @@ export type LocalRunFacts = {
 	readonly prCreateAttempted?: true;
 	readonly started: number;
 	readonly model: string;
+	readonly engineProfile?: string;
 	readonly releaseCommit?: string;
 	readonly sandbox: string;
 	readonly checksFailedRepair?: true;
+	readonly checksRepair?: ChecksRepair;
 	readonly knowledgeMaintenance?: true;
 	readonly review?: ReviewOfARun;
 	readonly repositoryId?: number;
@@ -189,6 +196,7 @@ export function localRunFrom(content: string, what: string): LocalRunFacts {
 	const number = (name: (typeof NUMBERS)[number]) => numberIn(fields, name, what);
 	const writtenBeforeTheFact = typeof fields.branchOnRemote !== "boolean";
 	const pushing = textOrEmpty(fields, "pushing");
+	const engineProfile = textOrEmpty(fields, "engineProfile");
 	const repository = text("repository");
 	return {
 		...savedFacts(fields.startFacts, repository),
@@ -199,17 +207,20 @@ export function localRunFrom(content: string, what: string): LocalRunFacts {
 		pid: number("pid"),
 		branch: text("branch"),
 		defaultBranch: text("defaultBranch"),
+		...("targetBranch" in fields ? { targetBranch: textIn(fields, "targetBranch", what) } : {}),
 		base: text("base"),
 		pushed: text("pushed"),
 		branchOnRemote: writtenBeforeTheFact ? text("pushed") !== text("base") : fields.branchOnRemote === true,
 		...(pushing ? { pushing } : {}),
 		started: number("started"),
 		model: text("model"),
+		...(engineProfile ? { engineProfile } : {}),
 		...(typeof fields.releaseCommit === "string" && FULL_COMMIT.test(fields.releaseCommit)
 			? { releaseCommit: fields.releaseCommit }
 			: {}),
 		sandbox: textOrEmpty(fields, "sandbox") || NO_SANDBOX,
 		...(fields.checksFailedRepair === true ? { checksFailedRepair: true } : {}),
+		...checksRepairIn(fields.checksRepair),
 		...(fields.knowledgeMaintenance === true ? { knowledgeMaintenance: true } : {}),
 		...(fields.review === undefined ? {} : { review: reviewIn(fields.review, what) }),
 		...(typeof fields.repositoryId === "number" ? { repositoryId: fields.repositoryId } : {}),

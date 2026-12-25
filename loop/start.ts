@@ -1,3 +1,4 @@
+import { sameName } from "../github/names.ts";
 import { handledInput, newestSeen, questionBeforeStart } from "./budget.ts";
 import type { Action, FixOfAPullRequest, IssueView, Limits, MachineView, ReviewOfAPullRequest } from "./world.ts";
 
@@ -9,7 +10,9 @@ export type WantsAStart = {
 	readonly review?: ReviewOfAPullRequest;
 	readonly fix?: FixOfAPullRequest;
 };
-export type StartDecision = { readonly kind: "nothing" } | Extract<Action, { kind: "ask-owner" }> | WantsAStart;
+type Waits = { readonly kind: "waits"; readonly issue: number; readonly reason: string };
+type NoStart = { readonly kind: "nothing" } | Waits | Extract<Action, { kind: "ask-owner" }>;
+export type StartDecision = NoStart | WantsAStart;
 
 export const NOTHING: StartDecision = { kind: "nothing" };
 
@@ -20,6 +23,21 @@ export function inputsNoRunHandled(issue: IssueView) {
 
 export const servesThePlace = (issue: IssueView, machine: MachineView) =>
 	issue.place !== undefined && machine.places.includes(issue.place);
+
+export const definesItsEngine = (issue: Pick<IssueView, "engines">, machine: Pick<MachineView, "engines">) =>
+	(issue.engines ?? []).every((name) => machine.engines?.some((profile) => sameName(profile, name)));
+
+export function whyNoStartHere(issue: IssueView, machine: MachineView): StartDecision | undefined {
+	if (!servesThePlace(issue, machine)) {
+		return NOTHING;
+	}
+	const { number, engines = [] } = issue;
+	if (engines.length > 1) {
+		const reason = "the issue has more than one engine label";
+		return { kind: "ask-owner", issue: number, reason, conflictingEngines: engines };
+	}
+	return definesItsEngine(issue, machine) ? undefined : NOTHING;
+}
 
 const INPUT_THAT_ANSWERS_THE_OWNER = "answer";
 
@@ -36,8 +54,9 @@ export function startOrAsk(issue: IssueView, machine: MachineView, limits: Limit
 	if (question) {
 		return { kind: "ask-owner", issue: issue.number, ...question };
 	}
-	if (!servesThePlace(issue, machine)) {
-		return NOTHING;
+	const notHere = whyNoStartHere(issue, machine);
+	if (notHere) {
+		return notHere;
 	}
 	const oldestUnseen = Math.min(...unseen.map((input) => input.at));
 	const attempt = issue.runs.length + 1;

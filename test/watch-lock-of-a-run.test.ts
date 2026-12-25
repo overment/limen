@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { type LockData, lockReference, moveLock, openLocks } from "../github/claim.ts";
 import { type Exec, execOf } from "../host/exec.ts";
@@ -272,6 +273,7 @@ test(
 			const said = world.lines.join("\n");
 			assert.match(said, /#7: publish alpha-7-builder-1: the lock of #7 moved since this tick read it \(it holds /);
 			assert.match(said, /#7: cleaned alpha-7-builder-1: the local run is over/);
+			assert.ok(existsSync(world.folderOf(RUN).work), "a lost lock is not publication");
 			assert.deepEqual([github.comments, github.pullRequests], [[], []]);
 			assert.equal(execOf("git")({ argv: ["rev-parse", "--verify", "--quiet", "run/7"], cwd: bare }).status, 1);
 			assert.equal(lockIn(bare, 7)?.machine, "laptop");

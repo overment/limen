@@ -1,5 +1,8 @@
+import childProcess from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
+import { after, mock } from "node:test";
 import type { SecretStore } from "../apps/file-store.ts";
 import { labelsOfAMachine } from "../github/names.ts";
 import type { Call, Exec } from "../host/exec.ts";
@@ -23,6 +26,7 @@ import {
 import { FAKE_ENGINE, folderIn } from "./host-world.ts";
 import { withoutItsTime } from "./log-lines.ts";
 import { copyOfRemoteWithFirstCommit } from "./repository-templates.ts";
+import { insideTheSandboxOfARun } from "./sandbox-skip.ts";
 import { pause } from "./session.ts";
 import { tempFolderOfATest } from "./temp-folder.ts";
 
@@ -117,11 +121,33 @@ const recordedIn =
 		return exec(call);
 	};
 
+export function watchProcessTableInSandbox() {
+	if (process.platform !== "darwin" || !insideTheSandboxOfARun(process.env) || "mock" in childProcess.spawnSync) {
+		return;
+	}
+	const { spawnSync } = childProcess;
+	const listing = mock.method(childProcess, "spawnSync", (...args: Parameters<typeof spawnSync>) => {
+		if (args[0] !== "/usr/sbin/lsof" || !args[1]?.includes("-F0pcn")) {
+			return spawnSync(...args);
+		}
+		const stdout = Buffer.from(`p${process.pid}\0cnode\0n${process.cwd()}\0\n`);
+		return { status: 0, stdout };
+	});
+	syncBuiltinESMExports();
+	after(() => {
+		listing.mock.restore();
+		syncBuiltinESMExports();
+	});
+}
+
+function watchFolder() {
+	watchProcessTableInSandbox();
+	return tempFolderOfATest("limen-watch-", (folder) => stopTheLiveEnginesIn(join(folder, RUNS_FOLDER_OF_THE_WORLD)));
+}
+
 export function watchWorld(names: readonly string[], choices: WatchChoices = {}) {
 	const { store, api } = choices;
-	const base = tempFolderOfATest("limen-watch-", (folder) =>
-		stopTheLiveEnginesIn(join(folder, RUNS_FOLDER_OF_THE_WORLD)),
-	);
+	const base = watchFolder();
 	const runsRoot = join(base, RUNS_FOLDER_OF_THE_WORLD);
 	const repositories = repositoriesIn(base, names);
 	const githubOf = githubIn(repositories);

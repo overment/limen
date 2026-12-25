@@ -26,6 +26,7 @@ export type SandboxSettings = {
 	readonly references?: readonly Reference[];
 	readonly knowledge?: readonly Reference[];
 	readonly builderRepository?: string;
+	readonly scoutRepository?: string;
 };
 
 const LISTS_OF_THE_SETTINGS = ["readOnly", "writable", "hidden", "machServices", "localSockets"] as const;
@@ -37,6 +38,7 @@ const FIELDS_OF_THE_SETTINGS = [
 	"references",
 	"knowledge",
 	"builderRepository",
+	"scoutRepository",
 ] as const;
 
 export const VARIABLES_THAT_THE_COMMAND_ENVIRONMENT_SETS = [
@@ -190,9 +192,14 @@ function settingsOf(content: unknown, platform: string): SandboxSettings {
 	if (builder !== undefined && (name === NO_SANDBOX || !isTextThatIsNotEmpty(builder))) {
 		throw wrong("builderRepository", "needs a sandbox and a repository name");
 	}
+	const scout = fields.scoutRepository;
+	if (scout !== undefined && (name === NO_SANDBOX || !isTextThatIsNotEmpty(scout))) {
+		throw wrong("scoutRepository", "needs a sandbox and a repository name");
+	}
 	return {
 		name,
 		...(builder ? { builderRepository: builder } : {}),
+		...(scout ? { scoutRepository: scout } : {}),
 		...("references" in fields ? { references: referenceList(fields.references) } : {}),
 		...("knowledge" in fields ? { knowledge: referenceList(fields.knowledge, "knowledge") } : {}),
 		...sharedFolderAt(fields),

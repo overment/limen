@@ -30,7 +30,7 @@ const issueUrl = (github: FakeGitHub, number: number) =>
 	`https://api.github.com/repos/${github.repository}/issues/${number}`;
 
 export function issueJsonOf(github: FakeGitHub, issue: FakeIssue) {
-	const { parent, events, ...fields } = issue;
+	const { parent, events, blockedBy, hiddenLinks, closingCommit, ...fields } = issue;
 	return {
 		...fields,
 		labels: issue.labels.map((name) => ({ name })),

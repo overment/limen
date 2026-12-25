@@ -485,6 +485,32 @@ test("rule 4: a machine starts no run for a place that it does not serve, or for
 	assert.deepEqual(decide([issue({ place: undefined })], machine(), limits, NOW), []);
 });
 
+test("rule 4: a machine starts a run for an issue with an engine label only when it defines that profile, in any case of the letters", () => {
+	const start = [{ kind: "claim-and-start", issue: 1712, attempt: 1 }];
+	const engines = ["deep", "quick"];
+	assert.deepEqual(decide([issue({ engines: ["deep"] })], machine({ engines }), limits, NOW), start);
+	assert.deepEqual(decide([issue({ engines: ["Deep"] })], machine({ engines }), limits, NOW), start);
+	assert.deepEqual(decide([issue()], machine({ engines }), limits, NOW), start, "no label takes the default engine");
+	assert.deepEqual(decide([issue({ engines: ["other"] })], machine({ engines }), limits, NOW), []);
+	assert.deepEqual(decide([issue({ engines: ["deep"] })], machine(), limits, NOW), [], "a machine with no profile");
+	assert.deepEqual(decide([issue({ engines: [""] })], machine({ engines }), limits, NOW), [], "a label with no name");
+	const elsewhere = machine({ engines, places: ["linux"] });
+	assert.deepEqual(decide([issue({ engines: ["deep"] })], elsewhere, limits, NOW), []);
+});
+
+test("rule 4: two engine labels ask the owner in place of a start, on a machine that serves the place, and leave a live run alone", () => {
+	const engines = ["deep", "quick"];
+	const conflicting = { engines };
+	const reason = "the issue has more than one engine label";
+	const ask = { kind: "ask-owner", issue: 1712, reason, conflictingEngines: engines };
+	assert.deepEqual(decide([issue(conflicting)], machine({ engines }), limits, NOW), [ask]);
+	assert.deepEqual(decide([issue(conflicting)], machine(), limits, NOW), [ask]);
+	assert.deepEqual(decide([issue(conflicting)], machine({ places: ["linux"] }), limits, NOW), []);
+	assert.deepEqual(decide([issue({ ...conflicting, needsOwner: true })], machine(), limits, NOW), []);
+	const live = issue({ ...conflicting, runs: [mark(1, { lastSeen: NOW - limits.renewMs })] });
+	assert.deepEqual(decide([live], machine({ localRuns: [local()] }), limits, NOW), [{ kind: "renew", ...onRun() }]);
+});
+
 test("rule 4: a machine starts no more runs than its room: its most runs at one time, minus its live local runs, minus the claims of this pass", () => {
 	const issues = [1, 2, 3, 4].map((number) => issue({ number, inputs: [{ ...request, at: number }] }));
 	const claimed = (numbers: number[]) =>

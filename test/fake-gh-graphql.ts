@@ -10,9 +10,11 @@ import {
 	fieldOf,
 	ok,
 } from "./fake-gh.ts";
+import { blockedByOnGitHub, withTheErrorsOfHiddenLinks } from "./fake-gh-links.ts";
 import { headOf } from "./fake-gh-pulls.ts";
 
 const SUFFIX_THAT_GRAPHQL_LEAVES_OUT = /\[bot\]$/;
+const ISSUE_THAT_THE_QUERY_NAMES = /(issue\d+): issue\(number: (\d+)\)/g;
 
 function issueNodeOf(github: FakeGitHub, issue: FakeIssue) {
 	return {
@@ -22,10 +24,11 @@ function issueNodeOf(github: FakeGitHub, issue: FakeIssue) {
 		title: issue.title,
 		lastEditedAt: null,
 		timelineItems: { totalCount: 0 },
-		author: { __typename: issue.user.type, id: issue.user.login },
+		author: { __typename: issue.user.type, id: issue.user.login, login: issue.user.login },
 		updatedAt: issue.updated_at,
 		comments: { totalCount: github.comments.filter((comment) => comment.issue === issue.number).length },
 		labels: { nodes: issue.labels.map((name) => ({ name })) },
+		blockedBy: blockedByOnGitHub(github, issue),
 	};
 }
 
@@ -78,21 +81,15 @@ export function graphqlApi({ path, call, github }: Api, bare: string): Answer | 
 			: { __typename: "User", id: field("owner") },
 		visibility: "PRIVATE",
 	};
-	if (field("query")?.includes("collaborators(")) {
-		const edges = [...github.permissions].map(([id, permission]) => ({
-			node: { __typename: "User", id },
-			permission: permission.toUpperCase(),
-		}));
-		const repository = {
-			...scope,
-			issues: { ...pageOf(issues, undefined, 100), totalCount: issues.length },
-			collaborators: {
-				totalCount: edges.length,
-				edges: edges.slice(0, 50),
-				pageInfo: { hasNextPage: edges.length > 50 },
-			},
-		};
-		return ok({ data: { rateLimit: { cost: 1 }, repository } });
+	const issuesInTheQuery = [...(field("query") ?? "").matchAll(ISSUE_THAT_THE_QUERY_NAMES)];
+	if (issuesInTheQuery.length > 0) {
+		const repository = Object.fromEntries(
+			issuesInTheQuery.map(([, alias, number]) => {
+				const issue = issues.find((each) => each.number === Number(number));
+				return [alias, issue && { ...issue, repository: scope, timelineItems: { nodes: [] } }];
+			}),
+		);
+		return ok({ data: { repository: { ...scope, ...repository } } });
 	}
 	const repository = {
 		...scope,
@@ -102,5 +99,5 @@ export function graphqlApi({ path, call, github }: Api, bare: string): Answer | 
 			? { pullRequests: pageOf(pullRequests, field("pullRequestsAfter"), PULL_REQUESTS_ON_ONE_PAGE) }
 			: {}),
 	};
-	return ok({ data: { rateLimit: { cost: 1 }, repository } });
+	return withTheErrorsOfHiddenLinks(github, { rateLimit: { cost: 1 }, repository });
 }

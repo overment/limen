@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { outcomesOf, ROLES, type Role } from "../extension/roles.ts";
 import { withoutSecrets } from "../github/without-secrets.ts";
 import { OUTCOMES_THAT_THE_LOOP_WRITES } from "../loop/world.ts";
+import { scoutSpans, scoutTotals } from "./local-scout-trace.ts";
+import type { LocalScoutUsage } from "./local-scout-usage.ts";
 import type { PiUsage } from "./pi-usage.ts";
 import { type Measurement, traceDimensions } from "./trace-dimensions.ts";
 
@@ -247,6 +249,7 @@ export function traceOf(
 	run: Attempt,
 	usage: PiUsage = {},
 	secrets: readonly string[] = [],
+	scouts: readonly LocalScoutUsage[] = [],
 ): string | undefined {
 	const { issue, issueTitle, attempt, role, started, endedAt } = run;
 	if (
@@ -268,6 +271,7 @@ export function traceOf(
 	};
 	const responses = generations(parent, session, run, usage, secrets);
 	const tools = toolSpans(parent, session, run, usage, secrets);
+	const localScouts = scoutSpans(parent, session, run, scouts, secrets);
 	const dimensions = traceDimensions(run, usage, responses.length, tools.length, secrets);
 	const span = {
 		...parent,
@@ -284,10 +288,11 @@ export function traceOf(
 			...summaryOf(run, dimensions.identity, outcome, usage, secrets),
 			metadata("outcome", outcome),
 			...countsOf(usage),
+			...scoutTotals(scouts),
 		],
 	};
 	const resource = { attributes: [attribute("service.name", "limen")] };
-	const children = [...responses, ...tools].map((child) => ({
+	const children = [...responses, ...tools, ...localScouts].map((child) => ({
 		...child,
 		attributes: [...child.attributes, ...dimensions.child],
 	}));

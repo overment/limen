@@ -1,4 +1,6 @@
 import type { PiToolFactories, ToolOfPi } from "./pi-tools.ts";
+import { NO_SANDBOX } from "./sandbox-settings.ts";
+import { NO_SHELL_TIMEOUTS, type ShellTimeouts, withShellLimits } from "./shell-limits.ts";
 
 type RegistryOfTools = { registerTool(tool: ToolOfPi): void };
 
@@ -19,9 +21,10 @@ export function registerToolsOfTheEngineInTheCheckout(
 	pi: RegistryOfTools,
 	factories: PiToolFactories,
 	checkout: string,
+	timeouts: ShellTimeouts = NO_SHELL_TIMEOUTS,
 ): void {
 	const tools = [
-		factories.createBashToolDefinition(checkout),
+		withShellLimits(factories.createBashToolDefinition(checkout), { sandbox: NO_SANDBOX, ...timeouts }),
 		factories.createReadToolDefinition(checkout),
 		factories.createWriteToolDefinition(checkout),
 		factories.createEditToolDefinition(checkout),

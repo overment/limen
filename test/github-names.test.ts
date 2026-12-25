@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { branchName, faultOfTheLabels, parseRunId, placeLabel, readLabels, runId } from "../github/names.ts";
+import {
+	branchName,
+	engineLabel,
+	faultOfTheLabels,
+	labelsOfAMachine,
+	parseRunId,
+	placeLabel,
+	readLabels,
+	runId,
+} from "../github/names.ts";
 import { type Origin, originLine, originOfDocument, parseOriginLine } from "../github/origin.ts";
 
 const origin: Origin = {
@@ -12,9 +21,9 @@ const origin: Origin = {
 };
 
 test("a run name says the repository, the issue, the role and the attempt, and reads back", () => {
-	const name = { repository: "easy-website", issue: 1712, role: "reviewer", attempt: 2 } as const;
-	assert.equal(runId(name), "easy-website-1712-reviewer-2");
-	assert.deepEqual(parseRunId("easy-website-1712-reviewer-2"), name);
+	const name = { repository: "corner-shop", issue: 1712, role: "reviewer", attempt: 2 } as const;
+	assert.equal(runId(name), "corner-shop-1712-reviewer-2");
+	assert.deepEqual(parseRunId("corner-shop-1712-reviewer-2"), name);
 	assert.equal(parseRunId("alpha-1712-coordinator-1"), undefined);
 	assert.equal(parseRunId("not a run"), undefined);
 });
@@ -29,6 +38,7 @@ test("the labels of an issue say where it runs and in which role, and that a per
 	assert.deepEqual(readLabels(labels), {
 		place: "mac",
 		role: "builder",
+		engines: [],
 		needsOwner: false,
 		stop: false,
 		fast: false,
@@ -36,6 +46,7 @@ test("the labels of an issue say where it runs and in which role, and that a per
 	assert.deepEqual(readLabels(["needs-owner", "review", "state:approved", "state:answered", "Stop", "Fast"]), {
 		place: undefined,
 		role: "builder",
+		engines: [],
 		needsOwner: true,
 		stop: true,
 		fast: true,
@@ -43,10 +54,25 @@ test("the labels of an issue say where it runs and in which role, and that a per
 	assert.deepEqual(readLabels(["Needs-Owner", "Run:mac", "Role:builder"]), {
 		place: "mac",
 		role: "builder",
+		engines: [],
 		needsOwner: true,
 		stop: false,
 		fast: false,
 	});
+});
+
+test("the engine labels of an issue name their profiles, also more than one, so a live run keeps its issue readable", () => {
+	assert.equal(engineLabel("deep"), "engine:deep");
+	assert.deepEqual(readLabels(["run:mac", "engine:deep", "bug"]).engines, ["deep"]);
+	assert.deepEqual(readLabels(["run:mac", "Engine:Deep"]).engines, ["Deep"]);
+	assert.deepEqual(readLabels(["run:mac", "engine:deep", "engine:quick"]).engines, ["deep", "quick"]);
+	assert.equal(faultOfTheLabels(["run:mac", "engine:deep", "engine:quick"]), undefined);
+	assert.deepEqual(labelsOfAMachine(["mac"], ["deep", "quick"]).slice(0, 3), [
+		"run:mac",
+		"engine:deep",
+		"engine:quick",
+	]);
+	assert.ok(!labelsOfAMachine(["mac"]).some((label) => label.startsWith("engine:")));
 });
 
 test("two labels of one kind, a role that does not exist, or a role that an issue cannot ask for, stop the read", () => {

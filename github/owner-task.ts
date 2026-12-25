@@ -4,16 +4,18 @@ import { type Exec, succeeded } from "../host/exec.ts";
 import { type Fields, fieldsOf, listOf, parseJson, textIn } from "./api-json.ts";
 import { type CommentOnGitHub, permissionsLookedUpOnce } from "./comments.ts";
 import {
+	assignmentOf,
 	branchName,
+	ENGINE_PREFIX,
 	isKnowledgeMaintenance,
 	NEEDS_OWNER_LABEL,
 	PLACE_PREFIX,
 	REVIEW_LABEL,
 	ROLE_PREFIX,
-	readLabels,
 	STOP_LABEL,
 	sameName,
 } from "./names.ts";
+import { hasExpectedBase } from "./pull-requests.ts";
 import { APPROVED, CHANGES_REQUESTED, type Review } from "./reviews.ts";
 import { mayWrite } from "./triggers.ts";
 
@@ -65,7 +67,12 @@ function databaseId(row: Fields) {
 	return id;
 }
 
-type Source = { readonly gh: Exec; readonly repository: string; readonly markAuthor: string };
+type Source = {
+	readonly gh: Exec;
+	readonly repository: string;
+	readonly markAuthor: string;
+	readonly targetBranch?: string | undefined;
+};
 type Target =
 	| { readonly number: number; readonly pin: number; readonly field: "comments" }
 	| { readonly number: number; readonly issue: number; readonly field: "comments" | "reviews" };
@@ -130,7 +137,7 @@ function readPage(source: Source, target: Target, cursor?: string) {
 			item.headRefName !== branchName(issue) ||
 			!sameName(text(head, "nameWithOwner"), repository) ||
 			head.databaseId !== repo.databaseId ||
-			item.baseRefName !== text(part(repo, "defaultBranchRef"), "name")
+			!hasExpectedBase(text(item, "baseRefName"), text(part(repo, "defaultBranchRef"), "name"), source.targetBranch)
 		) {
 			throw new Error(`Cannot verify the builder pull request #${number} for #${issue}`);
 		}
@@ -188,6 +195,7 @@ function completePage(page: Fields) {
 const controlled = (name: string) =>
 	name.startsWith(PLACE_PREFIX) ||
 	name.startsWith(ROLE_PREFIX) ||
+	name.startsWith(ENGINE_PREFIX) ||
 	[NEEDS_OWNER_LABEL, REVIEW_LABEL, STOP_LABEL].includes(name) ||
 	isKnowledgeMaintenance([name]);
 
@@ -217,7 +225,7 @@ function assignedLabels(task: Fields, id: number, writer: string) {
 		}
 	}
 	if (
-		!readLabels(labels).place ||
+		!assignmentOf(labels).place ||
 		labels.length !== applied.size ||
 		labels.some((label) => !applied.has(label.toLowerCase()))
 	) {

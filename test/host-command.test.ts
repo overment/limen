@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { withoutLocalGitVariables } from "../extension/git-environment.ts";
 import { localChatFileIn } from "../extension/local-chat-grant.ts";
+import { localScoutFileIn } from "../extension/local-scout-grant.ts";
 import { notesInTheRecord } from "../extension/notes.ts";
 import { NOTES_GOT_FILE, PUBLICATION_RECEIPT } from "../extension/record.ts";
 import { LOCKS } from "../github/claim.ts";
@@ -161,7 +162,7 @@ test(
 );
 
 test(
-	"a local chat grant passes only the host's repository name to the builder",
+	"a local chat or scout grant passes only the host's repository name to the builder",
 	TEST_THAT_STARTS_PROCESSES,
 	async () => {
 		const { world, parts, run, lines } = commandWorld();
@@ -173,11 +174,15 @@ test(
 			address: "100.80.2.3",
 			serverName: "machine.example.ts.net",
 		};
-		writeFileSync(localChatFileIn(limenFoldersOf(parts).config), JSON.stringify(grant), { mode: 0o600 });
+		const { config } = limenFoldersOf(parts);
+		for (const file of [localChatFileIn(config), localScoutFileIn(config)]) {
+			writeFileSync(file, JSON.stringify(grant), { mode: 0o600 });
+		}
 		assert.equal(await run(), 0);
 		const record = recordOf(world.runsRoot);
 		const settings = JSON.parse(readFileSync(join(record, "sandbox.json"), "utf8"));
 		assert.equal(settings.builderRepository, REPOSITORY);
+		assert.equal(settings.scoutRepository, REPOSITORY);
 		const written = [...lines, ...filesUnder(record).map((file) => readFileSync(file, "utf8"))];
 		assert.ok(written.every((text) => !text.includes(key) && !text.includes(grant.model)));
 	},

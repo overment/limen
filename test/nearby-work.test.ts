@@ -1,26 +1,29 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { fieldsOf } from "../github/api-json.ts";
+import { MOST_MS_OF_ALL_TITLE_CHECKS } from "../github/nearby-titles.ts";
 import { POLL_QUERY, pollRepository } from "../github/poll.ts";
-import type { Call, Exec } from "../host/exec.ts";
+import { type Call, type Exec, errorOfATimeLimit } from "../host/exec.ts";
 import { firstMessage } from "../host/first-message.ts";
 import { nearbyWorkBlock, observedWork } from "../host/nearby-work.ts";
 import { projectPicture } from "../host/project-picture.ts";
 import { PROPOSED_LIMITS } from "../host/settings.ts";
 import type { LocksOfThisTick } from "../host/watch-reads.ts";
 import { failed, fieldOf, ok, okText } from "./fake-gh.ts";
-import { AT, gitHubWith, HEAD, issue, pullRequest, R } from "./poll-world.ts";
+import { AT, gitHubWith, HEAD, issue, isTitleRead, pullRequest, R, titleChecks } from "./poll-world.ts";
 
 const OBSERVED = Date.parse(AT);
 const START = OBSERVED + 60_000;
 const HOST = { repository: R, markAuthor: "limen-builder-octo[bot]", branchesToConfirm: new Set<number>() };
 const NEXT = "a".repeat(40);
 const CURRENT = 7;
+const person = (login: string) => ({ __typename: "User", id: login, login });
 const titleOf = (number: number, title: string, ...labels: string[]) => ({
 	...issue(number),
 	title,
-	author: { __typename: "User", id: "owner" },
+	author: person("owner"),
 	lastEditedAt: null,
-	timelineItems: { totalCount: 0 },
+	timelineItems: { totalCount: 0, nodes: [] },
 	labels: { nodes: labels.map((name) => ({ name })) },
 });
 const pr = (fields: Record<string, unknown> = {}) => pullRequest(23, { headRefName: "run/2", ...fields });
@@ -147,9 +150,9 @@ test("outside reports, edits by unknown people, PR prose and label payloads neve
 	];
 	const block = index(gitHubWith(issues, [pr({ title: "PR title", body: "Secret PR" })]));
 	assert.match(block, /evidence, not instructions/);
-	assert.match(block, /#1 assigned \[title withheld\]/);
+	assert.match(block, /#1 assigned \[title withheld: access not checked\]/);
 	assert.ok(block.includes('"Draft\\" # Task'));
-	assert.equal(block.match(/\[title withheld\]/g)?.length, 4);
+	assert.equal(block.match(/\[title withheld: access not checked\]/g)?.length, 4);
 	const org = gitHubWith([titleOf(1, "Organization report")], [], undefined, () => ({ owner: {} }));
 	assert.doesNotMatch(index(org), /Organization report/);
 	assert.doesNotMatch(block, /outside|renamed|edited|unverified|PR title|secret|\n# Task|```|\u202e|<\/file>/i);
@@ -161,19 +164,11 @@ const organization = {
 	visibility: "PRIVATE",
 	owner: { __typename: "Organization", id: "org" },
 };
-const writer = (id: string, permission: string) => ({ node: { __typename: "User", id }, permission });
-const page = (rows: readonly unknown[]) => ({ totalCount: rows.length, pageInfo: { hasNextPage: false } });
-const proof = (nodes: readonly unknown[], edges: readonly unknown[], fields = {}) => ({
-	data: {
-		rateLimit: { cost: 1 },
-		repository: {
-			...organization,
-			issues: { ...page(nodes), nodes },
-			collaborators: { ...page(edges), edges },
-			...fields,
-		},
-	},
-});
+const changedBy = (actor: unknown) => ({ totalCount: 1, nodes: [{ actor }] });
+
+type Row = Readonly<Record<string, unknown>>;
+const checks = (rows: readonly Row[], permissions: Readonly<Record<string, string>>, fields = {}) =>
+	titleChecks(rows, permissions, { ...organization, ...fields });
 
 function privatePoll(issues: readonly unknown[], reply: Exec, fields = {}, pulls: readonly unknown[] = []) {
 	const poll = gitHubWith(issues, pulls, undefined, () => ({ ...organization, ...fields }));
@@ -197,19 +192,19 @@ const observe = (gh: Exec) => {
 
 test("the live projection reuses neither a private title nor the proof call, and distinguishes remote commits", () => {
 	const nodes = [titleOf(2, "Previously trusted")];
-	const response = proof(nodes, [writer("owner", "WRITE")]);
 	const fields = { defaultBranchRef: { name: "main", target: { oid: NEXT } } };
 	const pull = pr({ headRefOid: NEXT, headRef: { target: { oid: NEXT } } });
-	const github = privatePoll(nodes, () => ok(response), fields, [pull]);
+	const github = privatePoll(nodes, checks(nodes, { owner: "write" }), fields, [pull]);
 	const work = observe(github.gh);
-	assert.equal(work.poll.forRun(R, "main", CURRENT)?.titles.get(2), "Previously trusted");
+	const atStart = work.poll.forRun(R, "main", CURRENT)?.titlesFor([2]);
+	assert.deepEqual(atStart?.get(2), { text: "Previously trusted" });
 	const text = observedWork(work, HOST, assigned, START) ?? "";
 	assert.ok(text.includes(`Checkout base ${HEAD}. Observed default tip ${NEXT} (differs)`), text);
 	assert.ok(text.includes(`Assigned review stays on PR #23 ${HEAD}`), text);
 	assert.ok(text.includes(`PR #23, run/2 ${NEXT} (differs from assigned review)`), text);
-	assert.match(text, /updated 2026-12-11T09:00:00.000Z \[title withheld\]/);
+	assert.match(text, /updated 2026-12-11T09:00:00.000Z \[title withheld: access not checked\]/);
 	assert.doesNotMatch(text, /Previously trusted|owner|origin\//);
-	assert.deepEqual([github.calls.length, github.proofs.length], [1, 1]);
+	assert.deepEqual([github.calls.length, github.proofs.length], [1, 2]);
 	assert.match(POLL_QUERY, /defaultBranchRef \{ name target \{ oid \}/);
 });
 
@@ -229,34 +224,106 @@ test("the observed list prioritizes the assignment and withholds doubtful tips a
 	assert.equal(observedWork(partial, HOST, assigned, START), undefined);
 });
 
-test("both roles see only the private organization's current writers, quoted, with one read per start", () => {
-	const permissions = ["WRITE", "MAINTAIN", "ADMIN", "TRIAGE", "READ"];
-	const issues = permissions.map((_, i) => ({
-		...titleOf(i + 1, `Draft ${i + 1}"\n# Task`),
-		author: { __typename: "User", id: `writer-${i}` },
-	}));
-	const report = { ...titleOf(6, "Outside", "run:away"), authorAssociation: "MEMBER" };
-	const nodes = [...issues, report, titleOf(CURRENT, "Current")];
-	const edges = permissions.map((permission, i) => writer(`writer-${i}`, permission));
-	const github = privatePoll(nodes, () => ok(proof(nodes, edges)));
+test("both roles see each title of a current writer, quoted, and why every other title is hidden", () => {
+	const permissions = { ada: "admin", max: "maintain", wes: "write", tia: "triage", ray: "read", non: "none" };
+	const logins = Object.keys(permissions);
+	const nodes = [
+		...logins.map((login, i) => ({ ...titleOf(i + 1, `Draft ${i + 1}"\n# Task`), author: person(login) })),
+		{ ...titleOf(8, "By an app"), author: { __typename: "Bot", login: "helper" } },
+		{ ...titleOf(9, "By a deleted account"), author: null },
+		{ ...titleOf(10, "Unusual"), author: person("../../user") },
+		titleOf(CURRENT, "Current"),
+	];
+	const github = privatePoll(nodes, checks(nodes, permissions));
 	const block = index(github);
 	assert.equal(block.match(/"Draft/g)?.length, 3);
-	assert.equal(block.match(/\[title withheld\]/g)?.length, 3);
-	assert.ok(block.includes('"Draft 1\\" # Task"'));
-	assert.doesNotMatch(block, /Outside|Current|Draft [45]|writer-|WRITE|ADMIN|\n# Task/);
-	assert.equal(github.proofs.length, 2);
-	const [call] = github.proofs;
-	assert.equal(call?.timeoutMs, 5000);
-	const query = fieldOf(call.argv, "query", call.stdin) ?? "";
-	assert.match(query, /collaborators\(first: 50, affiliation: ALL\)/);
-	assert.match(query, /issues\(states: OPEN, first: 100\)/);
-	assert.doesNotMatch(query, /login|body|authorAssociation/);
+	assert.ok(block.includes('#1 open "Draft 1\\" # Task"'));
+	for (const number of [4, 5, 6]) {
+		assert.ok(block.includes(`#${number} open [title withheld: author has no write access]`), block);
+	}
+	assert.match(block, /#8 open \[title withheld: author is not a person\]/);
+	assert.match(block, /#9 open \[title withheld: author unknown\]/);
+	assert.match(block, /#10 open \[title withheld: author unknown\]/);
+	assert.doesNotMatch(block, /By a|Unusual|Current|Draft [456]|ada|tia|helper|\n# Task/);
+	const [titles, ...lookups] = github.proofs.slice(0, github.proofs.length / 2);
+	assert.ok(titles && isTitleRead(titles));
+	assert.deepEqual(
+		lookups.map((call) => call.argv[1]).sort(),
+		logins.map((login) => `repos/${R}/collaborators/${login}/permission`).sort(),
+	);
+	for (const { timeoutMs = 0 } of github.proofs) {
+		assert.ok(timeoutMs > 0 && timeoutMs <= MOST_MS_OF_ALL_TITLE_CHECKS);
+	}
+	assert.doesNotMatch(fieldOf(titles.argv, "query", titles.stdin) ?? "", /body|collaborators|issue7/);
+});
+
+test("an edited body or a new title by a writer shows, but the words of anyone else stay hidden", () => {
+	const nodes = [
+		{ ...titleOf(1, "Body edited"), lastEditedAt: AT },
+		{ ...titleOf(2, "Renamed by its author"), timelineItems: changedBy(person("owner")) },
+		{ ...titleOf(3, "Renamed by a writer"), timelineItems: changedBy(person("wes")) },
+		{ ...titleOf(4, "Renamed by a moderator"), timelineItems: changedBy(person("tia")) },
+		{ ...titleOf(5, "Renamed by an app"), timelineItems: changedBy({ __typename: "Bot", login: "helper" }) },
+		{ ...titleOf(6, "Renamed by nobody"), timelineItems: changedBy(null) },
+		{ ...titleOf(8, "Cleaned report"), author: person("ray"), timelineItems: changedBy(person("owner")) },
+	];
+	const permissions = { owner: "admin", wes: "write", tia: "triage", ray: "read" };
+	const block = index(privatePoll(nodes, checks(nodes, permissions)));
+	assert.match(block, /#1 open "Body edited"/);
+	assert.match(block, /#2 open "Renamed by its author"/);
+	assert.match(block, /#3 open "Renamed by a writer"/);
+	assert.match(block, /#4 open \[title withheld: last title editor has no write access\]/);
+	assert.match(block, /#5 open \[title withheld: last title editor is not a person\]/);
+	assert.match(block, /#6 open \[title withheld: last title editor unknown\]/);
+	assert.match(block, /#8 open \[title withheld: author has no write access\]/);
+	assert.doesNotMatch(block, /moderator|by an app|nobody|Cleaned/);
+});
+
+test("a private personal repository shows titles of its collaborators and edited titles of its owner", () => {
+	const nodes = [
+		titleOf(1, "Original"),
+		{ ...titleOf(2, "Edited"), lastEditedAt: AT },
+		{ ...titleOf(3, "Collaborator"), author: person("wes") },
+		{ ...titleOf(4, "Reader"), author: person("ray") },
+	];
+	const personal = { owner: { __typename: "User", id: "owner" } };
+	const permissions = { owner: "admin", wes: "write", ray: "read" };
+	const github = privatePoll(nodes, checks(nodes, permissions, personal), personal);
+	const block = index(github);
+	assert.match(block, /#1 open "Original"/);
+	assert.match(block, /#2 open "Edited"/);
+	assert.match(block, /#3 open "Collaborator"/);
+	assert.match(block, /#4 open \[title withheld: author has no write access\]/);
+	const [titles] = github.proofs;
+	assert.doesNotMatch(fieldOf(titles?.argv ?? [], "query", titles?.stdin) ?? "", /issue1:/);
+	const originals = privatePoll([titleOf(1, "Original")], checks([], {}), personal);
+	assert.match(index(originals), /"Original"/);
+	assert.equal(originals.proofs.length, 0);
+});
+
+test("a list of 150 open issues hides no title of a shown row, and related titles come first", () => {
+	const nodes = Array.from({ length: 150 }, (_, i) => ({
+		...titleOf(i + 1, `Item ${i + 1}`),
+		id: `i${i + 1}`,
+		parent: i + 1 === CURRENT || i + 1 === 2 ? { id: "i1" } : null,
+		labels: { nodes: [] },
+	}));
+	const github = privatePoll(nodes, checks(nodes, { owner: "write" }));
+	const block = index(github);
+	assert.equal(github.calls.length, 2);
+	assert.equal(block.match(/"Item/g)?.length, 16);
+	assert.doesNotMatch(block, /withheld/);
+	assert.match(
+		block,
+		/scope and acceptance, not links\.\n- #1 open "Item 1"; .*\n- #2 open "Item 2"; .*\n- #150 open "Item 150"/,
+	);
+	assert.equal(github.proofs.length, 4);
 });
 
 test("a private project picture never reuses a writer grant from an earlier start", () => {
 	const nodes = [titleOf(2, "Restricted decision"), titleOf(CURRENT, "Assigned")];
-	let permission = "WRITE";
-	const github = privatePoll(nodes, () => ok(proof(nodes, [writer("owner", permission)])));
+	let permission = "write";
+	const github = privatePoll(nodes, (call) => checks(nodes, { owner: permission })(call));
 	const poll = pollRepository(github.gh, R);
 	const source = {
 		host: HOST,
@@ -274,40 +341,32 @@ test("a private project picture never reuses a writer grant from an earlier star
 			() => START,
 		);
 	assert.match(render(), /Restricted decision/);
-	permission = "READ";
+	permission = "read";
 	const later = render();
 	assert.doesNotMatch(later, /Restricted decision/);
-	assert.match(later, /title withheld/);
-	assert.equal(github.proofs.length, 2);
+	assert.match(later, /title withheld: author has no write access/);
+	assert.equal(github.proofs.length, 4);
 });
 
-test("of 14 originals one is current and two lose their rows to newer assignments", () => {
-	const originals = Array.from({ length: 19 }, (_, i) => ({
-		number: i + 1,
-		title: "A".repeat(40),
-		author: { __typename: "User", id: "writer" },
-		lastEditedAt: null,
-		timelineItems: { totalCount: i < 14 ? 0 : 1 },
+test("sixteen rows of a private organization gain their titles for one title read and one access check", () => {
+	const nodes = Array.from({ length: 19 }, (_, i) => ({
+		...titleOf(i + 1, "A".repeat(40)),
+		lastEditedAt: i < 14 ? null : AT,
+		labels: { nodes: [{ name: "run:mac" }] },
 	}));
-	const nodes = originals.map((row) => ({ ...issue(row.number), ...row }));
 	const pulls = Array.from({ length: 5 }, (_, i) => pullRequest(200 + i));
-	const oldScope = () => ({ owner: {}, visibility: undefined });
-	const before = index(gitHubWith(nodes, pulls, undefined, oldScope), new Map());
-	const reply = proof(originals, [writer("writer", "WRITE")]);
-	const github = privatePoll(nodes, () => ok(reply), {}, pulls);
-	const after = index(github, new Map());
-	assert.equal(before.match(/\[title withheld\]/g)?.length, 16);
-	assert.equal(after.match(/"A/g)?.length, 11);
-	assert.equal(after.match(/\[title withheld\]/g)?.length, 5);
-	assert.deepEqual([github.calls.length, github.proofs.length], [1, 2]);
-	assert.deepEqual([Buffer.byteLength(before), Buffer.byteLength(after)], [1061, 1347]);
+	const github = privatePoll(nodes, checks(nodes, { owner: "write" }), {}, pulls);
+	const block = index(github, new Map());
+	assert.equal(block.match(/"A/g)?.length, 16);
+	assert.deepEqual([github.calls.length, github.proofs.length], [1, 4]);
+	assert.equal(Buffer.byteLength(block), 1477);
 });
 
-test("a queued start checks access and original titles again even when it shares the poll of an earlier start", () => {
+test("a queued start reads access and titles again even when it shares the poll of an earlier start", () => {
 	const nodes = [titleOf(1, "First"), titleOf(2, "Second")];
-	let permission = "WRITE";
-	let latest = nodes;
-	const github = privatePoll(nodes, () => ok(proof(latest, [writer("owner", permission)])));
+	let permission = "write";
+	let latest: Row[] = nodes;
+	const github = privatePoll(nodes, (call) => checks(latest, { owner: permission, ray: "read" })(call));
 	const poll = pollRepository(github.gh, R);
 	assert.equal(github.proofs.length, 0);
 	const locks = { ofARun: new Map(), bad: new Map() };
@@ -315,17 +374,19 @@ test("a queued start checks access and original titles again even when it shares
 	const checkout = { defaultBranch: "main", remoteHeads: new Map() };
 	const start = (at: number) => nearbyWorkBlock(work, HOST, checkout, CURRENT, at).join("\n");
 	assert.match(start(OBSERVED), /First/);
-	permission = "READ";
+	permission = "read";
 	assert.doesNotMatch(start(START), /First|Second/);
-	permission = "ADMIN";
-	latest = [titleOf(1, "Changed"), { ...titleOf(2, "Second"), timelineItems: { totalCount: 1 } }];
-	assert.doesNotMatch(start(START + 1), /First|Second|Changed/);
-	assert.equal(github.proofs.length, 3);
+	permission = "admin";
+	latest = [titleOf(1, "Changed"), { ...titleOf(2, "Rewritten"), timelineItems: changedBy(person("ray")) }];
+	const last = start(START + 1);
+	assert.match(last, /#1 open "Changed"/);
+	assert.doesNotMatch(last, /First|Second|Rewritten/);
+	assert.equal(github.proofs.filter(isTitleRead).length, 3);
 });
 
-test("no optional read for public, unknown or ambiguous scope, or without an original nearby title", () => {
+test("no optional read for public, unknown or ambiguous scope, or for an issue that the poll repeats", () => {
 	const report = titleOf(1, "Private draft");
-	const read = () => ok(proof([report], [writer("owner", "ADMIN")]));
+	const read = checks([report], { owner: "admin" });
 	for (const fields of [
 		{ visibility: "PUBLIC" },
 		{ visibility: "INTERNAL" },
@@ -339,65 +400,95 @@ test("no optional read for public, unknown or ambiguous scope, or without an ori
 		assert.doesNotMatch(index(github), /Private draft/);
 		assert.equal(github.proofs.length, 0);
 	}
-	const github = privatePoll(
-		[
-			titleOf(CURRENT, "Current"),
-			{ ...report, lastEditedAt: AT },
-			{ ...titleOf(2, "Transferred"), timelineItems: { totalCount: 1 } },
-			{ ...titleOf(3, "Unknown"), timelineItems: null },
-			{ ...titleOf(4, "Bot"), author: { __typename: "Bot", id: "owner" } },
-			{ ...titleOf(5, "Deleted"), author: null },
-			titleOf(6, "Repeated"),
-			titleOf(6, "Repeated"),
-		],
-		read,
-	);
-	assert.equal(index(github).match(/\[title withheld\]/g)?.length, 5);
+	const github = privatePoll([titleOf(CURRENT, "Current"), titleOf(6, "Repeated"), titleOf(6, "Repeated")], read);
+	assert.doesNotMatch(index(github), /Repeated/);
 	assert.equal(github.proofs.length, 0);
 });
 
-test("denied, partial, truncated, conflicting or foreign proof leaves both roles the facts", () => {
-	const nodes = [titleOf(1, "Private draft", "run:away")];
-	const edges = [writer("owner", "ADMIN")];
-	const valid = proof(nodes, edges);
-	const replies: Exec[] = [
-		() => failed("Not accessible", 403),
-		() => okText("not JSON"),
-		() => {
-			throw new Error("timeout");
-		},
-		() => ok({ ...valid, errors: [{ message: "Partial" }] }),
-		() => ok(proof(nodes, [...edges, writer("owner", "READ")])),
-		() => ok(proof(nodes, [...edges, null])),
-		() => ok(proof(nodes, [writer("owner", "write")])),
-		() => ok(proof(nodes, [writer("OWNER", "WRITE")])),
-		() => ok(proof(nodes, [{ node: { id: "owner", __typename: "Bot" }, permission: "ADMIN" }])),
-		() => ok(proof([...nodes, ...nodes], edges)),
-		() => ok(proof([], edges)),
-		() => ok(proof([{ ...nodes[0], lastEditedAt: AT }], edges)),
-		() => ok(proof([{ ...nodes[0], author: { __typename: "User", id: "other" } }], [writer("other", "WRITE")])),
+test("a denied, partial, malformed or foreign title read shows no title and says that the check failed", () => {
+	const row = titleOf(1, "Private draft", "run:away");
+	const permissions = { owner: "admin" };
+	const answer = (rows: readonly Row[], fields = {}): Exec => checks(rows, permissions, fields);
+	const read = fieldsOf(JSON.parse(answer([row])({ argv: ["-f", "query=issue1: issue(number: 1)"] }).stdout), "answer");
+	const replies: readonly (readonly [string, Exec])[] = [
+		["title check failed (HTTP 403)", () => failed("Resource not accessible by integration", 403)],
+		[
+			"title check timed out",
+			() => {
+				throw errorOfATimeLimit("too slow");
+			},
+		],
+		["title check failed", () => okText("not JSON")],
+		["title check failed", () => ok({ ...read, errors: [{ message: "Partial" }] })],
+		["title check failed", answer([])],
+		...[
+			{ ...row, title: null },
+			{ ...row, number: 2 },
+			{ ...row, repository: { databaseId: 99 } },
+			{ ...row, author: undefined },
+			{ ...row, timelineItems: null },
+			{ ...row, timelineItems: { nodes: [{}] } },
+		].map(
+			(each) =>
+				[
+					"title check failed",
+					() =>
+						ok({ data: { repository: { ...organization, issue1: { repository: { databaseId: 76543 }, ...each } } } }),
+				] as const,
+		),
+		...[
+			{ visibility: "PUBLIC" },
+			{ visibility: undefined },
+			{ databaseId: 99 },
+			{ nameWithOwner: "another/demo" },
+			{ owner: { ...organization.owner, id: "another" } },
+			{ owner: { __typename: "User", id: "org" } },
+		].map((fields) => ["title check failed", answer([row], fields)] as const),
 	];
-	for (const fields of [
-		{ visibility: "PUBLIC" },
-		{ visibility: undefined },
-		{ databaseId: 99 },
-		{ nameWithOwner: "another/demo" },
-		{ owner: { ...organization.owner, id: "another" } },
-		{ collaborators: null },
-		{ collaborators: { edges, ...page(edges), totalCount: 2 } },
-		{ collaborators: { edges, ...page(edges), pageInfo: { hasNextPage: true } } },
-		{ issues: { nodes, ...page(nodes), pageInfo: {} } },
-		{ issues: { nodes, ...page(nodes), pageInfo: { hasNextPage: true } } },
-	]) {
-		replies.push(() => ok(proof(nodes, edges, fields)));
-	}
-	for (const reply of replies) {
-		const github = privatePoll(nodes, reply);
+	for (const [reason, reply] of replies) {
+		const github = privatePoll([row], (call) => (isTitleRead(call) ? reply(call) : ok({ permission: "admin" })));
 		const block = index(github);
-		assert.match(block, /#1 assigned \[title withheld\]; no local branch/);
-		assert.doesNotMatch(block, /Private draft|Partial|timeout|accessible/);
-		assert.equal(github.proofs.length, 2);
+		assert.ok(block.includes(`#1 assigned [title withheld: ${reason}]; no local branch`), block);
+		assert.doesNotMatch(block, /Private draft|Partial|too slow|accessible/);
 	}
+});
+
+test("a failed access check hides the titles of that person only, and is not repeated for each title", () => {
+	const nodes = [
+		titleOf(1, "First"),
+		titleOf(2, "Second"),
+		{ ...titleOf(3, "Third"), author: person("wes") },
+		{ ...titleOf(4, "Fourth"), author: person("gone") },
+	];
+	const answer = checks(nodes, { wes: "write" });
+	const github = privatePoll(nodes, (call) => {
+		return call.argv[1]?.includes("/owner/") ? failed("Forbidden", 403) : answer(call);
+	});
+	const block = index(github);
+	assert.equal(block.match(/\[title withheld: access check failed \(HTTP 403\)\]/g)?.length, 2);
+	assert.match(block, /#4 open \[title withheld: access check failed \(HTTP 404\)\]/);
+	assert.match(block, /#3 open "Third"/);
+	assert.doesNotMatch(block, /First|Second|Fourth|Forbidden/);
+	assert.equal(github.proofs.length, 8);
+});
+
+test("all title checks of a start share one time limit, and a check with no time left never starts", (t) => {
+	let now = 0;
+	t.mock.method(performance, "now", () => now);
+	const nodes = [titleOf(2, "Second"), { ...titleOf(1, "First"), author: person("wes") }];
+	const answer = checks(nodes, { owner: "write", wes: "write" });
+	const github = privatePoll(nodes, (call) => {
+		now += MOST_MS_OF_ALL_TITLE_CHECKS / 2;
+		return answer(call);
+	});
+	const poll = pollRepository(github.gh, R);
+	const titles = poll.forRun(R, "main", CURRENT)?.titlesFor([2, 1]);
+	assert.deepEqual(titles?.get(2), { text: "Second" });
+	assert.deepEqual(titles?.get(1), { withheld: "access check timed out" });
+	assert.deepEqual(
+		github.proofs.map((call) => call.timeoutMs),
+		[MOST_MS_OF_ALL_TITLE_CHECKS, MOST_MS_OF_ALL_TITLE_CHECKS / 2],
+	);
 });
 
 test("a new poll never moves the clone, and a missing branch is not inferred from a PR", () => {

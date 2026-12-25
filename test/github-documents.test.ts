@@ -249,6 +249,7 @@ test("the templates of the package have no component, and the summary is the onl
 		"comment.builder.blocked",
 		"comment.builder.continue",
 		"comment.builder.nothing-to-do",
+		"comment.builder.waits",
 		"pull-request-comment",
 		"review.approve",
 		"review.request-changes",

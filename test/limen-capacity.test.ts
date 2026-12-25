@@ -162,42 +162,40 @@ test("the text and JSON count unfinished records across owners and layouts, not 
 	assert.equal(lower.physicalHeadroom, 0);
 });
 
-for (const role of ["manager", "researcher"]) {
-	test(`an ended ${role} leaves the live builder count and headroom unchanged`, async () => {
-		const { root, report } = fixture();
-		putRun(root, { ...RUN, issue: 12, pid: process.pid });
-		const control = await report();
-		assert.equal(control.liveBuilders, 1);
-		assert.equal(control.physicalHeadroom, 4);
-		historicalRun(root, role);
-		assert.deepEqual(await report(), control);
-	});
+test("an ended manager leaves the live builder count and headroom unchanged", async () => {
+	const { root, report } = fixture();
+	putRun(root, { ...RUN, issue: 12, pid: process.pid });
+	const control = await report();
+	assert.equal(control.liveBuilders, 1);
+	assert.equal(control.physicalHeadroom, 4);
+	historicalRun(root, "manager");
+	assert.deepEqual(await report(), control);
+});
 
-	test(`a ${role} needs a reliable local end and a gone PID, even for a dot repository`, async (t) => {
-		const { root, report, home } = fixture();
-		const { local, over, facts } = historicalRun(root, role, { repository: "octo/.github" });
-		assert.equal((await report()).physicalHeadroom, 5);
-		const marker = readFileSync(over, "utf8");
-		const outside = join(home, "secret");
-		renameSync(over, outside);
+test("a manager needs a reliable local end and a gone PID, even for a dot repository", async (t) => {
+	const { root, report, home } = fixture();
+	const { local, over, facts } = historicalRun(root, "manager", { repository: "octo/.github" });
+	assert.equal((await report()).physicalHeadroom, 5);
+	const marker = readFileSync(over, "utf8");
+	const outside = join(home, "secret");
+	renameSync(over, outside);
+	assert.equal((await report(1)).physicalHeadroom, null);
+	symlinkSync(outside, over);
+	assert.equal((await report(1)).physicalHeadroom, null);
+	unlinkSync(over);
+	const outsideRun = [facts.started - 1, NOW + 1].map((time) => `${new Date(time).toISOString()}\n`);
+	for (const text of ["", "secret", marker.trim(), `${marker}\n`, ...outsideRun]) {
+		writeFileSync(over, text);
 		assert.equal((await report(1)).physicalHeadroom, null);
-		symlinkSync(outside, over);
-		assert.equal((await report(1)).physicalHeadroom, null);
-		unlinkSync(over);
-		const outsideRun = [facts.started - 1, NOW + 1].map((time) => `${new Date(time).toISOString()}\n`);
-		for (const text of ["", "secret", marker.trim(), `${marker}\n`, ...outsideRun]) {
-			writeFileSync(over, text);
-			assert.equal((await report(1)).physicalHeadroom, null);
-		}
-		writeFileSync(over, marker);
-		writeFileSync(local, JSON.stringify({ ...facts, pid: process.pid }));
-		assert.equal((await report(1)).physicalHeadroom, null);
-		t.mock.method(process, "kill", () => {
-			throw Object.assign(new Error("secret"), { code: "EPERM" });
-		});
-		assert.equal((await report(1)).physicalHeadroom, null);
+	}
+	writeFileSync(over, marker);
+	writeFileSync(local, JSON.stringify({ ...facts, pid: process.pid }));
+	assert.equal((await report(1)).physicalHeadroom, null);
+	t.mock.method(process, "kill", () => {
+		throw Object.assign(new Error("secret"), { code: "EPERM" });
 	});
-}
+	assert.equal((await report(1)).physicalHeadroom, null);
+});
 
 test("an end cannot excuse an unknown role or inconsistent legacy identity", async () => {
 	const { root, report } = fixture();
@@ -361,7 +359,11 @@ test("invalid, missing, oversized or inconsistent run evidence makes counts and 
 		assert.equal((await report(1)).liveBuilders, null);
 	}
 	rmSync(local);
-	assert.match(await call(["--capacity"], 1), /Physical headroom: unknown/);
+	const partial = await report(1);
+	assert.equal(partial.liveBuilders, 1);
+	assert.equal(partial.interrupted, 1);
+	assert.equal(partial.physicalHeadroom, null);
+	assert.match(await call(["--capacity"], 1), /Counts are lower bounds/);
 });
 
 test("links and unsafe control files cannot supply evidence", async () => {
@@ -400,13 +402,21 @@ test("links and unsafe control files cannot supply evidence", async () => {
 	}
 });
 
+function changeUntilTheClockOfTheFileSystemMoves(folder: string) {
+	const changedAt = () => lstatSync(folder, { bigint: true }).ctimeNs;
+	const before = changedAt();
+	for (let change = 0; changedAt() === before; change++) {
+		mkdirSync(join(folder, `.new-${change}`));
+	}
+}
+
 test("a changing root or a denied PID probe cannot advertise slots", async (t) => {
 	const { root, report } = fixture();
 	putRun(root, { ...RUN, pid: process.pid });
 	const probe = t.mock.method(process, "kill", (pid: number, signal: number) => {
 		assert.equal(pid, process.pid);
 		assert.equal(signal, 0);
-		mkdirSync(join(root, ".new"));
+		changeUntilTheClockOfTheFileSystemMoves(root);
 		return true;
 	});
 	assert.equal((await report(1)).watchLock, "unknown");
@@ -462,7 +472,10 @@ test("the root scan counts dot names towards its limit but never descends into s
 	for (let i = 0; i < 2_000; i++) {
 		writeFileSync(join(root, `.other-${i}`), "");
 	}
-	assert.equal((await report(1)).physicalHeadroom, null);
+	const partial = await report(1);
+	assert.equal(partial.truncated, true);
+	assert.equal(partial.physicalHeadroom, null);
+	assert.equal(partial.liveBuilders, 0);
 });
 
 test("only bounded metadata is opened, not ordinary doctor inputs, transcripts, handoffs or work", async (t) => {

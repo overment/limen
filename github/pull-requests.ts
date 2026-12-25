@@ -26,7 +26,14 @@ const STATE_BEFORE_GITHUB_COMPUTED_IT = "unknown";
 
 const partOf = (fields: Fields, name: string, what: string) => fieldsOf(fields[name], `the ${name} of ${what}`);
 
-function listedPullRequestOf(value: unknown, repository: string) {
+export function hasExpectedBase(base: string, defaultBranch: string, targetBranch?: string): boolean {
+	if (targetBranch === undefined) {
+		return base === defaultBranch;
+	}
+	return defaultBranch.length > 0 && !sameName(targetBranch, defaultBranch) && base === targetBranch;
+}
+
+function listedPullRequestOf(value: unknown, repository: string, targetBranch?: string) {
 	const what = "a pull request of the list";
 	const fields = fieldsOf(value, what);
 	const head = partOf(fields, "head", what);
@@ -50,7 +57,7 @@ function listedPullRequestOf(value: unknown, repository: string) {
 		head: sha,
 		branch: textIn(head, "ref", what),
 		fromThisRepository: headRepository !== undefined && sameName(textIn(headRepository, "full_name", what), repository),
-		toTheDefaultBranch: baseBranch === defaultBranch,
+		toTheDefaultBranch: hasExpectedBase(baseBranch, defaultBranch, targetBranch),
 		author: loginOf(fields.user, `the user of ${what}`),
 		labels,
 		change: JSON.stringify([sha, textIn(fields, "updated_at", what), [...labels].sort()]),
@@ -65,21 +72,37 @@ export const isThePullRequestOfTheRun = (listed: ListedPullRequest, { issue, wri
 	listed.toTheDefaultBranch &&
 	sameName(listed.author, writer);
 
-type Publication = RunOfAnIssue & { readonly branch: string; readonly base: string };
+export const conflictsWithTarget = (listed: ListedPullRequest, issue: number) =>
+	listed.fromThisRepository && listed.branch === branchName(issue) && !listed.toTheDefaultBranch;
+
+type Publication = RunOfAnIssue & {
+	readonly branch: string;
+	readonly base: string;
+	readonly targetBranch?: string | undefined;
+};
 
 export function pullRequestsOfTheRun(gh: Exec, repository: string, run: Publication) {
 	if (run.branch !== branchName(run.issue)) {
 		throw new Error(`the branch does not match issue #${run.issue}`);
 	}
+	if (run.targetBranch !== undefined && run.targetBranch !== run.base) {
+		throw new Error(`the recorded base does not match the target branch ${run.targetBranch}`);
+	}
 	const owner = repository.split("/")[0] ?? "";
 	const path = `repos/${repository}/pulls?state=all&per_page=${PULL_REQUESTS_ON_ONE_PAGE}&head=${owner}:${run.branch}`;
 	const listed = readPages(gh, path, "the pull requests of a branch").map((value) =>
-		listedPullRequestOf(value, repository),
+		listedPullRequestOf(value, repository, run.targetBranch),
 	);
 	const closed = listed.filter((pull) => pull.state === "closed").map((pull) => pull.number);
 	const open = listed.filter((pull) => pull.state === "open");
 	if (open.length === 0) {
 		return { closed };
+	}
+	if (run.targetBranch !== undefined) {
+		const conflict = open.find((pull) => conflictsWithTarget(pull, run.issue));
+		if (conflict) {
+			throw new Error(`pull request #${conflict.number} does not match the non-default base ${run.targetBranch}`);
+		}
 	}
 	const matches = open.filter(
 		(pull) => isThePullRequestOfTheRun(pull, run) && sameName(pull.target, repository) && pull.base === run.base,
@@ -87,17 +110,13 @@ export function pullRequestsOfTheRun(gh: Exec, repository: string, run: Publicat
 	const [pull] = matches;
 	if (!pull) {
 		const numbers = open.map((each) => `#${each.number}`).join(", ");
-		throw new Error(`pull request ${numbers} does not match the expected author, source branch or default base`);
+		const base = run.targetBranch ?? "default";
+		throw new Error(`pull request ${numbers} does not match the expected author, source branch or ${base} base`);
 	}
 	if (matches.length > 1) {
 		throw new Error(`found ${matches.length} open pull requests for the run branch`);
 	}
-	const conflict = listed.some(
-		(each) =>
-			(each !== pull && each.number === pull.number) ||
-			(each.fromThisRepository && each.branch === pull.branch && each.head !== pull.head),
-	);
-	return { closed, openPullRequest: pull.number, listedHead: pull.head, conflict };
+	return { closed, openPullRequest: pull.number, listedHead: pull.head };
 }
 
 export function checkDefaultBase(gh: Exec, repository: string, base: string): void {
@@ -110,9 +129,24 @@ export function checkDefaultBase(gh: Exec, repository: string, base: string): vo
 	}
 }
 
-export function readPullRequest(gh: Exec, repository: string, number: number): PullRequestNow {
+export function readPullRequest(
+	gh: Exec,
+	repository: string,
+	number: number,
+	targetBranch?: string,
+	run?: RunOfAnIssue,
+): PullRequestNow {
 	const what = `the pull request #${number}`;
 	const fields = readObject(gh, `repos/${repository}/pulls/${number}`, what);
+	if (targetBranch !== undefined) {
+		const pull = listedPullRequestOf(fields, repository, targetBranch);
+		if (pull.number !== number || !sameName(pull.target, repository) || !pull.toTheDefaultBranch) {
+			throw new Error(`cannot confirm ${what} targets ${repository}:${targetBranch} as a non-default base`);
+		}
+		if (run && !isThePullRequestOfTheRun(pull, run)) {
+			throw new Error(`cannot confirm ${what} belongs to issue #${run.issue}`);
+		}
+	}
 	const computed = fields.mergeable !== null && typeof fields.mergeable_state === "string";
 	const base = fields.base;
 	return {

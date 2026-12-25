@@ -5,6 +5,7 @@ import { contentsAnswer, type FakeContents, fakeContents, fileOfTheContentsApi }
 export type FakeRepository = {
 	name: string;
 	isPrivate: boolean;
+	visibility?: string;
 	defaultBranch: string;
 	hasIssues: boolean;
 	mergeMethods: { squash: boolean; merge: boolean; rebase: boolean } | undefined;
@@ -46,6 +47,7 @@ function repositoryJson(repository: FakeRepository) {
 	return {
 		full_name: repository.name,
 		private: repository.isPrivate,
+		visibility: repository.visibility ?? (repository.isPrivate ? "private" : "public"),
 		default_branch: repository.defaultBranch,
 		has_issues: repository.hasIssues,
 		...(methods === undefined

@@ -5,7 +5,7 @@ import { startOrReview } from "../loop/review.ts";
 import type { Action, MachineView } from "../loop/world.ts";
 import { endRun, sayStop } from "./act-end.ts";
 import { closeLanded, merge } from "./act-merge.ts";
-import { askOwner, ownerAnswered } from "./act-owner.ts";
+import { askAboutEngines, askAboutRole, askOwner, ownerAnswered } from "./act-owner.ts";
 import { publish } from "./act-publish.ts";
 import { cleanLocal, renew, stopLocal } from "./act-run.ts";
 import { claimAndStart } from "./act-start.ts";
@@ -24,7 +24,7 @@ import { noteWhatIsNew } from "./notes.ts";
 import { whyTheBranchWaits } from "./pull-request-facts.ts";
 import { branchMovedOf, push } from "./push.ts";
 import type { Settings } from "./settings.ts";
-import type { Host, TickState } from "./tick-state.ts";
+import type { ActionOf, Host, TickState } from "./tick-state.ts";
 import type { HostsOfThisTick } from "./watch-hosts.ts";
 import { forgetUnpolledHeads, type IssuesOfThisTick, readsOfRepository, type WatchMemory } from "./watch-reads.ts";
 import type { ActivityOfATick } from "./watch-wake.ts";
@@ -37,6 +37,9 @@ function whyTheGateWaits({ host, read }: TickState): string | undefined {
 	}
 	return whyTheBranchWaits(host, view.number, pull.number, pull.head);
 }
+
+const ask = (tick: TickState, action: ActionOf<"ask-owner">) =>
+	action.conflictingEngines ? askAboutEngines(tick, action.issue, action.conflictingEngines) : askOwner(tick, action);
 
 function apply(tick: TickState, action: Action): string {
 	switch (action.kind) {
@@ -55,7 +58,7 @@ function apply(tick: TickState, action: Action): string {
 		case "clean-local":
 			return cleanLocal(tick, action);
 		case "ask-owner":
-			return whyTheGateWaits(tick) ?? askOwner(tick, action);
+			return whyTheGateWaits(tick) ?? ask(tick, action);
 		case "merge":
 			return merge(tick, action);
 		case "close-landed":
@@ -180,10 +183,18 @@ function tickOfARepository(
 	settings: Settings,
 	{ print, sayNotARun }: { readonly print: Print; readonly sayNotARun: SayNotARun },
 	send: SendTrace | undefined,
+	folder = readRunsFolder(host.runsRoot),
 ): OfARepository {
-	const folder = readRunsFolder(host.runsRoot);
 	const runsHere = activeRunsIn(folder, sayNotARun);
-	const { issues, anIssueChanged, repositoryId, nearby } = readsOfRepository(host, runsHere, memory, settings, print);
+	const reads = readsOfRepository(host, runsHere, memory, settings, print);
+	const { issues, roleQuestions, anIssueChanged, repositoryId, nearby } = reads;
+	for (const [issue, place] of roleQuestions) {
+		try {
+			print(`${host.repository}#${issue}: ${askAboutRole(host, issue, place)}`);
+		} catch (error) {
+			print(`${host.repository}#${issue}: ask-owner failed: ${messageOf(error)}`);
+		}
+	}
 	noteWhatIsNew(host, runsHere, issues, print);
 	const here = {
 		...host,
@@ -194,7 +205,7 @@ function tickOfARepository(
 	const { starts, appliedAnAction } = decideAndAct(repository, issues, settings, sayWithTheIssue(print));
 	const aLocalRunLives = runsHere.some((local) => local.processAlive);
 	const aLandingWaitsHere = [...issues.values()].some(aLandingWaits);
-	const active = aLocalRunLives || aLandingWaitsHere || anIssueChanged || appliedAnAction;
+	const active = aLocalRunLives || aLandingWaitsHere || anIssueChanged || appliedAnAction || roleQuestions.size > 0;
 	for (const local of runsHere) {
 		const read = issues.get(local.facts.issue);
 		if (read && local.processAlive && !local.hasResult && local.facts.repository === host.repository) {
@@ -213,6 +224,7 @@ export function watchTick(
 	sayNotARun: SayNotARun,
 	send: SendTrace | undefined,
 	hasSpace?: () => boolean,
+	inventory?: ReturnType<typeof readRunsFolder>,
 ): ActivityOfATick {
 	const hostOfThisMachine = repositories
 		.map((repository) => hosts.get(repository))
@@ -228,7 +240,7 @@ export function watchTick(
 			return NOT_READ;
 		}
 		try {
-			return tickOfARepository({ host, order }, memory, settings, { print, sayNotARun }, send);
+			return tickOfARepository({ host, order }, memory, settings, { print, sayNotARun }, send, inventory);
 		} catch (error) {
 			print(`${repository}: skipped in this tick: ${messageOf(error)}`);
 			return NOT_READ;

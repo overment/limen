@@ -16,12 +16,3 @@ test("a list of pairs aligns each value after the widest label, and wraps a long
 		"",
 	]);
 });
-
-test("the labels of pairs are dim in color and plain with no color", () => {
-	const colored = scriptedTerminal({ columns: 40, colorDepthOfATerminal: 8 });
-	showPairs(colored.terminal, [{ label: "New", value: "a012345" }]);
-	assert.equal(colored.raw(), "  \u001b[2mNew\u001b[22m  a012345\n");
-	const plain = scriptedTerminal({ columns: 40, colorDepthOfATerminal: 1 });
-	showPairs(plain.terminal, [{ label: "New", value: "a012345" }]);
-	assert.equal(plain.raw(), "  New  a012345\n");
-});

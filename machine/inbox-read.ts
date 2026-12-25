@@ -6,11 +6,13 @@ import { inputKindOf } from "../github/comments.ts";
 import { NEEDS_OWNER_LABEL, ROLE_PREFIX, readLabels, sameName } from "../github/names.ts";
 import { PERMISSIONS, type Permission } from "../github/triggers.ts";
 import { withoutSecrets } from "../github/without-secrets.ts";
+import { REPOSITORY_NAME } from "../host/config.ts";
 import { type Exec, MOST_MS_OF_A_CALL_THAT_NAMES_NO_LIMIT } from "../host/exec.ts";
 import { limenPlacesOf } from "../host/limen-home.ts";
 import { type CapacityFacts, localConfiguration } from "./capacity.ts";
 import { confirmedInbox, type HeldIssue, INBOX_FRESHNESS_MS, type Observation } from "./decision-inbox.ts";
 import type { DoctorFacts } from "./doctor-facts.ts";
+import { limenRefs, type OpenIssue, unclaimedIssues } from "./inbox-runs.ts";
 import { inRunsRoot, smallText } from "./preview-tree.ts";
 import { readOwnerToken, withToken } from "./read-identity.ts";
 import { GH } from "./reading.ts";
@@ -76,6 +78,40 @@ function commentOf(value: unknown, issue: string, permissionOf: ReturnType<typeo
 	return { ...comment, input: inputKindOf(comment, permissionOf) !== undefined };
 }
 
+function openIssues(gh: Exec, path: string, api: string) {
+	const list = `${path}/issues?state=open&per_page=100`;
+	const issues: OpenIssue[] = [];
+	const numbers = new Set<number>();
+	const ids = new Set<number>();
+	for (const value of readPages(gh, list, "open issues")) {
+		const row = fieldsOf(value, "issue");
+		const number = numberIn(row, "number", "issue");
+		if (!positive(number) || numbers.has(number)) {
+			throw new Error("Invalid or repeated issue number");
+		}
+		numbers.add(number);
+		if ("pull_request" in row) {
+			const pull = fieldsOf(row.pull_request, "pull request");
+			if (!sameName(textIn(pull, "url", "pull request"), `${api}/${path}/pulls/${number}`)) {
+				throw new Error("Unconfirmed pull request");
+			}
+			continue;
+		}
+		const id = numberIn(row, "id", "issue");
+		if (
+			!positive(id) ||
+			ids.has(id) ||
+			row.state !== "open" ||
+			!sameName(textIn(row, "repository_url", "issue"), `${api}/${path}`)
+		) {
+			throw new Error("Invalid open issue");
+		}
+		ids.add(id);
+		issues.push({ id, number, row, labels: labelNamesOf(row) });
+	}
+	return issues;
+}
+
 function observe(gh: Exec, repository: string, observedAt: number, scope: Scope): Observation {
 	const path = `repos/${repository}`;
 	const repo = readObject(gh, path, "repository");
@@ -88,26 +124,13 @@ function observe(gh: Exec, repository: string, observedAt: number, scope: Scope)
 		throw new Error("Repository identity changed");
 	}
 	const permissionOf = permissions(gh, repository);
-	const list = `${path}/issues?state=open&labels=${NEEDS_OWNER_LABEL}&per_page=100`;
+	const open = openIssues(gh, path, scope.api);
 	const issues: HeldIssue[] = [];
-	for (const value of readPages(gh, list, "held issues")) {
-		const row = fieldsOf(value, "issue");
-		const number = numberIn(row, "number", "issue");
-		if ("pull_request" in row) {
-			const pull = fieldsOf(row.pull_request, "pull request");
-			if (!positive(number) || !sameName(textIn(pull, "url", "pull request"), `${scope.api}/${path}/pulls/${number}`)) {
-				throw new Error("Unconfirmed pull request");
-			}
+	for (const { id, number, labels, row } of open) {
+		if (!labels.some((label) => sameName(label, NEEDS_OWNER_LABEL))) {
 			continue;
 		}
-		const labels = labelNamesOf(row);
-		if (
-			!positive(number) ||
-			row.state !== "open" ||
-			!readLabels(labels).needsOwner ||
-			labels.some((label) => sameName(label, ROLE_PREFIX)) ||
-			!sameName(textIn(row, "repository_url", "issue"), `${scope.api}/${path}`)
-		) {
+		if (!readLabels(labels).needsOwner || labels.some((label) => sameName(label, ROLE_PREFIX))) {
 			throw new Error("Invalid held issue");
 		}
 		const issue = `${path}/issues/${number}`;
@@ -115,7 +138,7 @@ function observe(gh: Exec, repository: string, observedAt: number, scope: Scope)
 			commentOf(comment, issue, permissionOf, scope),
 		);
 		issues.push({
-			id: numberIn(row, "id", "issue"),
+			id,
 			number,
 			labels,
 			commentCount: numberIn(row, "comments", "issue"),
@@ -123,7 +146,9 @@ function observe(gh: Exec, repository: string, observedAt: number, scope: Scope)
 			comments,
 		});
 	}
-	return { repository, repositoryId, observedAt, issues };
+	const refs = readOrUnknown(() => limenRefs(gh, path));
+	const unclaimed = refs && readOrUnknown(() => unclaimedIssues(gh, path, open, refs.names, scope.writer, observedAt));
+	return { repository, repositoryId, observedAt, issues, unclaimed, legacy: refs?.legacy ?? null };
 }
 
 function loginOf(gh: Exec) {
@@ -164,30 +189,30 @@ function boundedReads(gh: Exec, clock: () => number, started: number) {
 	return { client, now };
 }
 
-function inventory(gh: Exec, scope: Scope, now: () => number) {
-	return scope.repositories.flatMap((repository) => {
-		try {
-			return [observe(gh, repository, now(), scope)];
-		} catch (error) {
-			if (isCollectionLimit(error)) {
-				throw error;
-			}
-			return [];
+function readOrUnknown<T>(read: () => T) {
+	try {
+		return read();
+	} catch (error) {
+		if (isCollectionLimit(error)) {
+			throw error;
 		}
-	});
+		return null;
+	}
 }
 
-async function scopeOf(local: InboxFacts) {
-	const repositories = (await localConfiguration(local))?.repositories;
-	if (
-		!repositories ||
-		repositories.some(
-			(name) =>
-				name.length > 160 ||
-				withoutSecrets(name) !== name ||
-				name.split("/").some((part) => part === "." || part === ".."),
-		)
-	) {
+function inventory(gh: Exec, scope: Scope, now: () => number) {
+	return scope.repositories.flatMap((repository) => readOrUnknown(() => observe(gh, repository, now(), scope)) ?? []);
+}
+
+export const validInboxRepository = (name: string) =>
+	name.length <= 160 &&
+	REPOSITORY_NAME.test(name) &&
+	withoutSecrets(name) === name &&
+	!name.split("/").some((part) => part === "." || part === "..");
+
+async function scopeOf(local: InboxFacts, repository?: string) {
+	const repositories = repository === undefined ? (await localConfiguration(local))?.repositories : [repository];
+	if (!repositories?.every(validInboxRepository)) {
 		return undefined;
 	}
 	const { appsFile } = limenPlacesOf(local);
@@ -207,14 +232,14 @@ async function scopeOf(local: InboxFacts) {
 	return { repositories, writer: botLoginOf(slug), appId, api: local.api };
 }
 
-export async function inboxReport(local: InboxFacts, program: DoctorFacts["program"]) {
+export async function inboxReport(local: InboxFacts, program: DoctorFacts["program"], repository?: string) {
 	const { environment } = local;
 	const started = local.now();
 	let problem = "Configuration or question author unavailable";
 	let incompleteRepositories: number | null = null;
 	const failure = () => ({ ...confirmedInbox([], "", [], [], started), incompleteRepositories, problem });
 	try {
-		const scope = await scopeOf(local);
+		const scope = await scopeOf(local, repository);
 		if (!scope) {
 			return failure();
 		}
@@ -233,11 +258,11 @@ export async function inboxReport(local: InboxFacts, program: DoctorFacts["progr
 		const login = loginOf(gh);
 		const first = inventory(gh, scope, now);
 		problem = "Configuration or identity changed";
-		if (!isDeepStrictEqual(scope, await scopeOf(local)) || !isDeepStrictEqual(login, loginOf(gh))) {
+		if (!isDeepStrictEqual(scope, await scopeOf(local, repository)) || !isDeepStrictEqual(login, loginOf(gh))) {
 			return failure();
 		}
 		const second = inventory(gh, scope, now);
-		if (!isDeepStrictEqual(scope, await scopeOf(local))) {
+		if (!isDeepStrictEqual(scope, await scopeOf(local, repository))) {
 			return failure();
 		}
 		return { ...confirmedInbox(repositories, writer, first, second, now()), problem: null };

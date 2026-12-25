@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { localChatFileIn } from "./local-chat-grant.ts";
+import { grantFilesIn } from "./local-scout-grant.ts";
 import { realPathOf } from "./path-guard.ts";
 import { referenceFolderOf } from "./references.ts";
 import type { CommandVariables, SandboxOfACommand, VariableThatTheCommandEnvironmentSets } from "./sandbox-settings.ts";
@@ -275,6 +275,14 @@ function refuseOverlap(source: string, paths: readonly string[], name: string): 
 	}
 }
 
+function refuseExposedGrants([config]: readonly string[], exposed: readonly string[]): void {
+	for (const grant of config ? grantFilesIn(config) : []) {
+		if (isThereAlsoAsALinkToNothing(grant)) {
+			refuseOverlap(realPathOf(grant), exposed, `${basename(grant, ".json").replace("-", " ")} grant`);
+		}
+	}
+}
+
 export function sandboxPlanOf(input: SandboxInput): SandboxPlan {
 	const code = realpathSync(input.checkout);
 	const { work, fixedPrompt, home, temp } = workFolderOf(code);
@@ -296,11 +304,7 @@ export function sandboxPlanOf(input: SandboxInput): SandboxPlan {
 	if (input.hidden?.length && isThereAlsoAsALinkToNothing(referenceFolderOf(input.hidden))) {
 		refuseReferenceOverlap(input.hidden, open);
 	}
-	const grant = input.hidden?.[0] && localChatFileIn(input.hidden[0]);
-	if (grant && isThereAlsoAsALinkToNothing(grant)) {
-		const exposed = shared ? [...open, dirname(shared)] : open;
-		refuseOverlap(realPathOf(grant), exposed, "local chat grant");
-	}
+	refuseExposedGrants(input.hidden ?? [], shared ? [...open, dirname(shared)] : open);
 	const writableOfTheMachine = madeWritableFoldersOfTheMachine(input);
 	if (shared) {
 		const runs = dirname(shared);

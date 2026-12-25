@@ -1,6 +1,7 @@
-import { PLACE_PREFIX, placeLabel, ROLE_PREFIX, readLabels } from "../github/names.ts";
-import { NAME_IN_A_LABEL } from "../host/config.ts";
+import { ENGINE_PREFIX, PLACE_PREFIX, placeLabel, ROLE_PREFIX, readLabels } from "../github/names.ts";
+import { NAME_IN_A_LABEL } from "../host/config-fields.ts";
 import { settingsOf } from "../host/settings.ts";
+import { definesItsEngine } from "../loop/start.ts";
 import { type CapacityFacts, localConfiguration } from "./capacity.ts";
 
 export async function admissionOf(labels: readonly string[], local: CapacityFacts) {
@@ -11,6 +12,9 @@ export async function admissionOf(labels: readonly string[], local: CapacityFact
 	}
 	if (named(PLACE_PREFIX).length > 1) {
 		return "conflicting-places";
+	}
+	if (named(ENGINE_PREFIX).length > 1) {
+		return "conflicting-engines";
 	}
 	if (roles[0]?.length === ROLE_PREFIX.length) {
 		return "unsupported-role";
@@ -38,5 +42,8 @@ export async function admissionOf(labels: readonly string[], local: CapacityFact
 		return "unknown-configuration";
 	}
 	const { machine } = settingsOf(config, { machine: undefined, places: undefined }, local);
-	return machine.places.some((place) => labels.includes(placeLabel(place))) ? "served" : "unserved-place";
+	if (!machine.places.some((place) => labels.includes(placeLabel(place)))) {
+		return "unserved-place";
+	}
+	return definesItsEngine(parsed, machine) ? "served" : "unserved-engine";
 }

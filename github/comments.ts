@@ -43,6 +43,19 @@ export function readComments(gh: Exec, repository: string, issue: number): Comme
 	return readPages(gh, `repos/${repository}/issues/${issue}/comments`, "the comment read").map(commentFrom);
 }
 
+export type CommentOfAnIssue = CommentOnGitHub & { readonly issue: number };
+
+const numberAtTheEndOfTheUrl = (url: string) => Number(url.split("/").at(-1));
+
+export function readCommentsOfEveryIssue(gh: Exec, repository: string, since?: string): CommentOfAnIssue[] {
+	const from = since === undefined ? "" : `&since=${encodeURIComponent(since)}`;
+	const path = `repos/${repository}/issues/comments?per_page=100${from}`;
+	return readPages(gh, path, "the comments of the repository").map((value) => ({
+		...commentFrom(value),
+		issue: numberAtTheEndOfTheUrl(textIn(fieldsOf(value, "a comment"), "issue_url", "a comment")),
+	}));
+}
+
 export const originByTheWriter = (comment: CommentOnGitHub, writer: string) =>
 	sameName(comment.login, writer) ? originOfDocument(comment.body) : undefined;
 export const commentOfARun = (comments: readonly CommentOnGitHub[], writer: string, run: string) =>

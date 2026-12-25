@@ -16,7 +16,8 @@ test("the configuration is in ~/.config/limen and the data in ~/.local/share/lim
 		appsFile: "/h/.config/limen/apps.json",
 		keys: "/h/.config/limen/keys",
 		runs: "/h/.local/share/limen/runs",
-		repositories: "/h/.local/share/limen/repositories",
+		locks: "/h/.local/share/limen/repositories",
+		localCopies: "/h/.local/share/limen/runs/.repositories",
 		watchLog: "/h/.local/share/limen/watch.log",
 	});
 });

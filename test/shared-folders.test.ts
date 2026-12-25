@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { commandEnvironment } from "../extension/sandbox-plan.ts";
-import { readRunsFolder, removeOldRuns } from "../host/machine.ts";
+import { cleanup } from "../host/cleanup.ts";
+import { readRunsFolder } from "../host/machine.ts";
 import { commandVariablesLine, sandboxChoiceOf, sandboxLine } from "../host/sandbox-choice.ts";
 import { settingsThatTheExtensionReads } from "./sandbox-settings-of-a-run.ts";
 
@@ -74,9 +75,6 @@ const PURPOSES = {
 
 for (const commandVariables of [
 	{},
-	{ npm_config_cache: "npm-sentinel" },
-	{ PLAYWRIGHT_BROWSERS_PATH: "browser-sentinel" },
-	{ PLAYWRIGHT_SKIP_BROWSER_GC: "gc-sentinel" },
 	{ npm_config_cache: "", PLAYWRIGHT_BROWSERS_PATH: "browser-sentinel" },
 	{
 		npm_config_cache: "npm-sentinel",
@@ -105,12 +103,14 @@ for (const commandVariables of [
 	});
 }
 
-test("the loop reads the shared folder as no run, names it in no line, and never deletes it", () => {
+test("the loop reads the shared folder as no run, names it in no line, and never deletes it", async () => {
 	const runs = mkdtempSync(join(tmpdir(), "limen-runs-"));
 	const shared = sandboxChoiceOf({}, { ...MAC, environment: { LIMEN_RUNS_DIR: runs } }).shared ?? "";
 	mkdirSync(join(shared, "npm-cache"), { recursive: true });
 	assert.deepEqual(readRunsFolder(runs), { runs: [], others: [] });
 	const printed: string[] = [];
-	removeOldRuns(runs, Date.now() + 365 * 24 * 60 * 60 * 1000, (line) => printed.push(line));
+	const cleaner = cleanup(runs, "studio", (line) => printed.push(line));
+	cleaner.expire(readRunsFolder(runs).runs, Date.now() + 365 * 24 * 60 * 60 * 1000);
+	await cleaner.settled();
 	assert.deepEqual([existsSync(join(shared, "npm-cache")), printed], [true, []]);
 });

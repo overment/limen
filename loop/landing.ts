@@ -1,5 +1,5 @@
 import { whatTheOutcomeDoes } from "../extension/roles.ts";
-import { endedWithContinue, handledInput, isAReview, wasStopped } from "./budget.ts";
+import { endedWithTheTaskOpen, handledInput, isAReview, wasStopped } from "./budget.ts";
 import { fastTrackThatAllowsTheMerge, mustGetAReview, ruleAllowsTheMerge } from "./merge-rule.ts";
 import { inputsNoRunHandled } from "./start.ts";
 import {
@@ -15,7 +15,7 @@ import {
 } from "./world.ts";
 
 export const GRACE_OF_A_NEW_HEAD_MS = 60_000;
-type StepOfTheGate = "wait" | "clear" | Blocker;
+type StepOfTheGate = "wait" | "clear" | "failed-outside-the-code" | Blocker;
 
 export const WHAT_A_BLOCKER_IS: Readonly<Record<Blocker, string>> = {
 	conflict: "a conflict with its base branch",
@@ -35,9 +35,21 @@ export function withTheGraceOfANewHead(issue: IssueView, now: number): IssueView
 	if (!landing || !pullRequest || pullRequest.merged || !headIsInItsGrace(landing, now)) {
 		return issue;
 	}
-	const { checksOfTheHead: _notReadYet, ...rest } = pullRequest;
+	const { checksOfTheHead: _notReadYet, failedChecks: _norThese, ...rest } = pullRequest;
 	const notSettled: PullRequestView = { ...rest, mergeState: "unknown", requiredChecks: "pending" };
 	return { ...issue, landing: { ...landing, pullRequest: notSettled } };
+}
+
+function stepOfFailedChecks({ failedChecks }: PullRequestView, afterARunThatDied: boolean): StepOfTheGate {
+	const failed = failedChecks?.checks ?? [];
+	const theCodeCanBeAtFault = failed.length === 0 || failed.some((check) => !check.outsideTheCode);
+	if (theCodeCanBeAtFault) {
+		return "checks-failed";
+	}
+	if (failedChecks?.othersRun) {
+		return "wait";
+	}
+	return afterARunThatDied ? "run-died" : "failed-outside-the-code";
 }
 
 export function stepOfTheGate(pullRequest: PullRequestView, afterARunThatDied: boolean): StepOfTheGate {
@@ -50,7 +62,7 @@ export function stepOfTheGate(pullRequest: PullRequestView, afterARunThatDied: b
 		return "conflict";
 	}
 	if (mergeState === "checks-failed" || checks === "failed") {
-		return "checks-failed";
+		return stepOfFailedChecks(pullRequest, afterARunThatDied);
 	}
 	if (checks === undefined || checks === "pending") {
 		return "wait";
@@ -104,7 +116,7 @@ function newestRunDiedOnAPullRequest(issue: IssueView): RunMark | undefined {
 
 export function builderRunWhoseTaskGoesOn(issue: IssueView): RunMark | undefined {
 	const newestWithAHandoff = issue.runs.filter(handledInput).at(-1);
-	const goesOn = newestWithAHandoff !== undefined && endedWithContinue(newestWithAHandoff);
+	const goesOn = newestWithAHandoff !== undefined && endedWithTheTaskOpen(newestWithAHandoff);
 	return goesOn && noRunIsCurrent(issue) && !issue.needsOwner ? newestWithAHandoff : undefined;
 }
 

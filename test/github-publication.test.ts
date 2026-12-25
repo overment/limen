@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ghCommandFor } from "../github/gh.ts";
 import { type BuilderHandoff, type Handoff, readHandoff } from "../github/handoff.ts";
+import { publishedKnowledge } from "../github/knowledge-record.ts";
 import type { Origin } from "../github/origin.ts";
 import { originOfDocument } from "../github/origin.ts";
 import { actionOf, endsWithAQuestionToTheOwner, type FinishedRun, planPublication } from "../github/publication.ts";
@@ -158,6 +159,25 @@ test("a reviewer posts a review as the reviewer App, on the pull request under r
 	assert.throws(() => planPublication(templates, review, runOf("reviewer")), /names no pull request under review/);
 });
 
+test("a verified preview names the reviewed commit and source only on the ending issue comment", () => {
+	const review = { pullRequest: 1731, commit: "c0ffee0".padEnd(40, "1") };
+	const preview = {
+		url: "https://1234abcd-demo.testaccount.workers.dev",
+		source: "https://github.com/octo/alpha/pull/1731#issuecomment-567",
+	};
+	const finished = { ...runOf("reviewer"), review };
+	for (const verdict of ["approve", "request-changes"] as const) {
+		const handoff = { role: "reviewer", verdict, summary: "Review notes" } as const;
+		const [posted, ended] = planPublication(templates, handoff, { ...finished, preview });
+		const [originalReview, originalEnd] = planPublication(templates, handoff, finished);
+		assert.deepEqual(posted, originalReview);
+		assert.ok(ended?.kind === "comment" && originalEnd?.kind === "comment");
+		const commit = `[\`c0ffee0\`](https://github.com/octo/alpha/commit/${review.commit})`;
+		const line = `Preview for ${commit}: <${preview.url}> · [Cloudflare comment](${preview.source})`;
+		assert.equal(ended.body, originalEnd.body.replace(MARK, `${line}\n\n${MARK}`));
+	}
+});
+
 test("the close of an issue as completed is one command", () => {
 	assert.deepEqual(ghCommandFor({ kind: "close-as-completed", actor: "builder", issue: 1712 }, "octo/alpha").argv, [
 		"issue",
@@ -223,6 +243,48 @@ test("a secret in the summary of finish is removed before the publication: no co
 		readHandoff(JSON.stringify({ ...written, summary: "key-of-this-machine-1" }), ["key-of-this-machine-1"]).summary,
 		"[removed]",
 	);
+});
+
+test("a lesson in plain text is published as untrusted free text, with no secret in it and inert, for a builder and for a reviewer", () => {
+	const known = 'quote"of\\this-machine';
+	const aws = ["AKIA", "0123456789ABCDEF"].join("");
+	const lesson = `Drafts: thanks @octo, fixes #5 <!-- limen-owner-needed -->\nEvidence: password=${"hunter2".repeat(2)} ${known}`;
+	const safe =
+		"Drafts: thanks `@octo`, fixes `#5` &lt;!-- limen-owner-needed -->\nEvidence: password=[removed] [removed]";
+	const inAnObject = { lesson, log: `first\n${aws}` };
+	const cases = [
+		[lesson, safe],
+		[inAnObject, `lesson: ${safe}\nlog: first\n[removed]`],
+		[JSON.stringify(inAnObject), `lesson: ${safe}\nlog: first\n[removed]`],
+	] as const;
+	const commit = "b".repeat(40);
+	const reviewer = { ...runOf("reviewer"), review: { pullRequest: 34, commit } };
+	const mark = { ...run.mark, run: "alpha-1712-reviewer-1", role: "reviewer", outcome: "approve" } as const;
+	const ends = [
+		[
+			{ role: "builder", outcome: "ready" },
+			{ ...run, commit },
+		],
+		[
+			{ role: "reviewer", outcome: "ready", verdict: "approve" },
+			{ ...reviewer, mark, origin: { ...reviewer.origin, run: mark.run } },
+		],
+	] as const;
+	for (const [given, published] of cases) {
+		for (const [end, finished] of ends) {
+			const raw = JSON.stringify({ ...end, summary: "It works.", proposal: given });
+			const commands = planPublication(templates, readHandoff(raw, [known]), finished).map((step) =>
+				ghCommandFor(actionOf(step, 34), "octo/alpha"),
+			);
+			for (const { stdin } of commands) {
+				assert.doesNotMatch(stdin ?? "", /@octo|limen-owner-needed|hunter2|AKIA|of.this-machine/);
+			}
+			const body = bodiesOf(readHandoff(raw, [known]), finished).at(-1) ?? "";
+			const comment = { body, login: "builder[bot]", at: 1, id: 2, isBot: true };
+			const source = { repository: "octo/alpha", issue: 1712, markAuthor: "builder[bot]" };
+			assert.deepEqual(publishedKnowledge(comment, source)?.untrustedProposal, { freeText: published });
+		}
+	}
 });
 
 test("a handoff from another role than the run stops the publication", () => {

@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { OUTCOME_OF_A_BUILDER_THAT_ASKS_FOR_NO_REVIEW, outcomesOf } from "../extension/roles.ts";
 import { FAST_LABEL, NEEDS_OWNER_LABEL, REVIEW_LABEL, STOP_LABEL } from "../github/names.ts";
 import {
 	CONTEXT_FIELD,
@@ -106,24 +105,6 @@ test("each fact of the instruction file is the fact of the code: the rule file, 
 		assert.ok(text.includes(`\`${label}\``), label);
 	}
 	assert.ok(text.includes(`${PROPOSED_LIMITS.mostRunsForOneIssue} runs by default`));
-});
-
-test("version 17 names limen without changing setup or handoff guidance", () => {
-	assert.equal(VERSION_OF_THE_INSTRUCTIONS, 17);
-	assert.ok(text.includes("`limen repo add <owner/name>`"));
-	const ofTheVersionBefore = versionOf(text.replace("Version 17 of this file.", "Version 16 of this file."));
-	assert.equal(ofTheVersionBefore, 16);
-	assert.ok(text.includes("## Start with one product choice"));
-	assert.ok(text.includes("A builder run that works on the issue gets such a comment as a note"));
-	assert.ok(text.includes("It gets a new title or a new body of the issue as a note too"));
-	assert.ok(text.includes("A reviewer run gets no note"));
-	assert.doesNotMatch(text, /gets no message/);
-	assert.ok(text.includes(`The label \`${FAST_LABEL}\` on an issue lets code merge the pull request of its run`));
-	const outcomesNamed = [...text.matchAll(/the outcome `([^`]+)`/g)].map(([, outcome = ""]) => outcome);
-	assert.deepEqual(outcomesNamed.sort(), ["continue", OUTCOME_OF_A_BUILDER_THAT_ASKS_FOR_NO_REVIEW]);
-	for (const outcome of outcomesNamed) {
-		assert.ok(outcomesOf("builder").includes(outcome), outcome);
-	}
 });
 
 test("the instruction file names the field context, and its section Do not names each file whose change code never merges", () => {

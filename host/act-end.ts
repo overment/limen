@@ -1,7 +1,8 @@
+import { deleteLock } from "../github/claim.ts";
 import { type DeathOfARun, runDiedComment, runOverLimitComment, runStoppedComment } from "../github/documents.ts";
 import { commentOnIssue } from "../github/gh.ts";
 import { stopComment } from "../github/label-events.ts";
-import { STOP_LABEL } from "../github/names.ts";
+import { ATTEMPT_OF_A_QUESTION, STOP_LABEL } from "../github/names.ts";
 import { type CauseOfADeath, endedMarkLine } from "../github/run-mark.ts";
 import type { OverALimit } from "../loop/run-time.ts";
 import { OUTCOME_OF_A_DEAD_RUN, OUTCOME_OF_A_STOPPED_RUN } from "../loop/world.ts";
@@ -27,7 +28,7 @@ function writeTheStopComment(tick: TickState, ended: EndedRun | undefined): stri
 	const by = read.stop?.by ?? NOT_KNOWN;
 	const at = read.stop?.at === undefined ? NOT_KNOWN : timeWithZone(read.stop.at);
 	const parts = ended ? [endedMarkLine(lineOf(ended))] : [];
-	const comment = stopComment(host.templates, { by, at, run: ended?.run }, loopOrigin(tick), parts);
+	const comment = stopComment(host.templates, { by, at, run: ended?.run }, loopOrigin(tick, ended?.run), parts);
 	commentOnIssue(host.gh, host.repository, read.view.number, comment);
 	return `the label ${STOP_LABEL} is on, added by ${by} at ${at}`;
 }
@@ -59,7 +60,7 @@ export function commentOnADeadRun(tick: TickState, mark: EndedRun, whyTheStartFa
 	const { host } = tick;
 	const death = deathOf(tick, mark, whyTheStartFailed);
 	const lastLine = death.error.at(-1);
-	const comment = runDiedComment(host.templates, death, loopOrigin(tick), [endedMarkLine(lineOf(mark))]);
+	const comment = runDiedComment(host.templates, death, loopOrigin(tick, mark.run), [endedMarkLine(lineOf(mark))]);
 	commentOnIssue(host.gh, host.repository, tick.read.view.number, comment);
 	return `, because ${death.reason}${lastLine === undefined ? "" : `; the engine wrote last: ${lastLine}`}`;
 }
@@ -69,14 +70,16 @@ const DIED_BEFORE_A_TOOL: { readonly cause: CauseOfADeath } = { cause: "no-tool-
 function commentOnARunOverALimit(tick: TickState, mark: EndedRun, over: OverALimit): string {
 	const { host } = tick;
 	const parts = [endedMarkLine(lineOf(mark))];
-	const comment = runOverLimitComment(host.templates, { run: mark.run, ...over }, loopOrigin(tick), parts);
+	const comment = runOverLimitComment(host.templates, { run: mark.run, ...over }, loopOrigin(tick, mark.run), parts);
 	commentOnIssue(host.gh, host.repository, tick.read.view.number, comment);
 	return `, because ${over.reason}`;
 }
 
 function commentOnARunOfAClosedIssue(tick: TickState, mark: EndedRun): string {
 	const { host } = tick;
-	const comment = runStoppedComment(host.templates, mark.run, loopOrigin(tick), [endedMarkLine(lineOf(mark))]);
+	const comment = runStoppedComment(host.templates, mark.run, loopOrigin(tick, mark.run), [
+		endedMarkLine(lineOf(mark)),
+	]);
 	commentOnIssue(host.gh, host.repository, tick.read.view.number, comment);
 	return ", because the issue is closed";
 }
@@ -106,6 +109,10 @@ export function endRun(tick: TickState, action: ActionOf<"end-run">, say = comme
 	if (!current || typeof lock === "string") {
 		const why = typeof lock === "string" ? lock : "the view of its issue does not hold it, so nothing is written";
 		return `end-run ${action.run}: ${why}`;
+	}
+	if (current.attempt === ATTEMPT_OF_A_QUESTION) {
+		deleteLock(tick.host.locks, lock.issue, lock.sha);
+		return `released the lock of a question on #${lock.issue}: no run held it`;
 	}
 	const written = endThatIsWritten(tick, action.run);
 	if (written) {

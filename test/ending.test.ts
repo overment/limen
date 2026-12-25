@@ -23,7 +23,7 @@ const git = (cwd: string, ...argv: string[]) => execFileSync("git", argv, { cwd,
 test("only the next answer after one clean reflection can end the run, without a proposal", async () => {
 	const run = runOnRealFilesAndGit();
 	assert.deepEqual([...run.session.tools.keys()], ["finish", "complain"]);
-	assert.deepEqual(TOOLS_OF_A_RUN_IN_THE_SANDBOX, ["read", "bash", "edit", "write", "finish", "complain"]);
+	assert.deepEqual(TOOLS_OF_A_RUN_IN_THE_SANDBOX, ["read", "bash", "job", "edit", "write", "finish", "complain"]);
 	const [first, duplicate] = await Promise.all([
 		run.callTool("finish", BUILDER_HANDOFF),
 		run.callTool("finish", BUILDER_HANDOFF),
@@ -91,6 +91,77 @@ test("dirty retries before and after the reminder never count as a handoff or re
 	assert.deepEqual(JSON.parse(readFileSync(join(run.dir, "result.json"), "utf8")), { role: "builder", ...final });
 });
 
+const TOO_LONG = "é".repeat(1025);
+const REFUSED_PROPOSAL = /^The proposal cannot be published: it has 2050 UTF-8 bytes and the limit is 2048\. /;
+const resultOf = (run: { readonly dir: string }) => JSON.parse(readFileSync(join(run.dir, "result.json"), "utf8"));
+
+test("a proposal that cannot be published is refused once with its reason, and the corrected one is kept", async () => {
+	for (const [bad, reason] of [
+		[TOO_LONG, REFUSED_PROPOSAL],
+		[
+			"Do\u202e not trust this.",
+			/^The proposal cannot be published: it holds the control or invisible character U\+202E\. /,
+		],
+		["Half a pair: \ud83d", /U\+D83D\. /],
+		[{ area: "Escape \u001b[2J" }, /U\+001B\. /],
+	] as const) {
+		const run = runOnRealFilesAndGit();
+		await run.reflect(BUILDER_HANDOFF);
+		const [refused, duplicate] = await Promise.all([
+			run.callTool("finish", { ...BUILDER_HANDOFF, proposal: bad }),
+			run.callTool("finish", { ...BUILDER_HANDOFF, proposal: bad }),
+		]);
+		assert.match(refused.content[0]?.text ?? "", reason);
+		assert.match(refused.content[0]?.text ?? "", /call finish again with the handoff and a corrected proposal/);
+		assert.match(duplicate.content[0]?.text ?? "", /next answer/);
+		assert.deepEqual([refused.terminate, duplicate.terminate, run.session.shutdowns], [undefined, undefined, 0]);
+		assert.equal(existsSync(join(run.dir, "result.json")), false);
+		run.theModelAnswers();
+		assert.equal(await run.call("finish", { ...BUILDER_HANDOFF, proposal: "A shorter lesson." }), "done");
+		assert.deepEqual(resultOf(run), {
+			role: "builder",
+			...BUILDER_HANDOFF,
+			proposal: { freeText: "A shorter lesson." },
+		});
+	}
+});
+
+test("a second proposal that cannot be published is left out in the open, and the handoff goes through", async () => {
+	const run = runOnRealFilesAndGit();
+	const handoff = { ...BUILDER_HANDOFF, proposal: TOO_LONG };
+	await run.reflect(BUILDER_HANDOFF);
+	assert.match(await run.call("finish", handoff), REFUSED_PROPOSAL);
+	run.theModelAnswers();
+	const accepted = await run.callTool("finish", handoff);
+	assert.equal(accepted.terminate, true);
+	assert.match(accepted.content[0]?.text ?? "", /^done; left out the knowledge proposal: it has 2050 UTF-8 bytes/);
+	assert.match(run.log(), /finish ready; left out the knowledge proposal: it has 2050 UTF-8 bytes/);
+	assert.deepEqual(resultOf(run), { role: "builder", ...BUILDER_HANDOFF });
+	assert.equal(run.session.shutdowns, 1);
+});
+
+test("a model that stops or fails after the refusal of its proposal still delivers its handoff", async () => {
+	for (const outcome of ["completed", "error"]) {
+		const run = runOnRealFilesAndGit();
+		await run.reflect(BUILDER_HANDOFF);
+		assert.match(await run.call("finish", { ...BUILDER_HANDOFF, proposal: TOO_LONG }), REFUSED_PROPOSAL);
+		assert.equal(run.session.on.agent_before_settle?.({ outcome }), undefined);
+		assert.deepEqual(resultOf(run), { role: "builder", ...BUILDER_HANDOFF });
+		assert.deepEqual([run.status().state, run.session.shutdowns], ["done", 1]);
+	}
+	const stopped = runOnRealFilesAndGit();
+	await stopped.reflect(BUILDER_HANDOFF);
+	await stopped.call("finish", { ...BUILDER_HANDOFF, proposal: TOO_LONG });
+	assert.equal(stopped.session.on.agent_before_settle?.({ outcome: "aborted" }), undefined);
+	assert.equal(existsSync(join(stopped.dir, "result.json")), false, "a stop is no handoff");
+	writeFileSync(join(stopped.code, "late.txt"), "late\n");
+	assert.deepEqual(stopped.session.on.agent_before_settle?.({ outcome: "completed" }), {
+		entries: [ASK_FOR_FINISH],
+		continue: true,
+	});
+	assert.equal(existsSync(join(stopped.dir, "result.json")), false, "a late file is not left behind in silence");
+});
+
 test("only the knowledge proposal is optional for either role", () => {
 	const builder = finishParameters("builder");
 	assert.deepEqual(builder.properties.outcome.enum, ["ready", "ready-fast", "continue", "blocked", "nothing-to-do"]);
@@ -105,15 +176,6 @@ test("only the knowledge proposal is optional for either role", () => {
 	assert.equal(reviewer.properties.summary.type, "string");
 	assert.match(reviewer.properties.summary.description, /review verdict and evidence/);
 	assert.deepEqual(reviewer.required, ["outcome", "verdict", "summary"]);
-});
-
-test("finish describes publication without prescribing a summary order", () => {
-	for (const role of ["builder", "reviewer"] as const) {
-		const { description } = finishParameters(role).properties.summary;
-		assert.match(description, /Plain Markdown/);
-		assert.match(description, /publishes this verbatim/);
-		assert.doesNotMatch(description, /\b(?:First|Then)\b/);
-	}
 });
 
 test("a builder that reports ready, ready-fast or continue with a file that is not committed is refused, with the files; after the commit finish ends the run", async () => {
@@ -152,6 +214,37 @@ test("a builder whose files are all committed ends the run with continue: the ha
 	assert.equal(await run.call("finish", handoff), "done");
 	assert.deepEqual(JSON.parse(readFileSync(join(run.dir, "result.json"), "utf8")), { role: "builder", ...handoff });
 	assert.deepEqual([run.session.shutdowns, run.status().state, run.status().detail], [1, "done", "continue"]);
+});
+
+test("a blocked builder can name the issues that must land first, once each, and its work must be committed because the next run goes on from it", async () => {
+	const run = runOnRealFilesAndGit();
+	const handoff = { outcome: "blocked", summary: "The parser must land first.", prerequisites: [12, 12, 15] };
+	writeFileSync(join(run.code, "new.txt"), "new\n");
+	assert.match(await run.call("finish", handoff), /\?\? new\.txt/);
+	rmSync(join(run.code, "new.txt"));
+	await run.reflect(handoff);
+	assert.equal(await run.call("finish", handoff), "done");
+	assert.deepEqual(resultOf(run), { role: "builder", ...handoff, prerequisites: [12, 15] });
+});
+
+test("finish refuses prerequisites that no run could wait for, and says how to correct them; an empty list names none", async () => {
+	const run = runOnRealFilesAndGit();
+	const blocked = { outcome: "blocked", summary: "The parser must land first." };
+	for (const prerequisites of ["#12", ["12"], [0], [1.5], [1, 2, 3, 4, 5, 6, 7, 8, 9]]) {
+		assert.match(
+			await run.call("finish", { ...blocked, prerequisites }),
+			/^finish did not end the run\. The prerequisites are not a list of 1 to 8 issue numbers of this repository, as \[12, 15\]\.$/,
+		);
+	}
+	assert.match(
+		await run.call("finish", { ...BUILDER_HANDOFF, prerequisites: [12] }),
+		/The outcome ready takes no prerequisites\. Leave them out, or finish with the outcome blocked\.$/,
+	);
+	assert.match(run.log(), /finish refused: its prerequisites cannot be used/);
+	assert.equal(existsSync(join(run.dir, "result.json")), false);
+	await run.reflect({ ...BUILDER_HANDOFF, prerequisites: [] });
+	assert.equal(await run.call("finish", { ...BUILDER_HANDOFF, prerequisites: [] }), "done");
+	assert.deepEqual(resultOf(run), { role: "builder", ...BUILDER_HANDOFF });
 });
 
 test("the refusal lists at most 40 files and counts the rest", async () => {
@@ -268,6 +361,7 @@ test("the extension hears these events of Pi and no other, and the record of a r
 		"agent_settled",
 		"agent_start",
 		"message_start",
+		"message_update",
 		"session_shutdown",
 		"session_start",
 		"tool_execution_start",

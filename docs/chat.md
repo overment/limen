@@ -50,7 +50,9 @@ Choose the next action
   When preparing several existing children in a trusted Limen checkout,
   use the outcome command's --draft mode below with the approved brief.
   A link alone won't give either role the example. Parentage is not a
-  prerequisite or permission. Keep decisions that change the product with me.
+  prerequisite or permission. If an issue needs another one first, add
+  GitHub's "blocked by" link: Limen waits for it. A sentence holds nothing.
+  Keep decisions that change the product with me.
 - Before dispatch, verify a trusted private target, an eligible place for
   this repo and the review and merge policy. A place is a capability, not a
   model. A label's existence isn't proof. For example, on a relevant host,

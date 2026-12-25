@@ -16,6 +16,7 @@ import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import type { EditOperations, ReadOperations, WriteOperations } from "../extension/guarded-files.ts";
 import { localChatFileIn } from "../extension/local-chat-grant.ts";
+import { localScoutFileIn } from "../extension/local-scout-grant.ts";
 import type { RunOptions } from "../extension/options.ts";
 import type { Events } from "../extension/pi-api.ts";
 import { loadPiToolFactories, type PiToolFactories, type ShellOptions, type ToolOfPi } from "../extension/pi-tools.ts";
@@ -75,6 +76,7 @@ type Given = {
 };
 type ToolCall = { readonly path?: string; readonly content?: string };
 
+type EventOfTheSandbox = "session_start" | "before_agent_start" | "session_shutdown";
 type Seen = { readonly folders: Record<string, string>; readonly contexts: Record<string, object | undefined> };
 
 function actsAsPi(name: string, cwd: string, given: Given, seen: Seen): ToolOfPi {
@@ -97,14 +99,20 @@ function actsAsPi(name: string, cwd: string, given: Given, seen: Seen): ToolOfPi
 
 function fakeEngine() {
 	const tools: ToolOfPi[] = [];
-	const startHandlers: (() => void)[] = [];
+	const handlers: { [K in EventOfTheSandbox]: Events[K][] } = {
+		session_start: [],
+		before_agent_start: [],
+		session_shutdown: [],
+	};
 	const state: { active?: string[] } = {};
 	const pi = {
 		registerTool: (tool: ToolOfPi) => tools.push(tool),
 		setActiveTools: (names: string[]) => {
 			state.active = names;
 		},
-		on: (_event: "session_start", handler: () => void) => startHandlers.push(handler),
+		on: <K extends EventOfTheSandbox>(event: K, handler: Events[K]) => {
+			handlers[event].push(handler);
+		},
 	};
 	const given: Given = {};
 	const madeIn: Record<string, string> = {};
@@ -131,8 +139,64 @@ function fakeEngine() {
 			return made("edit", cwd);
 		},
 	};
-	return { pi, tools, startHandlers, state, given, factories, madeIn, seen: seen.folders, contexts: seen.contexts };
+	return {
+		pi,
+		tools,
+		startHandlers: handlers.session_start,
+		advice: handlers.before_agent_start,
+		state,
+		given,
+		factories,
+		madeIn,
+		seen: seen.folders,
+		contexts: seen.contexts,
+	};
 }
+
+test("only unattended Mac runs with approval activate Meshy, without the key in the shell or record", async () => {
+	const home = realpathSync(tempFolderOfATest("limen-meshy-wire-"));
+	const { data } = limenFoldersOf({ home, environment: {} });
+	const folder = join(data, "meshy");
+	const key = "synthetic-meshy-key";
+	mkdirSync(folder, { recursive: true, mode: 0o700 });
+	writeFileSync(join(folder, "key"), key, { mode: 0o600 });
+	const start = async (platform: string, attended: boolean) => {
+		const sandbox = sandboxChoiceOf({}, { platform, home });
+		const run = aRun(sandbox);
+		const engine = fakeEngine();
+		await wireSandbox(
+			engine.pi,
+			{ ...run.options, attended },
+			{
+				load: async () => engine.factories,
+				host: {},
+				ownerHome: home,
+				hasProgram,
+				linux: () => ({ folders: ["/usr"], links: [], files: [] }),
+			},
+		);
+		for (const start of engine.startHandlers) {
+			start();
+		}
+		const spawn = engine.given.shell?.spawnHook({ command: "env", cwd: run.code, env: {} });
+		assert.ok(spawn);
+		const record = readdirSync(run.record).map((name) => readFileSync(join(run.record, name), "utf8"));
+		assert.ok(!JSON.stringify([engine.tools, spawn, record]).includes(key));
+		assert.ok(engine.given.read);
+		await assert.rejects(engine.given.read.readFile(join(folder, "key")), /outside/);
+		return engine.state.active;
+	};
+	assert.deepEqual(await start("darwin", false), TOOLS_OF_A_RUN_IN_THE_SANDBOX);
+	writeFileSync(join(folder, "approval"), "all-sandboxed-repositories\n", { mode: 0o600 });
+	assert.deepEqual(await start("darwin", true), TOOLS_OF_A_RUN_IN_THE_SANDBOX);
+	assert.deepEqual(await start("linux", false), TOOLS_OF_A_RUN_IN_THE_SANDBOX);
+	assert.deepEqual(await start("darwin", false), [
+		...TOOLS_OF_A_RUN_IN_THE_SANDBOX,
+		"meshy_generate",
+		"meshy_status",
+		"meshy_download",
+	]);
+});
 
 const GRANT = {
 	repository: "north/app",
@@ -151,7 +215,7 @@ function chatMachine(platform: string) {
 	const start = async (repo?: string, role: RunOptions["role"] = "builder", readOnlyFolders: string[] = []) => {
 		const run = aRun(undefined);
 		const choice = sandboxChoiceOf({ readOnlyFolders }, machine);
-		writeSandboxSettings(openRunRecord(run.record), choice, repo);
+		writeSandboxSettings(openRunRecord(run.record), choice, repo, repo);
 		const sandbox = readSandboxSettings(run.record, platform);
 		const engine = fakeEngine();
 		const world = {
@@ -189,19 +253,40 @@ function chatMachine(platform: string) {
 		}
 		const active = engine.state.active;
 		assert.ok(active);
+		const [advise] = engine.advice;
+		assert.equal(engine.advice.length, active.includes("local_scout") ? 1 : 0);
+		assert.match(advise?.()?.message.content ?? "`local_scout`", /`local_scout`/);
+		assert.equal(advise?.(), undefined);
 		assert.deepEqual(
 			new Set(engine.tools.map((tool) => tool.name)),
 			new Set(active.filter((name) => name !== "finish" && name !== "complain")),
 		);
 		return active;
 	};
-	return { file, start };
+	return { file, scoutFile: localScoutFileIn(config), start };
+}
+
+for (const platform of ["darwin", "linux"]) {
+	test(`${platform}: local_scout reaches only a named repository and role, and never through a readable key`, async () => {
+		const { scoutFile, start } = chatMachine(platform);
+		const ordinary = ["read", "bash", "job", "edit", "write", "finish", "complain"];
+		const { repository, ...server } = GRANT;
+		const allow = (roles: string[]) =>
+			writeFileSync(scoutFile, JSON.stringify({ ...server, repositories: [repository], roles }), { mode: 0o600 });
+		allow(["reviewer"]);
+		assert.deepEqual(await start(repository, "reviewer"), [...ordinary, "local_scout"]);
+		assert.deepEqual(await start(repository), ordinary);
+		assert.deepEqual(await start("south/app", "reviewer"), ordinary);
+		allow(["builder"]);
+		assert.deepEqual(await start(repository), [...ordinary, "local_scout"]);
+		await assert.rejects(start("south/app", "builder", [scoutFile]), /local scout grant overlaps/);
+	});
 }
 
 for (const platform of ["darwin", "linux"]) {
 	test(`${platform}: only an approved builder gets ask_local, never its shell, a sibling or a reviewer`, async () => {
 		const { file, start } = chatMachine(platform);
-		const ordinary = ["read", "bash", "edit", "write", "finish", "complain"];
+		const ordinary = ["read", "bash", "job", "edit", "write", "finish", "complain"];
 		assert.deepEqual(await start(GRANT.repository), ordinary);
 		writeFileSync(file, JSON.stringify(GRANT), { mode: 0o600 });
 		assert.deepEqual(await start(GRANT.repository), [...ordinary, "ask_local"]);
@@ -483,7 +568,7 @@ test("with sandbox-exec the extension writes the profile to the record, replaces
 	await wireSandbox(engine.pi, run.options, world);
 	assert.deepEqual(
 		engine.tools.map((tool) => tool.name),
-		["bash", "read", "write", "edit"],
+		["bash", "read", "write", "edit", "job"],
 	);
 	assert.match(readFileSync(join(run.record, "sandbox.sb"), "utf8"), /^\(version 1\)\n\(allow default\)\n/);
 	assert.equal(engine.state.active, undefined);
@@ -607,7 +692,7 @@ test("with bwrap the extension writes its arguments to the record, and the shell
 	await wireSandbox(engine.pi, run.options, world);
 	assert.deepEqual(
 		engine.tools.map((tool) => tool.name),
-		["bash", "read", "write", "edit"],
+		["bash", "read", "write", "edit", "job"],
 	);
 	const recorded: unknown = JSON.parse(readFileSync(join(run.record, "sandbox.bwrap.json"), "utf8"));
 	assert.ok(Array.isArray(recorded) && recorded.includes("--unshare-user"));

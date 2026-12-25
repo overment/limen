@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const OLDEST_NODE = 20;
@@ -32,6 +32,7 @@ const AUTH_FORM = /^Bearer [A-Za-z0-9\-._~+/]+=*$/;
 const BRANCH_OF_A_RUN = new RegExp(`^${NAMES.branchPrefix}(\\d+)$`);
 const NO_QUESTION_OF_LIMEN = "The label needs-owner was added, and no comment of Limen says why.";
 const ANSWERS_TRIED_AGAIN = [408, 429];
+const ARGUMENT_THAT_NAMES_THE_AUTHOR = "author";
 
 const say = (world, line) => world.log(`limen-wake: ${line}`);
 
@@ -51,24 +52,37 @@ function problemOfTheAddress(value) {
 	return value.includes("#") ? "holds a fragment" : undefined;
 }
 
+function botOf(env) {
+	const url = env.LIMEN_WAKE_AUTHOR_URL ?? "";
+	const auth = env.LIMEN_WAKE_AUTHOR_AUTH ?? "";
+	if (url || auth) {
+		return { url, auth, suffix: `_${env.LIMEN_WAKE_AUTHOR}`, whose: "the bot of the author of the issue" };
+	}
+	return {
+		url: env.LIMEN_WAKE_URL ?? "",
+		auth: env.LIMEN_WAKE_AUTH ?? "",
+		suffix: "",
+		whose: "the default bot",
+	};
+}
+
 export function targetOf(env) {
-	const url = env.LIMEN_WAKE_URL ?? "";
-	const auth = env.LIMEN_WAKE_AUTH ?? "";
+	const { url, auth, suffix, whose } = botOf(env);
 	if (!url && !auth) {
 		return { kind: "not-configured" };
 	}
 	const problem = url ? problemOfTheAddress(url) : "is not set";
 	if (problem) {
-		return { kind: "wrong", problem: `the secret LIMEN_WAKE_URL ${problem}` };
+		return { kind: "wrong", problem: `the secret LIMEN_WAKE_URL${suffix} ${problem}` };
 	}
 	if (!AUTH_FORM.test(auth)) {
 		const form = "`Bearer ` and a token of A-Z a-z 0-9 - . _ ~ + /, with optional = at its end";
-		return { kind: "wrong", problem: `the secret LIMEN_WAKE_AUTH is not ${form}` };
+		return { kind: "wrong", problem: `the secret LIMEN_WAKE_AUTH${suffix} is not ${form}` };
 	}
 	if (!/^\d+$/.test(env.GITHUB_RUN_ID ?? "")) {
 		return { kind: "wrong", problem: "GITHUB_RUN_ID is not set, so the wake would have no finishEvent" };
 	}
-	return { kind: "ready", url, auth, finishEvent: `${FINISH_EVENT_START}${env.GITHUB_RUN_ID}` };
+	return { kind: "ready", url, auth, whose, finishEvent: `${FINISH_EVENT_START}${env.GITHUB_RUN_ID}` };
 }
 
 const asksTheOwner = (body) => body.split("\n").some((line) => line.trim() === NAMES.questionLine);
@@ -132,6 +146,7 @@ const issueWake = (event, issue, reason) => ({
 	event,
 	issue: issue.number,
 	title: issue.title,
+	author: issue.user?.login ?? "",
 	reason,
 	url: issue.html_url,
 });
@@ -166,26 +181,34 @@ async function landed(github, event, repository) {
 	if (number === undefined || pull.head?.repo?.full_name !== repository) {
 		return { why: "the pull request is not from a branch of a run of this repository" };
 	}
-	const issue = await github(`issues/${number}`);
-	const wake = { ...issueWake("pull-request.landed", issue, pull.title), url: pull.html_url };
-	return { wake };
+	return { pull, issue: await github(`issues/${number}`) };
 }
 
-function wakeOf(world, event) {
+async function subjectOf(world, github, event) {
 	if (event.repository?.visibility !== "private" || event.repository.private !== true) {
-		return Promise.resolve({ why: "only a private repository may wake the owner" });
+		return { why: "only a private repository may wake a bot" };
 	}
 	const name = world.env.GITHUB_EVENT_NAME;
-	const repository = event.repository?.full_name ?? "";
-	const github = githubOf(world, repository);
 	const added = name === "issues" && event.action === "labeled" ? event.label?.name : undefined;
 	if (added === NAMES.needsOwnerLabel) {
-		return needsOwner(world, github, event.issue);
+		return { issue: event.issue };
 	}
 	if (name === "pull_request_target" && event.action === "closed") {
-		return landed(github, event, repository);
+		return landed(github, event, event.repository.full_name);
 	}
-	return Promise.resolve({ why: `the event ${name} ${event.action ?? ""} wakes nobody` });
+	return { why: `the event ${name} ${event.action ?? ""} wakes nobody` };
+}
+
+async function wakeOf(world, event) {
+	const github = githubOf(world, event.repository?.full_name ?? "");
+	const { why, issue, pull } = await subjectOf(world, github, event);
+	if (why) {
+		return { why };
+	}
+	if (pull) {
+		return { wake: { ...issueWake("pull-request.landed", issue, pull.title), url: pull.html_url } };
+	}
+	return needsOwner(world, github, issue);
 }
 
 export function bodyOf(wake, repository, finishEvent) {
@@ -198,6 +221,7 @@ export function bodyOf(wake, repository, finishEvent) {
 		jobId: `${repository}#${wake.issue}`,
 		plant: repository,
 		branch: `${NAMES.branchPrefix}${wake.issue}`,
+		author: wake.author,
 		reason: wake.reason,
 		handoff,
 		url: wake.url,
@@ -239,6 +263,7 @@ async function tryOnce(world, target, body) {
 async function send(world, target, wake, repository) {
 	const body = JSON.stringify(bodyOf(wake, repository, target.finishEvent));
 	const what = `${wake.event} for ${repository}#${wake.issue}`;
+	say(world, `${what} goes to ${target.whose}`);
 	for (let tried = 1; tried <= TRIES; tried += 1) {
 		const answer = await tryOnce(world, target, body);
 		say(world, `${what}, ${target.finishEvent}: ${answer.shown}, try ${tried} of ${TRIES}`);
@@ -255,10 +280,25 @@ async function send(world, target, wake, repository) {
 	return 1;
 }
 
+export async function nameTheAuthor(world) {
+	try {
+		const event = world.readEvent();
+		const github = githubOf(world, event.repository?.full_name ?? "");
+		const { issue } = await subjectOf(world, github, event);
+		if (issue?.user?.type === "User" && Number.isSafeInteger(issue.user.id)) {
+			world.output(`id=${issue.user.id}`);
+		}
+		return 0;
+	} catch (error) {
+		say(world, `the author of the issue is not known: ${error instanceof Error ? error.message : String(error)}`);
+		return 1;
+	}
+}
+
 export async function wake(world) {
 	const target = targetOf(world.env);
 	if (target.kind === "not-configured") {
-		say(world, "not configured: the secrets LIMEN_WAKE_URL and LIMEN_WAKE_AUTH are not set, so nothing was sent");
+		say(world, "not configured: no secrets of a bot are set for this author or for everybody, so nothing was sent");
 		return 0;
 	}
 	if (target.kind === "wrong") {
@@ -283,11 +323,13 @@ export async function wake(world) {
 
 const startedAsAProgram = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (startedAsAProgram) {
-	process.exitCode = await wake({
+	const act = process.argv[2] === ARGUMENT_THAT_NAMES_THE_AUTHOR ? nameTheAuthor : wake;
+	process.exitCode = await act({
 		env: process.env,
 		readEvent: () => JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH ?? "", "utf8")),
 		fetch: globalThis.fetch,
 		sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 		log: (line) => console.log(line),
+		output: (line) => appendFileSync(process.env.GITHUB_OUTPUT ?? "", `${line}\n`),
 	});
 }

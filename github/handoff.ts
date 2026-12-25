@@ -1,4 +1,5 @@
-import { type KnowledgeProposal, knowledgeProposal } from "../extension/knowledge-proposal.ts";
+import { isFreeText, type KnowledgeProposal, readProposal } from "../extension/knowledge-proposal.ts";
+import { issuesNamedIn } from "../extension/prerequisites.ts";
 import {
 	type Outcome,
 	type OutcomeThat,
@@ -7,6 +8,7 @@ import {
 	outcomesOf,
 	ROLES,
 	type Role,
+	whatTheOutcomeDoes,
 } from "../extension/roles.ts";
 import { type Fields, fieldsOf } from "./api-json.ts";
 import { withoutSecrets } from "./without-secrets.ts";
@@ -16,6 +18,7 @@ type Report = { readonly summary: string; readonly proposal?: KnowledgeProposal 
 export type BuilderHandoff = Report & {
 	readonly role: "builder";
 	readonly outcome: Outcome<"builder">;
+	readonly prerequisites?: readonly number[];
 };
 export type ReviewerHandoff = Report & {
 	readonly role: "reviewer";
@@ -36,12 +39,30 @@ function outcomeIn<R extends Role>(role: R, fields: Fields): Outcome<R> {
 	return named;
 }
 
-export function publicProposal(value: unknown, secrets: readonly string[] = []) {
-	const data = knowledgeProposal(value);
-	return data && Object.values(data).every((text) => withoutSecrets(text, secrets) === text) ? data : undefined;
+export function publicProposal(value: unknown, secrets: readonly string[] = []): KnowledgeProposal | undefined {
+	const { proposal } = readProposal(value);
+	if (isFreeText(proposal)) {
+		return { freeText: withoutSecrets(proposal.freeText, secrets) };
+	}
+	const holdsNoSecret = Object.values(proposal ?? {}).every((text) => withoutSecrets(text, secrets) === text);
+	return holdsNoSecret ? proposal : undefined;
 }
 
-export function readHandoff(resultJson: string, secretsOfThisMachine: readonly string[] = []): Handoff {
+function builderHandoffIn(fields: Fields, report: Report, ownIssue: number | undefined): BuilderHandoff {
+	const outcome = outcomeIn("builder", fields);
+	const canWait = whatTheOutcomeDoes("builder", outcome).canWaitForIssues === true;
+	const others = (issuesNamedIn(fields.prerequisites) ?? []).filter((issue) => issue !== ownIssue);
+	return { role: "builder", outcome, ...report, ...(canWait && others.length > 0 ? { prerequisites: others } : {}) };
+}
+
+export const waitsForOtherIssues = (handoff: Handoff): readonly number[] =>
+	handoff.role === "builder" ? (handoff.prerequisites ?? []) : [];
+
+export function readHandoff(
+	resultJson: string,
+	secretsOfThisMachine: readonly string[] = [],
+	ownIssue?: number,
+): Handoff {
 	const fields = fieldsOf(JSON.parse(resultJson), "The result of the run");
 	const role = ROLES.find((candidate) => candidate === fields.role);
 	if (!role) {
@@ -52,6 +73,6 @@ export function readHandoff(resultJson: string, secretsOfThisMachine: readonly s
 	const proposal = publicProposal(fields.proposal, secretsOfThisMachine);
 	const report = proposal ? { summary, proposal } : { summary };
 	return role === "builder"
-		? { role, outcome: outcomeIn(role, fields), ...report }
+		? builderHandoffIn(fields, report, ownIssue)
 		: { role, verdict: outcomeIn(role, fields), ...report };
 }

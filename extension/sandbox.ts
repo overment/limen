@@ -3,12 +3,18 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { editOperations, readOperations, withResources, writeOperations } from "./guarded-files.ts";
+import { jobTool } from "./job-tool.ts";
+import { openJobs, supervised } from "./jobs.ts";
 import { knowledgeOf } from "./knowledge.ts";
 import { knowledgeTools } from "./knowledge-tools.ts";
 import { localChatTool } from "./local-chat.ts";
 import { localChatFor } from "./local-chat-grant.ts";
+import { localScoutTool, scoutAdviceOnce } from "./local-scout.ts";
+import { localScoutFor } from "./local-scout-grant.ts";
+import { meshyTools } from "./meshy.ts";
 import type { RunOptions } from "./options.ts";
 import { guardOf } from "./path-guard.ts";
+import type { Events } from "./pi-api.ts";
 import {
 	imageTypeOfAFileIn,
 	loadPiToolFactories,
@@ -40,13 +46,15 @@ import {
 	NO_SANDBOX,
 	type SandboxOfACommand,
 } from "./sandbox-settings.ts";
+import { NO_SHELL_TIMEOUTS, type ShellLimits, withShellLimits } from "./shell-limits.ts";
 import { inTheCheckout, registerToolsOfTheEngineInTheCheckout } from "./tools-in-the-checkout.ts";
+import { webResearchTools } from "./web-research.ts";
 import { WORK_INDEX } from "./work-index.ts";
 
 type PiOfTheSandbox = {
 	registerTool(tool: ToolOfPi): void;
 	setActiveTools?(names: string[]): void;
-	on(event: "session_start", handler: () => void): void;
+	on<K extends "session_start" | "before_agent_start" | "session_shutdown">(event: K, handler: Events[K]): void;
 };
 type SandboxWorld = {
 	readonly load: () => Promise<PiToolFactories>;
@@ -62,9 +70,10 @@ type Wiring = {
 	readonly environment: Readonly<Record<string, string>>;
 	readonly inTheSandbox: CommandInTheSandbox;
 	readonly snapshots: Snapshots | undefined;
+	readonly shellLimits: ShellLimits;
 };
 
-export const TOOLS_OF_A_RUN_IN_THE_SANDBOX = ["read", "bash", "edit", "write", "finish", "complain"];
+export const TOOLS_OF_A_RUN_IN_THE_SANDBOX = ["read", "bash", "job", "edit", "write", "finish", "complain"];
 const THE_REAL_WORLD: SandboxWorld = {
 	load: loadPiToolFactories,
 	host: process.env,
@@ -185,7 +194,8 @@ export function spawnHookOf(inTheSandbox: CommandInTheSandbox, environment: Read
 	});
 }
 
-function registerGuardedTools(pi: PiOfTheSandbox, { factories, plan, environment, inTheSandbox, snapshots }: Wiring) {
+function registerGuardedTools(pi: PiOfTheSandbox, wiring: Wiring) {
+	const { factories, plan, environment, inTheSandbox, snapshots, shellLimits } = wiring;
 	const cwd = plan.code;
 	const readable = guardOf([plan.code, plan.fixedPrompt], "the read tool");
 	const writable = guardOf([plan.code], "the write and edit tools", [join(plan.code, ".git")]);
@@ -195,8 +205,9 @@ function registerGuardedTools(pi: PiOfTheSandbox, { factories, plan, environment
 	const operations = withResources(files, dirname(record) === dirname(work) ? record : undefined, snapshots);
 	const read = factories.createReadToolDefinition(cwd, { operations });
 	const index = `Optional: read ${WORK_INDEX} for observed work in this repository if another change could matter.`;
+	const bash = factories.createBashToolDefinition(cwd, { exposeSessionEnvironment: false, spawnHook });
 	const tools = [
-		factories.createBashToolDefinition(cwd, { exposeSessionEnvironment: false, spawnHook }),
+		withShellLimits(bash, shellLimits),
 		{ ...read, description: `${read.description ?? ""} ${index}` },
 		factories.createWriteToolDefinition(cwd, { operations: writeOperations(writable) }),
 		factories.createEditToolDefinition(cwd, { operations: editOperations(writable) }),
@@ -204,6 +215,46 @@ function registerGuardedTools(pi: PiOfTheSandbox, { factories, plan, environment
 	for (const tool of tools) {
 		pi.registerTool(inTheCheckout(tool, cwd));
 	}
+	const shellFormOf = (command: string, log: string) => inTheSandbox(supervised(command, log, process.pid));
+	const jobs = openJobs({ shellFormOf, cwd, environment, logs: plan.temp });
+	pi.registerTool(jobTool(jobs, shellLimits.mostTimeoutSeconds));
+	pi.on("session_shutdown", jobs.askAllToEnd);
+}
+
+async function registerLocalTools(
+	pi: PiOfTheSandbox,
+	options: RunOptions,
+	hidden: readonly string[],
+	code: string,
+	record: ReturnType<typeof openRunRecord>,
+): Promise<string[]> {
+	const added: string[] = [];
+	if (options.attended) {
+		return added;
+	}
+	if (options.role === "builder" && options.sandbox?.builderRepository) {
+		const chat = await localChatFor(hidden, options.sandbox.builderRepository);
+		if (chat) {
+			const tool = localChatTool(chat);
+			pi.registerTool(tool);
+			added.push(tool.name);
+		} else {
+			record.log("Local chat disabled: no valid grant for this repository.");
+		}
+	}
+	if (options.sandbox?.scoutRepository) {
+		const scoutGrant = await localScoutFor(hidden, options.sandbox.scoutRepository, options.role);
+		if (scoutGrant) {
+			const scoutGuard = guardOf([code], "the local_scout tool");
+			const tool = localScoutTool(scoutGrant, { code, guard: scoutGuard, files: readOperations(scoutGuard), record });
+			pi.registerTool(tool);
+			added.push(tool.name);
+			pi.on("before_agent_start", scoutAdviceOnce());
+		} else {
+			record.log("Local scout disabled: no valid grant for this repository and role.");
+		}
+	}
+	return added;
 }
 
 export async function wireSandbox(
@@ -215,7 +266,8 @@ export async function wireSandbox(
 		if (options.sandbox?.references || options.sandbox?.knowledge) {
 			throw new Error("References need a sandbox.");
 		}
-		registerToolsOfTheEngineInTheCheckout(pi, await world.load(), options.workingFolder);
+		const factories = await world.load();
+		registerToolsOfTheEngineInTheCheckout(pi, factories, options.workingFolder, options.shellTimeouts);
 		return;
 	}
 	const { name, hidden, references, knowledge } = options.sandbox;
@@ -242,24 +294,16 @@ export async function wireSandbox(
 	});
 	const environment = commandEnvironment(plan, world.host, name, options.sandbox.commandVariables);
 	const inTheSandbox = commandFormOf(name, plan, record, world.linux ?? linuxSystemOf, environment);
-	registerGuardedTools(pi, { factories, plan, environment, inTheSandbox, snapshots });
+	const shellLimits = { sandbox: name, ...(options.shellTimeouts ?? NO_SHELL_TIMEOUTS) };
+	registerGuardedTools(pi, { factories, plan, environment, inTheSandbox, snapshots, shellLimits });
 	const active = [...TOOLS_OF_A_RUN_IN_THE_SANDBOX];
-	if (library) {
-		for (const tool of knowledgeTools(library.libraries)) {
-			pi.registerTool(tool);
-			active.push(tool.name);
-		}
+	const research = webResearchTools(options);
+	const meshy = await meshyTools(options, plan.code);
+	for (const tool of [...research, ...meshy, ...(library ? knowledgeTools(library.libraries) : [])]) {
+		pi.registerTool(tool);
+		active.push(tool.name);
 	}
-	if (options.role === "builder" && !options.attended && options.sandbox.builderRepository) {
-		const chat = await localChatFor(hidden, options.sandbox.builderRepository);
-		if (chat) {
-			const tool = localChatTool(chat);
-			pi.registerTool(tool);
-			active.push(tool.name);
-		} else {
-			record.log("Local chat disabled: no valid grant for this repository.");
-		}
-	}
+	active.push(...(await registerLocalTools(pi, options, hidden, plan.code, record)));
 	pi.on("session_start", () => pi.setActiveTools?.([...active]));
 	const writable = [...plan.folders.writable, ...plan.folders.shared, ...plan.folders.writableOfTheMachine];
 	record.log(`sandbox ${name}: commands write only in ${writable.join(", ")}`);

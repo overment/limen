@@ -19,7 +19,7 @@ import { ALPHA, FAKE_MODEL, watchWorld } from "./watch-world.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const A_PROCESS_THAT_DOES_NOT_EXIST = 2_147_483_646;
-const KNOWN = "repositories, pushOnEvents, taskOwnerIds, machine, places, limits, engine";
+const KNOWN = "repositories, pushOnEvents, taskOwnerIds, targetBranches, machine, places, limits, engine";
 const A_DAY_MS = 86_400_000;
 
 test("a wrong configuration file names its field, and limen watch exits with 4 before any call to GitHub", async () => {
@@ -129,7 +129,7 @@ test("the configuration names the path of the bridge and the providers that need
 
 test("the read refuses a bridge path that is not absolute, and a wrong list of providers, and names the field", () => {
 	const notAbsolute = 'the field "engine.bridge" must be an absolute path, which starts with "/"';
-	const known = "provider, model, thinking, bridge, bridgeProviders";
+	const known = "provider, model, thinking, bridge, bridgeProviders, extensions";
 	const cases: [object, string][] = [
 		[{ bridge: "node_modules/pi-claude-bridge" }, notAbsolute],
 		[{ bridge: "~/.pi/agent/npm/node_modules/pi-claude-bridge" }, notAbsolute],
@@ -143,6 +143,78 @@ test("the read refuses a bridge path that is not absolute, and a wrong list of p
 		const { file, config } = readWithTheEngine(engine);
 		assert.ok(typeof config === "string" && config.startsWith(`${file}: ${said}`), String(config));
 	}
+});
+
+const DEEP = { provider: "one", model: "large-model", thinking: "high" };
+
+function readWithTheProfiles(engines: unknown, more: object = {}) {
+	const file = join(tempFolderOfATest("limen-config-"), "config.json");
+	writeFileSync(file, JSON.stringify({ repositories: [ALPHA], engines, ...more }));
+	return { file, config: readMachineConfig({ path: file }) };
+}
+
+test("the configuration names engine profiles beside the default engine, each with its own bridge and extensions", () => {
+	const machine = { hostName: "studio.local", platform: "darwin" };
+	const extensions = ["/opt/a folder/package-one", "/opt/package-two"];
+	const quick = { provider: "two", model: "m", thinking: "off", bridge: "/opt/bridge", bridgeProviders: ["two"] };
+	const { config } = readWithTheProfiles({ deep: { ...DEEP, extensions }, quick }, { engine: { model: "default" } });
+	assert.ok(typeof config !== "string", String(config));
+	const settings = settingsOf(config, { machine: undefined, places: undefined }, machine);
+	assert.deepEqual(settings.engines, [
+		{ name: "deep", model: DEEP, bridge: BRIDGE_WHEN_NO_FIELD_NAMES_IT, extensions },
+		{
+			name: "quick",
+			model: { provider: "two", model: "m", thinking: "off" },
+			bridge: { named: "/opt/bridge", providers: ["two"] },
+		},
+	]);
+	assert.deepEqual(settings.machine.engines, ["deep", "quick"]);
+	assert.deepEqual(settings.model, { ...ENGINE_DEFAULTS, model: "default" });
+	assert.equal(settings.extensions, undefined);
+	const standard = readWithTheEngine({ extensions }).config;
+	assert.ok(typeof standard !== "string", String(standard));
+	assert.deepEqual(settingsOf(standard, { machine: undefined, places: undefined }, machine).extensions, extensions);
+});
+
+test("the read refuses a profile with a wrong name, a missing or unknown field or a wrong list of extensions, and names the field", () => {
+	const word = "must be text of the form ^\\S+$";
+	const form = "and a name has the form ^[A-Za-z0-9_.-]+$";
+	const cases: [unknown, string][] = [
+		[[DEEP], 'the field "engines" must be an object'],
+		[{ "two words": DEEP }, `the field "engines" names "two words", ${form}`],
+		[{ "": DEEP }, `the field "engines" names "", ${form}`],
+		[{ deep: DEEP, Deep: DEEP }, 'the field "engines" names Deep two times, and the case of a letter does not count'],
+		[{ deep: "large-model" }, 'the field "engines.deep" must be an object'],
+		[{ deep: { ...DEEP, provider: undefined } }, `the field "engines.deep.provider" ${word}`],
+		[{ deep: { ...DEEP, model: "two words" } }, `the field "engines.deep.model" ${word}`],
+		[{ deep: { ...DEEP, thinking: undefined } }, `the field "engines.deep.thinking" ${word}`],
+		[{ deep: { ...DEEP, effort: "high" } }, 'the field "engines.deep.effort" is not known; the known fields are'],
+		[{ deep: { ...DEEP, bridge: "bridge" } }, 'the field "engines.deep.bridge" must be an absolute path'],
+		[{ deep: { ...DEEP, extensions: "/opt/one" } }, 'the field "engines.deep.extensions" must be a list'],
+		[
+			{ deep: { ...DEEP, extensions: ["one"] } },
+			'the field "engines.deep.extensions[0]" must be text of the form ^\\/',
+		],
+	];
+	for (const [engines, said] of cases) {
+		const { file, config } = readWithTheProfiles(engines);
+		assert.ok(typeof config === "string" && config.startsWith(`${file}: ${said}`), String(config));
+	}
+	const twice = join(tempFolderOfATest("limen-config-"), "config.json");
+	const deep = JSON.stringify(DEEP);
+	writeFileSync(twice, `{"repositories":["${ALPHA}"],"engines":{"deep":${deep},"deep":${deep}}}`);
+	assert.match(String(readMachineConfig({ path: twice })), /engines must have no duplicate JSON keys/);
+});
+
+test("the read refuses an extension of an engine in a folder that a command of a run writes, because the engine runs it outside the sandbox", () => {
+	const more = { writableFolders: ["/opt/lab"] };
+	const inside = 'names /opt/lab/package, which is inside /opt/lab, a folder of the field "writableFolders"';
+	const profile = readWithTheProfiles({ deep: { ...DEEP, extensions: ["/opt/lab/package"] } }, more);
+	assert.ok(String(profile.config).includes(`the field "engines.deep.extensions" ${inside}`), String(profile.config));
+	const standard = readWithTheProfiles({}, { ...more, engine: { extensions: ["/opt/lab/package"] } });
+	assert.ok(String(standard.config).includes(`the field "engine.extensions" ${inside}`), String(standard.config));
+	const outside = readWithTheProfiles({ deep: { ...DEEP, extensions: ["/opt/package"] } }, more);
+	assert.ok(typeof outside.config !== "string", String(outside.config));
 });
 
 test("the configuration sets the machine, its places, the limits and the model; a flag of the machine wins over it; a value that it does not name keeps its constant", () => {
@@ -193,25 +265,6 @@ test("the configuration sets the machine, its places, the limits and the model; 
 		pushOnEvents: [],
 	});
 	assert.equal(sandbox.name, "sandbox-exec");
-});
-
-test("a limit of a tree is no field of the configuration: each of the four names is refused with the list of the known fields", () => {
-	const file = join(tempFolderOfATest("limen-config-"), "config.json");
-	for (const name of ["mostRunsInOneTree", "mostOpenChildren", "mostChildrenOfOneGoal", "mostDepth"]) {
-		assert.ok(!(name in PROPOSED_LIMITS), name);
-		writeFileSync(file, JSON.stringify({ repositories: [ALPHA], limits: { [name]: 2 } }));
-		const refused = readMachineConfig({ path: file });
-		assert.ok(typeof refused === "string" && refused.includes(`"limits.${name}" is not known`), String(refused));
-	}
-});
-
-test("the limits of the account of an engine and of a row of deaths are no fields of the configuration, and neither are the steps of the two backoffs: each name is refused with the list of the known fields", () => {
-	const file = join(tempFolderOfATest("limen-config-"), "config.json");
-	for (const name of ["accountWaitMs", "mostDeathsInARow", "retryBackoffMs", "outageBackoffMs"]) {
-		writeFileSync(file, JSON.stringify({ repositories: [ALPHA], limits: { [name]: 2 } }));
-		const refused = readMachineConfig({ path: file });
-		assert.ok(typeof refused === "string" && refused.includes(`"limits.${name}" is not known`), String(refused));
-	}
 });
 
 test("the time of a run has one home: stallMs 15 minutes and mostRunMs 60 minutes, and the configuration changes each", () => {

@@ -31,6 +31,7 @@ import {
 import { timeWithZone } from "./clock.ts";
 import { messageOf } from "./error-facts.ts";
 import type { Exec } from "./exec.ts";
+import { type FailedChecksAtTheStart, linesOfTheFailedChecks } from "./failed-checks-brief.ts";
 import { previousHandoffBlock } from "./previous-handoff.ts";
 import { pullComments, pullReviews } from "./pull-inputs.ts";
 import { reviewMode } from "./review-mode.ts";
@@ -49,6 +50,7 @@ type FirstMessageFacts = Omit<Workspace, "head"> & {
 	readonly issue: IssueText;
 	readonly comments: readonly InputText[];
 	readonly attemptHistory?: readonly string[];
+	readonly prerequisites?: readonly string[];
 	readonly nearbyWork?: readonly string[];
 	readonly blockAfterTheTask?: readonly string[];
 };
@@ -78,6 +80,7 @@ function environmentBlock(facts: FirstMessageFacts): string[] {
 			? "- Code pushes nothing of this run, and writes your review to GitHub after you call finish. Do not push, and do not write to GitHub."
 			: "- Code pushes your commits and writes to GitHub after you call finish. Do not push, and do not write to GitHub.",
 		...(facts.attemptHistory ? ["", ...facts.attemptHistory] : []),
+		...(facts.prerequisites?.length ? ["", ...facts.prerequisites] : []),
 		...(facts.nearbyWork ? ["", ...facts.nearbyWork] : []),
 	];
 }
@@ -323,35 +326,24 @@ export function reviewBlock(host: Host, read: IssueRead, attempt: number, pullRe
 	];
 }
 
-const NAME_OF_A_CHECK_THAT_HAS_NONE = "a check with no name";
-
 function lineOfTheMergeState(host: Host, pullRequest: number): string {
 	try {
-		const now = readPullRequest(host.gh, host.repository, pullRequest);
+		const now = readPullRequest(host.gh, host.repository, pullRequest, host.targetBranch);
 		return `- What GitHub reports now, in its own words: mergeable_state "${now.mergeState}", on the head commit ${now.head}.`;
 	} catch (error) {
 		return `- What GitHub reports now is unknown: code could not read the pull request (${messageOf(error)}).`;
 	}
 }
 
-function lineOfTheFailedChecks(host: Host, head: string): string {
-	try {
-		const failed = checksOn(host.gh, host.repository, head)
-			.filter((check) => check.verdict === "failed")
-			.map((check) => {
-				const how = [check.conclusion, check.link].filter((part) => part).join(", ");
-				return `${check.name || NAME_OF_A_CHECK_THAT_HAS_NONE} (${how})`;
-			});
-		return failed.length > 0
-			? `- The checks that failed on the commit ${head}: ${failed.join("; ")}.`
-			: `- No check of the commit ${head} reads as failed now.`;
-	} catch (error) {
-		return `- Which checks of the commit ${head} failed is unknown: code could not read them (${messageOf(error)}).`;
-	}
-}
+const WHAT_NO_NEW_COMMIT_MEANS =
+	"- When this run ends with no new commit and the same checks still fail, code asks the owner and starts no second builder run for that commit. Say in your summary what you found.";
 
-export function blockersBlock(host: Host, fix: FixOfAPullRequest, workspace: Workspace): string[] {
-	const { branch, defaultBranch, head } = workspace;
+export function blockersBlock(
+	host: Host,
+	fix: FixOfAPullRequest,
+	{ branch, defaultBranch }: Workspace,
+	failed: FailedChecksAtTheStart,
+): string[] {
 	return [
 		"# Blockers",
 		"",
@@ -360,9 +352,10 @@ export function blockersBlock(host: Host, fix: FixOfAPullRequest, workspace: Wor
 		`- Code started this run because the pull request #${fix.pullRequest} of this issue cannot go on as it is. No new input of a person started it.`,
 		`- What the loop read before the start: the pull request has ${WHAT_A_BLOCKER_IS[fix.blocker]}.`,
 		lineOfTheMergeState(host, fix.pullRequest),
-		lineOfTheFailedChecks(host, head),
+		...linesOfTheFailedChecks(failed),
 		`- A review that asks for changes is in the Task block above, with its text, when no run handled it yet.`,
 		`- The brief: make the pull request mergeable. Merge ${defaultBranch} into ${branch} when it has a conflict or is behind, fix each check that failed, run the checks of the repository, and finish with the outcome ready. Change nothing else. When nothing is left to fix, finish with the outcome ready and no new commit.`,
 		`- After this run code reads the pull request again. A new head gets its checks and its review as each head does. The newest request of a person pays for at most ${host.limits.mostRunsForOneIssue} runs, and then code asks the owner.`,
+		...(fix.blocker === "checks-failed" ? [WHAT_NO_NEW_COMMIT_MEANS] : []),
 	];
 }

@@ -166,7 +166,8 @@ test("every role has a role prompt and the fields of finish, and no prompt lacks
 	for (const role of ROLES) {
 		assert.ok(existsSync(join(root, "prompts", "roles", `${role}.md`)), `prompts/roles/${role}.md`);
 		const { properties, required } = finishParameters(role);
-		assert.deepEqual(Object.keys(properties), [...required, "proposal"], `${role}: only proposal is optional`);
+		const optional = role === "builder" ? ["prerequisites", "proposal"] : ["proposal"];
+		assert.deepEqual(Object.keys(properties), [...required, ...optional], role);
 		assert.deepEqual(required.slice(0, 1).concat(required.slice(-1)), ["outcome", "summary"], role);
 	}
 	assert.deepEqual(readdirSync(join(root, "prompts", "roles")).sort(), ROLES.map((role) => `${role}.md`).sort());
@@ -180,6 +181,7 @@ test("the roles are a builder and a reviewer, only a reviewer gives a verdict, a
 	assert.deepEqual(givesAVerdict, ["reviewer"]);
 	assert.deepEqual(readdirSync(join(root, "prompts")).sort(), [
 		"contract.md",
+		"local-scout.md",
 		"project.md",
 		"reconsider.md",
 		"reflection.md",
@@ -195,23 +197,6 @@ test("the roles are a builder and a reviewer, only a reviewer gives a verdict, a
 	assert.match(read("prompts", "contract.md"), /The summary of finish is plain Markdown\./);
 	assert.match(read("prompts", "roles", "builder.md"), /\bsummary\b/);
 	assert.match(read("prompts", "roles", "reviewer.md"), /\bverdict\b/);
-});
-
-test("both roles get the same plain writing and GitHub link rules for comments and reviews", () => {
-	const contract = read("prompts", "contract.md").trim();
-	assert.match(contract, /all GitHub text.*comments.*reviews.*lead with the decision, status, or question/i);
-	assert.match(contract, /short, plain sentences.*no jargon.*metadata walls/i);
-	assert.match(contract, /link every file path, line reference, commit and branch.*full SHA/i);
-	assert.match(contract, /link every PR and issue/i);
-	for (const role of ROLES) {
-		assert.ok(fixedPromptOf(role).startsWith(contract));
-		assert.doesNotMatch(read("prompts", "roles", `${role}.md`), /link every file path/i);
-	}
-});
-
-test("both roles may repair private setup without changing the source under review", () => {
-	assert.match(read("prompts", "contract.md"), /Repair setup only inside the checkout/);
-	assert.match(read("prompts", "roles", "reviewer.md"), /Disposable setup is fine\. Never edit reviewed source/);
 });
 
 test("the contract and one role prompt take at most 3 KB of the 15 KB fixed prompt", () => {
@@ -241,7 +226,7 @@ test("no prompt holds the word pi or a .pi path, because the Claude bridge rewri
 			entry.isDirectory() ? promptFiles(join(folder, entry.name)) : [join(folder, entry.name)],
 		);
 	const files = promptFiles("prompts");
-	const rolesAndSharedPrompts = ROLES.length + 4;
+	const rolesAndSharedPrompts = ROLES.length + 5;
 	assert.equal(files.length, rolesAndSharedPrompts, `prompts/ has ${files.length} files`);
 	for (const path of files) {
 		const text = read(path);

@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync, realpathSync, renameSync } from "node:fs";
+import { existsSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { PUBLICATION_RECEIPT } from "../extension/record.ts";
 import { lockReference } from "../github/claim.ts";
 import { readComments } from "../github/comments.ts";
 import { readIssue } from "../github/read.ts";
@@ -11,7 +10,6 @@ import { withTokens } from "../host/github-token.ts";
 import { localRunsHere } from "../host/machine.ts";
 import { previousHandoffBlock } from "../host/previous-handoff.ts";
 import { readLocalRun } from "../host/run-folder.ts";
-import { retentionPreview } from "../machine/retention-preview.ts";
 import { REVIEWER } from "./app-command-world.ts";
 import { anotherMachine, stopTheMachineAfter, theSameMachineAgain } from "./crash-world.ts";
 import { branchHead, FAKE_TOKEN, type FakeGitHub, newPullRequestFields, runMarksOf } from "./fake-gh.ts";
@@ -33,11 +31,6 @@ function oneIssue(body: string) {
 }
 
 const RUN = "alpha-7-builder-1";
-const hasReceipt = (world: ReturnType<typeof watchWorld>) => {
-	const { record } = world.folderOf(RUN);
-	assert.ok(readLocalRun(record));
-	return existsSync(join(record, PUBLICATION_RECEIPT));
-};
 const marksOf = (github: FakeGitHub, writer?: string) =>
 	runMarksOf(github, 7, writer).map((mark) => `${mark.run} ${mark.machine} ${mark.outcome}`);
 const commentsWithTheMarkOf = (github: FakeGitHub, run: string) =>
@@ -134,14 +127,13 @@ test(
 		const { world, github } = oneIssue("Add the file hello.txt.");
 		stopTheMachineAfter(world, github, () => github.pullRequests.length === 1);
 		assert.equal(await world.watch(), 0);
-		assert.equal(hasReceipt(world), false);
+		assert.ok(existsSync(world.folderOf(RUN).work));
 		assert.equal(github.pullRequests[0]?.comments.length, 0);
 		const again = theSameMachineAgain(world, github, 2);
 		assert.equal(await again.watch(), 0);
 		assert.equal(github.pullRequests.length, 1);
 		assert.equal(github.pullRequests[0]?.comments.length, 1);
-		const report = await retentionPreview(realpathSync(world.runsRoot), world.parts.now());
-		assert.equal(report.runs[0]?.publication, "confirmed");
+		assert.equal(existsSync(world.folderOf(RUN).work), false, again.lines.join("\n"));
 	},
 );
 
@@ -151,7 +143,7 @@ for (const layout of ["scoped", "legacy"]) {
 		const folder = world.folderOf(RUN);
 		stopTheMachineAfter(world, github, () => readLocalRun(folder.record)?.branchOnRemote === true);
 		assert.equal(await world.watch(), 0);
-		assert.equal(hasReceipt(world), false);
+		assert.ok(existsSync(folder.work));
 		assert.deepEqual(commentsWithTheMarkOf(github, RUN), []);
 		if (layout === "legacy") {
 			renameSync(folder.root, join(world.runsRoot, RUN));
@@ -170,10 +162,9 @@ for (const layout of ["scoped", "legacy"]) {
 		assert.equal(await again.watch(), 0);
 		assert.deepEqual(marksOf(github), [`${RUN} studio ready`], again.lines.join("\n"));
 		assert.equal(github.pullRequests[0]?.comments.length, 1);
-		const report = await retentionPreview(realpathSync(world.runsRoot), world.parts.now());
-		assert.equal(report.candidates, 0);
-		assert.equal(report.runs.length, 1);
-		assert.equal(report.runs[0]?.publication, "confirmed");
+		const root = layout === "legacy" ? join(world.runsRoot, RUN) : folder.root;
+		assert.ok(existsSync(join(root, "record", "over")));
+		assert.equal(existsSync(join(root, "work")), false, again.lines.join("\n"));
 	});
 }
 
@@ -187,7 +178,7 @@ test(
 		assert.equal(await world.watch(), 0);
 		assert.deepEqual(commentsWithTheMarkOf(github, "alpha-7-builder-1"), [], "no mark ends the run");
 		assert.equal(lockIn(bare, 7)?.run, "alpha-7-builder-1", "the lock holds the run");
-		assert.equal(hasReceipt(world), false, "the comment on the pull request is only a partial publication");
+		assert.ok(existsSync(world.folderOf(RUN).work), "a PR comment alone cannot retire work");
 		const again = theSameMachineAgain(world, github, 2);
 		const gh = withTokens(github.exec, () => FAKE_TOKEN);
 		const host = { repository: ALPHA, markAuthor: github.writer.login };
@@ -202,7 +193,7 @@ test(
 		assert.equal(handoff(), "No unique published builder handoff could be verified.");
 		assert.equal(await again.watch(), 0);
 		assert.ok(again.lines.includes(`${ALPHA}#7: published alpha-7-builder-1: ready`), again.lines.join("\n"));
-		assert.equal(hasReceipt(world), false, "the skipped comment establishes no exact revision");
+		assert.equal(existsSync(world.folderOf(RUN).work), false, again.lines.join("\n"));
 		const recovered = handoff();
 		assert.ok(recovered.includes(`Builder end commit: ${head} (exact checkout match).`));
 		assert.match(recovered, /This does not verify the report or its checks\./);
@@ -272,7 +263,7 @@ test(
 			assert.equal(await next.watch(), 0);
 			assert.ok(next.lines.includes(RELEASED), `${whoComes}: ${next.lines.join("\n")}`);
 			assert.deepEqual(onTheIssue(github), written, "no comment is written again");
-			assert.equal(hasReceipt(world), false, "releasing a surviving lock supplies no revision");
+			assert.ok(existsSync(world.folderOf(RUN).work), "release alone cannot remove the checkout");
 			assert.equal(github.pullRequests.length, 1);
 			assert.equal(ofTheRun(github.pullRequests[0]?.comments ?? [], "alpha-7-builder-1").length, 1);
 			assert.deepEqual(marksOf(github), ["alpha-7-builder-1 studio ready"]);

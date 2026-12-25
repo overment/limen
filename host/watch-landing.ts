@@ -9,6 +9,7 @@ import {
 	type RuleRead,
 	readRepositoryRule,
 } from "../github/repository-rule.ts";
+import { checkedTarget } from "../github/target-branch.ts";
 import { isAReview } from "../loop/budget.ts";
 import { needsTheMergeState, readsItsPullRequest } from "../loop/landing.ts";
 import { fastTrackOf, whyAFastTrackHasNoEffect } from "../loop/merge-rule.ts";
@@ -56,9 +57,9 @@ function lineOfAChangedRule(repository: string, read: RuleRead, before: RuleRead
 
 const A_REPOSITORY_WHOSE_WORKFLOWS_ARE_UNKNOWN_WAITS_AS_ONE_WITH_WORKFLOWS = true;
 
-function workflowsNow(host: Host, print: Print): boolean {
+function workflowsNow(host: Host, print: Print, commit?: string): boolean {
 	try {
-		return repositoryHasWorkflows(host.gh, host.repository);
+		return repositoryHasWorkflows(host.gh, host.repository, commit);
 	} catch (error) {
 		print(
 			`${host.repository}: the folder .github/workflows is not read, so each new head of a pull request waits 60 seconds as in a repository with workflows: ${messageOf(error)}`,
@@ -72,8 +73,9 @@ function ruleNow(host: Host, memory: RuleMemory, print: Print): RuleAndWorkflows
 	if (memory.rule && now - memory.rule.at < RULE_IS_READ_AGAIN_AFTER_MS) {
 		return memory.rule.read;
 	}
-	const rule = readRepositoryRule(host.gh, host.repository);
-	const read = { ...rule, workflows: workflowsNow(host, print) };
+	const target = host.targetBranch ? checkedTarget(host.gh, host.repository, host.targetBranch) : undefined;
+	const rule = target?.rule ?? readRepositoryRule(host.gh, host.repository);
+	const read = { ...rule, workflows: workflowsNow(host, print, target?.commit) };
 	const line = lineOfAChangedRule(host.repository, read, memory.rule?.read);
 	if (line !== undefined) {
 		print(line);

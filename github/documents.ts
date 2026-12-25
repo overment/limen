@@ -1,4 +1,5 @@
 import { whatTheOutcomeDoes } from "../extension/roles.ts";
+import type { ReviewPreview } from "./cloudflare-preview.ts";
 import type { BuilderHandoff, Handoff, ReviewerHandoff } from "./handoff.ts";
 import { inertAfterALabel, inertText } from "./inert-text.ts";
 import { type Origin, originLine, originOfDocument } from "./origin.ts";
@@ -13,12 +14,14 @@ const FULL_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 const knownTarget = (repository: string, commit: string) => REPOSITORY.test(repository) && FULL_COMMIT.test(commit);
 
-function linkedName(name: string, url: string): string {
+export function inlineCode(name: string): string {
 	const ticks = name.match(/`+/g) ?? [];
 	const fence = "`".repeat(1 + Math.max(0, ...ticks.map((tick) => tick.length)));
 	const pad = ticks.length > 0 ? " " : "";
-	return `[${fence}${pad}${name}${pad}${fence}](${url})`;
+	return `${fence}${pad}${name}${pad}${fence}`;
 }
+
+const linkedName = (name: string, url: string) => `[${inlineCode(name)}](${url})`;
 
 const branchNamed = (repository: string, branch: string, commit: string) =>
 	knownTarget(repository, commit)
@@ -37,6 +40,14 @@ const issueUrlOf = (repository: string, issue: number): string | undefined =>
 	REPOSITORY.test(repository) && Number.isSafeInteger(issue) && issue > 0
 		? `https://github.com/${repository}/issues/${issue}`
 		: undefined;
+
+const AN_ISSUE_OF_A_REPOSITORY = /^([^#]*)#(\d+)$/;
+
+export function issueLinked(repository: string, name: string): string {
+	const [, named = "", number] = AN_ISSUE_OF_A_REPOSITORY.exec(name) ?? [];
+	const url = number === undefined ? undefined : issueUrlOf(named || repository, Number(number));
+	return url === undefined ? name : `[${name}](${url})`;
+}
 
 const BREAKS_A_LINK_TEXT = /[`[\]\\]/g;
 const START_OF_A_URL = /:\/\//g;
@@ -197,6 +208,20 @@ export function commentFor(
 	return withOrigin([body, ...partsThatCodeAdds], origin);
 }
 
+type Wait = { readonly repository: string; readonly base: string; readonly issues: readonly number[] };
+
+export function waitingCommentFor(
+	files: TemplateFiles,
+	handoff: BuilderHandoff,
+	origin: Origin,
+	{ repository, base, issues }: Wait,
+	partsThatCodeAdds: readonly string[],
+): string {
+	const links = issues.map((issue) => issueLinked(repository, `#${issue}`)).join(", ");
+	const facts = { "run.prerequisites": links, "run.base": base };
+	return withOrigin([handoffBody(files, "comment.builder.waits", facts, handoff), ...partsThatCodeAdds], origin);
+}
+
 export function reviewFor(files: TemplateFiles, handoff: ReviewerHandoff, origin: Origin, at: CommitTarget) {
 	const facts = { "run.outcome": handoff.verdict, ...commitFacts(at) };
 	const body = handoffBody(files, `review.${handoff.verdict}`, facts, handoff);
@@ -273,13 +298,17 @@ export function reviewEndedComment(
 	files: TemplateFiles,
 	handoff: ReviewerHandoff,
 	origin: Origin,
-	repository: string,
+	at: CommitTarget,
 	pullRequest: number,
 	partsThatCodeAdds: readonly string[],
+	preview?: ReviewPreview,
 ): string {
-	const facts = { "run.outcome": handoff.verdict, "pull-request.link": pullRequestNamed(repository, pullRequest) };
-	return withOrigin(
-		[renderDocument(files, `comment.reviewer.${handoff.verdict}`, { facts }), ...partsThatCodeAdds],
-		origin,
-	);
+	const facts = { "run.outcome": handoff.verdict, "pull-request.link": pullRequestNamed(at.repository, pullRequest) };
+	const body = renderDocument(files, `comment.reviewer.${handoff.verdict}`, { facts });
+	const link = preview
+		? renderDocument(files, "review-preview", {
+				facts: { ...commitFacts(at), "preview.url": preview.url, "preview.source": preview.source },
+			})
+		: "";
+	return withOrigin([body, link, ...partsThatCodeAdds], origin);
 }

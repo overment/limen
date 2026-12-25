@@ -5,15 +5,15 @@ import { permissionsLookedUpOnce } from "../github/comments.ts";
 import { reviewRequestAfter } from "../github/label-events.ts";
 import { REVIEW_LABEL } from "../github/names.ts";
 import { originOfDocument } from "../github/origin.ts";
-import { readPullRequest } from "../github/pull-requests.ts";
 import type { IssueRead } from "../github/read.ts";
 import { readRepositoryRule } from "../github/repository-rule.ts";
 import { reviewFactsOf } from "../github/reviews.ts";
+import { checkedTarget } from "../github/target-branch.ts";
 import { waitsForALanding } from "../loop/landing.ts";
 import type { Reconsideration } from "../loop/world.ts";
 import { issueStillMatches } from "./issue-read.ts";
 import { latestPublishedBuilderEnd, verifiedReport } from "./previous-handoff.ts";
-import { pullComments, pullReviews } from "./pull-inputs.ts";
+import { pullComments, pullReviews, readPullForIssue } from "./pull-inputs.ts";
 import type { Host, TickState } from "./tick-state.ts";
 
 function proofOf(host: Host, read: IssueRead): Reconsideration | undefined {
@@ -93,8 +93,10 @@ export function stillRequested({ host, read }: TickState, expected: Reconsiderat
 	if (!number || !issueStillMatches(host, read)) {
 		return false;
 	}
-	const pull = readPullRequest(gh, repository, number);
-	const next = readRepositoryRule(gh, repository);
+	const pull = readPullForIssue(host, read.issue.number, number);
+	const next = host.targetBranch
+		? checkedTarget(gh, repository, host.targetBranch).rule
+		: readRepositoryRule(gh, repository);
 	const known = pull.mergeState === "clean" || pull.mergeState === "blocked";
 	const eligible = pull.open && !pull.merged && pull.head === expected.head && known;
 	if (!eligible || next.problem || (!host.taskOwnerId && next.rule.review === "never")) {

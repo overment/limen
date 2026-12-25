@@ -152,6 +152,70 @@ test("an issue with the retired label role:researcher prints one line in the fir
 	assert.deepEqual(readsOfTheIssueInEachTick(world, BETA, 6), [0, 0, 0, 1, 0]);
 });
 
+test(
+	"a corrected role resumes the builder only after the owner releases the hold",
+	TEST_THAT_STARTS_PROCESSES,
+	async () => {
+		const world = watchWorld([BETA]);
+		world.writeConfig({ repositories: [BETA], engine: FAKE_MODEL, limits: TIMES_LONGER_THAN_A_TEST });
+		const beta = world.githubOf(BETA);
+		const issue = beta.addIssue({ number: 6, labels: ["run:mac", "role:researcher"] });
+		world.afterEachTick.push((tick) => {
+			if (tick.number === 1) {
+				assert.deepEqual(issue.labels, ["run:mac", "role:researcher", "needs-owner"]);
+				issue.labels[1] = "role:builder";
+			}
+			if (tick.number === 2) {
+				assert.deepEqual(localRunsHere(world.runsRoot), []);
+				issue.labels.pop();
+			}
+			if (tick.number === 3) {
+				world.controller.abort();
+			}
+		});
+		assert.equal(await world.watch(), 0);
+		assert.deepEqual(
+			localRunsHere(world.runsRoot).map((run) => run.facts.run),
+			["beta-6-builder-1"],
+		);
+		assert.equal(beta.comments.length, 1);
+	},
+);
+
+test("a failed hold retries only the label and a correction during the mention lookup cancels the question", async () => {
+	const world = watchWorld([BETA]);
+	world.writeConfig({ repositories: [BETA], engine: FAKE_MODEL });
+	const beta = world.githubOf(BETA);
+	const corrected = beta.addIssue({ number: 5, labels: ["run:mac", "role:reviewer"] });
+	const held = beta.addIssue({ number: 6, labels: ["run:mac", "role:researcher"] });
+	beta.failWhen = (argv) => {
+		if (apiPathOf(argv)?.endsWith("/octo/permission")) {
+			corrected.labels = ["run:linux", "role:builder"];
+		}
+		return argv.includes("--add-label") ? "HTTP 502 from the fake" : undefined;
+	};
+	world.afterEachTick.push((tick) => {
+		if (tick.number === 1) {
+			assert.deepEqual(
+				beta.comments.map(({ issue }) => issue),
+				[6],
+			);
+			assert.ok(!held.labels.includes("needs-owner"));
+			beta.failWhen = () => undefined;
+		}
+		if (tick.number === 2) {
+			world.controller.abort();
+		}
+	});
+	assert.equal(await world.watch(), 0);
+	assert.deepEqual(
+		beta.comments.map(({ issue }) => issue),
+		[6],
+	);
+	assert.ok(held.labels.includes("needs-owner"));
+	assert.deepEqual(corrected.labels, ["run:linux", "role:builder"]);
+});
+
 test("an issue whose read fails on the network is read again in each tick until the read works, and the failure prints one line", async () => {
 	const world = watchWorld([BETA]);
 	world.writeConfig({ repositories: [BETA], engine: FAKE_MODEL });

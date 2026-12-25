@@ -97,15 +97,6 @@ export function inFolder<T>(parent: Folder, name: string, inspect: (folder: Fold
 	return inspectEntry(path, info, constants.O_DIRECTORY, (fd) => inspect(pinned(fd, info)));
 }
 
-export function hasRegularFile(folder: Folder, name: string) {
-	try {
-		const { info } = entry(folder, name);
-		return info.isFile() && info.nlink === 1n && info.size > 0n;
-	} catch {
-		return false;
-	}
-}
-
 export function smallText(folder: Folder, name: string, limit: number) {
 	const { path, info } = entry(folder, name);
 	if (!info.isFile() || info.nlink !== 1n || info.size > limit) {

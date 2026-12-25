@@ -22,6 +22,24 @@ export type ReviewOnHead = "approved" | "changes-requested";
 export type ChecksVerdict = "failed" | "passed" | "pending";
 export type MergeState = "clean" | "unknown" | "conflict" | "checks-failed" | "behind" | "waits" | "held";
 
+export type FailedCheck = {
+	readonly key: string;
+	readonly name: string;
+	readonly conclusion: string;
+	readonly link: string;
+	readonly checkRun?: number;
+	readonly outsideTheCode: boolean;
+	readonly words: readonly string[];
+	readonly whyNoWords?: string;
+};
+export type FailedChecks = { readonly checks: readonly FailedCheck[]; readonly othersRun: boolean };
+export type QuestionAboutChecks = {
+	readonly pullRequest: number;
+	readonly head: string;
+	readonly why: "outside-the-code" | "repaired-with-no-new-commit";
+	readonly checks: readonly FailedCheck[];
+};
+
 export type Blocker = "conflict" | "behind" | "checks-failed" | "run-died";
 export type Reconsideration = {
 	readonly head: string;
@@ -38,13 +56,32 @@ export type QuestionBudget = {
 	readonly count: number;
 	readonly limit: number;
 };
+export type Prerequisite = {
+	readonly name: string;
+	readonly state:
+		| "open"
+		| "not-landed"
+		| "landed"
+		| "no-change"
+		| "unknown"
+		| "not-planned"
+		| "never-landed"
+		| "unreadable"
+		| "loop";
+	readonly says: string;
+	readonly fault?: string;
+	readonly allowedBy?: string;
+};
 export type QuestionToTheOwner = {
 	readonly reason: string;
+	readonly prerequisites?: readonly Prerequisite[];
 	readonly budget?: QuestionBudget;
 	readonly changesRequestedOnHead?: true;
 	readonly fastTrackHold?: "no-check" | "held";
 	readonly mergeByHand?: MergeByHand;
 	readonly budgetRun?: string;
+	readonly conflictingEngines?: readonly string[];
+	readonly failedChecks?: QuestionAboutChecks;
 };
 export type WorkOnAPullRequest = { readonly review?: ReviewOfAPullRequest; readonly fix?: FixOfAPullRequest };
 
@@ -69,6 +106,7 @@ export type PullRequestView = {
 	readonly headSeenAt?: number;
 	readonly fastTrack?: FastTrackOfALabel;
 	readonly checksOfTheHead?: ChecksOfAFastTrack;
+	readonly failedChecks?: FailedChecks | undefined;
 };
 
 export type Landing = {
@@ -85,6 +123,7 @@ export type Input = {
 	readonly kind: InputKind;
 	readonly at: number;
 	readonly byTheReviewer?: boolean;
+	readonly asksForARun?: true;
 };
 export type RunMark = MarkLine & { readonly attempt: number };
 
@@ -93,12 +132,14 @@ export type IssueView = {
 	readonly open: boolean;
 	readonly place: string | undefined;
 	readonly role: Role;
+	readonly engines?: readonly string[];
 	readonly needsOwner: boolean;
 	readonly stop?: { readonly said: boolean };
 	readonly askedToMergeByHand?: MergeByHand;
 	readonly inputs: readonly Input[];
 	readonly runs: readonly RunMark[];
 	readonly landing?: Landing;
+	readonly prerequisites?: readonly Prerequisite[];
 };
 
 export type LocalRun = {
@@ -114,6 +155,7 @@ export type LocalRun = {
 export type MachineView = {
 	readonly machine: string;
 	readonly places: readonly string[];
+	readonly engines?: readonly string[];
 	readonly mostRunsAtOneTime: number;
 	readonly localRuns: readonly LocalRun[];
 	readonly pausedForAnOutage?: boolean;

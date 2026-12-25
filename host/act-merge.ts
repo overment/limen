@@ -8,6 +8,7 @@ import { backoffOfTheStep } from "../loop/budget.ts";
 import { durationOf } from "../loop/run-time.ts";
 import { firstLineOf } from "./exec.ts";
 import { readIssueAtMerge } from "./issue-read.ts";
+import { readPullForIssue } from "./pull-inputs.ts";
 import { whyTheBranchWaits } from "./pull-request-facts.ts";
 import type { ActionOf, Host, TickState } from "./tick-state.ts";
 
@@ -113,6 +114,9 @@ function waitBeforeTheNextTry(host: Host, { pullRequest, head }: ActionOf<"merge
 
 export function merge(tick: TickState, action: ActionOf<"merge">): string {
 	const { host } = tick;
+	if (host.targetBranch) {
+		return `Only a person may merge into the configured target ${host.targetBranch}.`;
+	}
 	const notNow = whyNotNow(tick, action);
 	if (notNow) {
 		return notNow;
@@ -132,6 +136,9 @@ export function merge(tick: TickState, action: ActionOf<"merge">): string {
 
 export function closeLanded(tick: TickState, action: ActionOf<"close-landed">): string {
 	const { host } = tick;
+	if (host.targetBranch && !readPullForIssue(host, action.issue, action.pullRequest).merged) {
+		return `Cannot confirm that #${action.pullRequest} landed on ${host.targetBranch}.`;
+	}
 	const command = ghCommandFor({ kind: "close-as-completed", actor: "builder", issue: action.issue }, host.repository);
 	const answer = runGhCommand(host.gh, command);
 	if (answer.status !== 0) {

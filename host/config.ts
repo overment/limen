@@ -16,45 +16,23 @@ import {
 } from "../extension/sandbox-settings.ts";
 import { sameName } from "../github/names.ts";
 import type { Limits } from "../loop/world.ts";
+import {
+	ABSOLUTE_PATH_WITH_ANY_SIGN,
+	type Fields,
+	listAt,
+	NAME_IN_A_LABEL,
+	objectAt,
+	partOf,
+	textAt,
+	wholeNumberAbove0,
+	wrong,
+} from "./config-fields.ts";
+import { type EngineDefaults, type EngineProfiles, engineAt, enginesAt, extensionListsOf } from "./engine-config.ts";
 import { messageOf } from "./error-facts.ts";
 import type { LimenPlaces } from "./limen-home.ts";
 import { checkReferenceBoundary, type Grants, grantsOf } from "./reference-grants.ts";
 import { hiddenFoldersOf, type MachineOfTheSandbox, type SandboxConfig, sandboxChoiceOf } from "./sandbox-choice.ts";
 import { type TraceProjects, traceProjectsOf } from "./trace-projects.ts";
-
-type Fields = Readonly<Record<string, unknown>>;
-
-const wrong = (field: string, rule: string) => new Error(`the field "${field}" ${rule}`);
-
-function objectAt(value: unknown, field: string | undefined, known: readonly string[]): Fields {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
-		throw field === undefined ? new Error("the file must hold one JSON object") : wrong(field, "must be an object");
-	}
-	const unknown = Object.keys(value).find((name) => !known.includes(name));
-	if (unknown !== undefined) {
-		const where = field === undefined ? "" : `${field}.`;
-		throw wrong(`${where}${unknown}`, `is not known; the known fields are ${known.join(", ")}`);
-	}
-	return { ...value };
-}
-
-function textAt(value: unknown, field: string, form: RegExp): string {
-	if (typeof value !== "string" || !form.test(value)) {
-		throw wrong(field, `must be text of the form ${form.source}`);
-	}
-	return value;
-}
-
-function listAt(value: unknown, field: string, form: RegExp): string[] {
-	if (!Array.isArray(value) || value.length === 0) {
-		throw wrong(field, "must be a list with at least one entry");
-	}
-	const texts = value.map((entry, index) => textAt(entry, `${field}[${index}]`, form));
-	if (new Set(texts.map((text) => text.toLowerCase())).size !== texts.length) {
-		throw wrong(field, "names one entry two times");
-	}
-	return texts;
-}
 
 function listedAt(named: readonly string[], field: string, listed: readonly string[]): readonly string[] {
 	const missing = named.find((name) => !listed.some((each) => sameName(each, name)));
@@ -64,7 +42,6 @@ function listedAt(named: readonly string[], field: string, listed: readonly stri
 	return named;
 }
 
-const ABSOLUTE_PATH_WITH_ANY_SIGN = /^\//;
 const SIGNS_THAT_THE_SANDBOX_CANNOT_CARRY: readonly (readonly [string, string])[] = [
 	[delimiter, `the path delimiter "${delimiter}"`],
 	['"', 'a quote (")'],
@@ -84,54 +61,13 @@ function absolutePathsAt(value: unknown, field: string): string[] {
 	return paths;
 }
 
-function absolutePathAt(value: unknown, field: string): string {
-	if (typeof value !== "string" || !ABSOLUTE_PATH_WITH_ANY_SIGN.test(value)) {
-		throw wrong(field, 'must be an absolute path, which starts with "/"');
-	}
-	return value;
-}
-
-function partOf<K extends string, V>(fields: Fields, names: readonly K[], read: (value: unknown, name: K) => V) {
-	return Object.fromEntries(names.filter((name) => name in fields).map((name) => [name, read(fields[name], name)]));
-}
-
-function wholeNumberAbove0(value: unknown, field: string): number {
-	if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
-		throw wrong(field, "must be a whole number above 0");
-	}
-	return value;
-}
-
-export type EngineDefaults = {
-	readonly provider?: string;
-	readonly model?: string;
-	readonly thinking?: string;
-	readonly bridge?: string;
-	readonly bridgeProviders?: readonly string[];
-};
-
-const MODEL_FIELDS = ["provider", "model", "thinking"] as const;
-const BRIDGE_FIELD = "bridge";
-const BRIDGE_PROVIDERS_FIELD = "bridgeProviders";
-const ENGINE_FIELDS = [...MODEL_FIELDS, BRIDGE_FIELD, BRIDGE_PROVIDERS_FIELD] as const;
-const ONE_WORD = /^\S+$/;
-
-function engineAt(value: unknown): EngineDefaults {
-	const engine = objectAt(value, "engine", ENGINE_FIELDS);
-	const providers = () => listAt(engine[BRIDGE_PROVIDERS_FIELD], `engine.${BRIDGE_PROVIDERS_FIELD}`, ONE_WORD);
-	return {
-		...partOf(engine, MODEL_FIELDS, (word, name) => textAt(word, `engine.${name}`, ONE_WORD)),
-		...(BRIDGE_FIELD in engine ? { bridge: absolutePathAt(engine[BRIDGE_FIELD], `engine.${BRIDGE_FIELD}`) } : {}),
-		...(BRIDGE_PROVIDERS_FIELD in engine ? { bridgeProviders: providers() } : {}),
-	};
-}
-
 type ConfiguredLimits = Partial<Limits> & { readonly tickMs?: number; readonly mostRunsAtOneTime?: number };
 export type MachineConfig = SandboxConfig & {
 	readonly file: string;
 	readonly repositories: readonly string[];
 	readonly pushOnEvents?: readonly string[];
 	readonly taskOwnerIds?: Readonly<Record<string, number>>;
+	readonly targetBranches?: Readonly<Record<string, string>>;
 	readonly references?: Grants;
 	readonly knowledge?: Grants;
 	readonly traceProjects?: TraceProjects;
@@ -139,6 +75,7 @@ export type MachineConfig = SandboxConfig & {
 	readonly places?: readonly string[];
 	readonly limits: ConfiguredLimits;
 	readonly engine: EngineDefaults;
+	readonly engines?: EngineProfiles;
 };
 type ConfigPath = { readonly path: string };
 type FieldOfFolders = "readOnlyFolders" | "writableFolders";
@@ -171,17 +108,18 @@ const TOP_FIELDS = [
 	"repositories",
 	"pushOnEvents",
 	"taskOwnerIds",
+	"targetBranches",
 	"machine",
 	"places",
 	"limits",
 	"engine",
+	"engines",
 	"references",
 	"knowledge",
 	"traceProjects",
 	...SANDBOX_FIELDS,
 ] as const;
 export const REPOSITORY_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-export const NAME_IN_A_LABEL = /^[A-Za-z0-9_.-]+$/;
 const ABSOLUTE_PATH = /^\/\S*$/;
 const SANDBOX_THAT_LOOKS_UP_MACH_SERVICES: SandboxName = "sandbox-exec";
 const SANDBOX_THAT_NAMES_LOCAL_SOCKETS: SandboxName = "sandbox-exec";
@@ -334,6 +272,41 @@ function taskOwners(value: unknown, repositories: readonly string[]) {
 		Object.entries(ids).map(([name, id]) => [name.toLowerCase(), wholeNumberAbove0(id, `taskOwnerIds.${name}`)]),
 	);
 }
+
+const RESERVED_TARGET = /^(?:run|refs|heads|tags|remotes|origin|HEAD)(?:\/|$)/i;
+const PSEUDO_REF =
+	/^(?:(?:FETCH|ORIG|MERGE|REBASE|REVERT|BISECT|CHERRY_PICK)_HEAD|AUTO_MERGE|MERGE_AUTOSTASH|BISECT_EXPECTED_REV)$/i;
+const OBJECT_ID = /^[a-f0-9]{4,64}$/i;
+
+function isTargetBranch(branch: unknown): branch is string {
+	return (
+		typeof branch === "string" &&
+		!RESERVED_TARGET.test(branch) &&
+		!PSEUDO_REF.test(branch) &&
+		!OBJECT_ID.test(branch) &&
+		!branch.includes("..") &&
+		branch.split("/").every((part) => /^[a-z0-9_][a-z0-9_.-]*$/i.test(part) && !/\.(?:lock)?$/i.test(part))
+	);
+}
+
+function targetBranchesOf(value: unknown, repositories: readonly string[]) {
+	const entries = Object.entries(objectAt(value, "targetBranches"));
+	if (!entries.length) {
+		throw wrong("targetBranches", "must map at least one listed repository to a branch");
+	}
+	const targets: Record<string, string> = {};
+	for (const [name, branch] of entries) {
+		if (!repositories.includes(name) || name.split("/").some((part) => part === "." || part === "..")) {
+			throw wrong("targetBranches", 'must name full repositories exactly as listed in "repositories"');
+		}
+		if (!isTargetBranch(branch)) {
+			throw wrong(`targetBranches.${name}`, "must be a safe short branch name, not a revision, ref path or run branch");
+		}
+		targets[name.toLowerCase()] = branch;
+	}
+	return targets;
+}
+
 function configFrom(file: string, content: unknown, machine: MachineOfTheSandbox): MachineConfig {
 	const top = objectAt(content, undefined, TOP_FIELDS);
 	const limits = objectAt(top.limits ?? {}, "limits", LIMIT_FIELDS);
@@ -342,6 +315,11 @@ function configFrom(file: string, content: unknown, machine: MachineOfTheSandbox
 	if ("references" in top || "knowledge" in top) {
 		checkReferenceBoundary(sandboxChoiceOf(sandbox, machine), file);
 	}
+	const engine = engineAt(top.engine ?? {});
+	const engines = "engines" in top ? enginesAt(top.engines) : undefined;
+	for (const { field, paths } of extensionListsOf(engine, engines)) {
+		refuseAnEntryInAWritableFolder(paths, field, sandbox.writableFolders ?? []);
+	}
 	const onEvents = () =>
 		listedAt(listAt(top.pushOnEvents, "pushOnEvents", REPOSITORY_NAME), "pushOnEvents", repositories);
 	return {
@@ -349,10 +327,12 @@ function configFrom(file: string, content: unknown, machine: MachineOfTheSandbox
 		repositories,
 		...("pushOnEvents" in top ? { pushOnEvents: onEvents() } : {}),
 		...("taskOwnerIds" in top ? { taskOwnerIds: taskOwners(top.taskOwnerIds, repositories) } : {}),
+		...("targetBranches" in top ? { targetBranches: targetBranchesOf(top.targetBranches, repositories) } : {}),
 		...("machine" in top ? { machine: textAt(top.machine, "machine", NAME_IN_A_LABEL) } : {}),
 		...("places" in top ? { places: listAt(top.places, "places", NAME_IN_A_LABEL) } : {}),
 		limits: partOf(limits, LIMIT_FIELDS, (value, name) => wholeNumberAbove0(value, `limits.${name}`)),
-		engine: engineAt(top.engine ?? {}),
+		engine,
+		...(engines ? { engines } : {}),
 		...sandbox,
 		...("references" in top ? { references: grantsOf(top.references, repositories) } : {}),
 		...("knowledge" in top ? { knowledge: grantsOf(top.knowledge, repositories, "knowledge") } : {}),
@@ -364,10 +344,12 @@ export const configPathOf = (flag: string | undefined, places: LimenPlaces): Con
 	path: flag || places.configFile,
 });
 
+const FIELDS_THAT_MAP_NAMES = ["knowledge", "traceProjects", "references", "taskOwnerIds", "targetBranches", "engines"];
+
 export function parseMachineConfig(text: string): unknown {
 	const content: unknown = JSON.parse(text);
 	if (typeof content === "object" && content) {
-		const field = ["knowledge", "traceProjects", "references", "taskOwnerIds"].find((name) => name in content);
+		const field = FIELDS_THAT_MAP_NAMES.find((name) => name in content);
 		if (field && repeatedKeys(text, content)) {
 			throw new Error(`a configuration with ${field} must have no duplicate JSON keys`);
 		}

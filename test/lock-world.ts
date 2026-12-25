@@ -23,7 +23,7 @@ const IDENTITY_IN_THE_REMOTE = {
 	GIT_COMMITTER_EMAIL: "person@limen.invalid",
 };
 
-export const identityOf = (machine: string) => ({ name: machine, email: `${machine}@limen.invalid` });
+const identityOf = (machine: string) => ({ name: machine, email: `${machine}@limen.invalid` });
 
 export const lockOf = (machine: string, expiresAt: number, issue = 5): LockData => ({
 	machine,

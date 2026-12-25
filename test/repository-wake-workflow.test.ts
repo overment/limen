@@ -77,17 +77,24 @@ test("the workflow is valid YAML with the events, the permissions and the enviro
 	assert.equal(at(workflow, "permissions"), undefined);
 });
 
-test("the job checks out the default branch and runs the script with the two secrets", () => {
+test("the job checks out the default branch and runs the script with the secrets of the author of the issue and of everybody", () => {
 	assert.equal(at(job, "steps", 0, "uses"), "actions/checkout@v5");
 	assert.equal(at(job, "steps", 0, "with", "ref"), expression("github.event.repository.default_branch"));
 	assert.equal(at(job, "steps", 0, "with", "persist-credentials"), "false");
-	assert.equal(at(job, "steps", 1, "run"), "node .github/limen-wake.mjs");
-	assert.deepEqual(at(job, "steps", 1, "env"), {
+	assert.equal(at(job, "steps", 1, "id"), "author");
+	assert.equal(at(job, "steps", 1, "run"), "node .github/limen-wake.mjs author");
+	assert.deepEqual(at(job, "steps", 1, "env"), { GITHUB_TOKEN: expression("github.token") });
+	assert.equal(at(job, "steps", 2, "run"), "node .github/limen-wake.mjs");
+	const secretOfTheAuthor = (name: string) => expression(`secrets[format('${name}_{0}', steps.author.outputs.id)]`);
+	assert.deepEqual(at(job, "steps", 2, "env"), {
 		GITHUB_TOKEN: expression("github.token"),
+		LIMEN_WAKE_AUTHOR: expression("steps.author.outputs.id"),
+		LIMEN_WAKE_AUTHOR_URL: secretOfTheAuthor("LIMEN_WAKE_URL"),
+		LIMEN_WAKE_AUTHOR_AUTH: secretOfTheAuthor("LIMEN_WAKE_AUTH"),
 		LIMEN_WAKE_URL: expression("secrets.LIMEN_WAKE_URL"),
 		LIMEN_WAKE_AUTH: expression("secrets.LIMEN_WAKE_AUTH"),
 	});
-	assert.equal(at(job, "steps", 2), undefined);
+	assert.equal(at(job, "steps", 3), undefined);
 });
 
 test("the job starts only for the label needs-owner added, and for a merged branch of a run", () => {

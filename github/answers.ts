@@ -14,7 +14,7 @@ const holdsTheLine = (body: string, wanted: string) => body.split("\n").some((li
 
 export const asksTheOwner = (body: string) => holdsTheLine(body, LINE_OF_A_QUESTION_TO_THE_OWNER);
 
-const newestQuestionToTheOwner = (comments: readonly CommentOnGitHub[], writer: string) =>
+export const newestQuestionToTheOwner = (comments: readonly CommentOnGitHub[], writer: string) =>
 	comments
 		.filter((comment) => sameName(comment.login, writer) && asksTheOwner(comment.body))
 		.reduce<CommentOnGitHub | undefined>(

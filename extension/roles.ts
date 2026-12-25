@@ -1,4 +1,5 @@
 import { optionalProposal } from "./knowledge-proposal.ts";
+import { optionalPrerequisites } from "./prerequisites.ts";
 
 export const ROLES = ["builder", "reviewer"] as const;
 export type Role = (typeof ROLES)[number];
@@ -8,6 +9,7 @@ type WhatAnOutcomeDoes = {
 	readonly publishesAPullRequest?: true;
 	readonly asksTheOwner?: true;
 	readonly continuesTheTask?: true;
+	readonly canWaitForIssues?: true;
 };
 type RoleRow = {
 	readonly anIssueAsksForIt: boolean;
@@ -24,7 +26,7 @@ const TABLE = {
 			ready: { publishesAPullRequest: true },
 			"ready-fast": { publishesAPullRequest: true },
 			continue: { continuesTheTask: true },
-			blocked: { asksTheOwner: true },
+			blocked: { asksTheOwner: true, canWaitForIssues: true },
 			"nothing-to-do": { asksTheOwner: true },
 		},
 		summaryHolds:
@@ -63,7 +65,9 @@ export function finishParameters(role: Role) {
 	const verdict = outcomeField === "verdict" ? { verdict: { enum: outcomesOf(role) } } : {};
 	const summary = { summary: { type: "string", description: summaryHolds } };
 	const required = { ...outcome, ...verdict, ...summary };
-	return { type: "object", properties: { ...required, proposal: optionalProposal }, required: Object.keys(required) };
+	const canWait = outcomesOf(role).some((name) => whatTheOutcomeDoes(role, name).canWaitForIssues === true);
+	const optional = { ...(canWait ? { prerequisites: optionalPrerequisites } : {}), proposal: optionalProposal };
+	return { type: "object", properties: { ...required, ...optional }, required: Object.keys(required) };
 }
 
 function roleIn<R extends Role>(allowed: readonly R[], name: string | undefined, why: string): R {

@@ -4,6 +4,7 @@ import { type Fields, fieldsOf, listOf, parseJson, readObject, textOrEmpty } fro
 import { saysNotFound } from "./contents-api.ts";
 
 export type CheckOnACommit = {
+	readonly checkRun?: number;
 	readonly name: string;
 	readonly verdict: ChecksVerdict;
 	readonly status: string;
@@ -32,6 +33,7 @@ function checkRunOf(value: unknown): CheckOnACommit {
 	const failed = CONCLUSIONS_OF_A_FAILED_CHECK.includes(String(run.conclusion));
 	const said = [textOrEmpty(output, "title"), textOrEmpty(output, "summary")].filter((text) => text.trim());
 	return {
+		...(typeof run.id === "number" && Number.isSafeInteger(run.id) ? { checkRun: run.id } : {}),
 		name: textOrEmpty(run, "name"),
 		verdict: verdictOfOne(failed, run.status !== STATUS_OF_A_FINISHED_CHECK),
 		status: textOrEmpty(run, "status"),
@@ -66,10 +68,13 @@ function readChecks(gh: Exec, repository: string, head: string) {
 	return { runs: runs.map(checkRunOf), status, raw: runs };
 }
 
-export function checksOn(gh: Exec, repository: string, head: string): CheckOnACommit[] {
-	const { runs, status } = readChecks(gh, repository, head);
-	return [...runs, ...listOf(status.statuses, "the statuses").map(statusOf)];
-}
+const eachCheckOf = ({ runs, status }: ChecksRead): CheckOnACommit[] => [
+	...runs,
+	...listOf(status.statuses, "the statuses").map(statusOf),
+];
+
+export const checksOn = (gh: Exec, repository: string, head: string): CheckOnACommit[] =>
+	eachCheckOf(readChecks(gh, repository, head));
 
 export function verdictOf(checks: readonly CheckOnACommit[]): ChecksVerdict {
 	const failed = checks.some((check) => check.verdict === "failed");
@@ -107,11 +112,28 @@ export function newCheckForReview(gh: Exec, repository: string, head: string, af
 	return proof;
 }
 
-export const checksOf = (gh: Exec, repository: string, head: string) =>
-	verdictOfTheRead(readChecks(gh, repository, head));
+export type HeadWithItsChecks<Verdict> = { readonly verdict: Verdict; readonly checks: readonly CheckOnACommit[] };
 
-export function checksOrNoCheckOf(gh: Exec, repository: string, head: string): ChecksOfAFastTrack {
+export function headWithItsChecks(gh: Exec, repository: string, head: string): HeadWithItsChecks<ChecksVerdict> {
 	const read = readChecks(gh, repository, head);
+	return { verdict: verdictOfTheRead(read), checks: eachCheckOf(read) };
+}
+
+export function fastHeadWithItsChecks(
+	gh: Exec,
+	repository: string,
+	head: string,
+): HeadWithItsChecks<ChecksOfAFastTrack> {
+	const read = readChecks(gh, repository, head);
+	return { verdict: verdictOfAFastTrack(read), checks: eachCheckOf(read) };
+}
+
+export const checksOf = (gh: Exec, repository: string, head: string) => headWithItsChecks(gh, repository, head).verdict;
+
+export const checksOrNoCheckOf = (gh: Exec, repository: string, head: string) =>
+	fastHeadWithItsChecks(gh, repository, head).verdict;
+
+function verdictOfAFastTrack(read: ChecksRead): ChecksOfAFastTrack {
 	const verdict = verdictOfTheRead(read);
 	if (verdict !== "passed") {
 		return verdict;
@@ -126,8 +148,9 @@ export function checksOrNoCheckOf(gh: Exec, repository: string, head: string): C
 const WORKFLOWS_FOLDER = ".github/workflows";
 const THE_WORKFLOWS_FOLDER = `the folder ${WORKFLOWS_FOLDER}`;
 
-export function repositoryHasWorkflows(gh: Exec, repository: string): boolean {
-	const answer = gh({ argv: ["api", `repos/${repository}/contents/${WORKFLOWS_FOLDER}`] });
+export function repositoryHasWorkflows(gh: Exec, repository: string, commit?: string): boolean {
+	const ref = commit ? `?ref=${encodeURIComponent(commit)}` : "";
+	const answer = gh({ argv: ["api", `repos/${repository}/contents/${WORKFLOWS_FOLDER}${ref}`] });
 	if (saysNotFound(answer)) {
 		return false;
 	}

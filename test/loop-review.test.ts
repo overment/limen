@@ -209,6 +209,29 @@ test("a reviewer run starts only on a machine that serves the place of the issue
 	assert.deepEqual(decide([issue()], { ...machine, places: ["linux"] }, limits, NOW), []);
 });
 
+test("a reviewer run, a repair and a run after a continue need the engine profile of the issue, as the first builder run does, and two engine labels ask the owner", () => {
+	const broken = landing({ mergeState: "conflict" });
+	const engines = ["deep"];
+	const waiting = [issue(), issue({ landing: broken }), withNoPullRequest({ runs: [continued(1)] })];
+	for (const view of waiting) {
+		const [start, ...more] = decided(view);
+		assert.equal(start?.kind, "claim-and-start");
+		assert.deepEqual(more, []);
+		const labelled = { ...view, engines };
+		assert.deepEqual(decide([labelled], machine, limits, NOW), []);
+		assert.deepEqual(decide([labelled], { ...machine, engines: ["other"] }, limits, NOW), []);
+		assert.deepEqual(decide([labelled], { ...machine, engines }, limits, NOW), [start]);
+		const [asked] = decide([{ ...view, engines: ["deep", "other"] }], { ...machine, engines }, limits, NOW);
+		assert.equal(asked?.kind, "ask-owner");
+	}
+	const approved = issue({ engines, landing: landing({ approvedOnHead: true, reviewOnHead: "approved" }) });
+	assert.deepEqual(
+		decided(approved).map((action) => action.kind),
+		["merge"],
+		"a merge needs no engine",
+	);
+});
+
 test("reviewer runs that end with a verdict have their own bound: after mostReviewRounds + 1 reviews for one request, a head with no review asks the owner and starts no fourth reviewer run", () => {
 	const runs = [
 		run(1, "builder", "ready", 5),

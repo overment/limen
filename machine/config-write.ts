@@ -9,7 +9,7 @@ import type { MachineOfTheSandbox } from "../host/sandbox-choice.ts";
 type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [name: string]: JsonValue };
 export type ConfigChange =
 	| { readonly kind: "set"; readonly field: string; readonly value: JsonValue }
-	| { readonly kind: "add-repository"; readonly repository: string };
+	| { readonly kind: "add-repository"; readonly repository: string; readonly asked?: string };
 type Fields = Readonly<Record<string, unknown>>;
 
 const MOST_LEVELS_OF_A_FIELD = 2;
@@ -44,6 +44,13 @@ function changedContent(content: Fields, change: ConfigChange): Fields | string 
 	const list = repositoriesOf(content);
 	if (typeof list === "string") {
 		return list;
+	}
+	const { asked, repository } = change;
+	if (asked && isRecord(content.targetBranches)) {
+		const targets = Object.keys(content.targetBranches);
+		if (targets.some((name) => sameName(name, asked) || sameName(name, repository))) {
+			return "The route changed. Check targetBranches and plan again.";
+		}
 	}
 	const listed = list.some((entry) => names(entry, change.repository));
 	return listed ? content : { ...content, repositories: [...list, change.repository] };

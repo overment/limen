@@ -104,7 +104,8 @@ test("inventory-only accounts for unknown names and identifies records whose wor
 	const report = await retentionPreview(root, Date.now(), false);
 	assert.deepEqual(report.coverage, { matched: 1, unmatched: 1, hidden: 1 });
 	assert.equal(report.unmatched.length, 1);
-	assert.match(report.runs[0]?.retain ?? "", /Work absent/);
+	assert.equal(report.runs[0]?.absent, true);
+	assert.match(report.runs[0]?.retain ?? "", /unsafe or changing record/);
 	assert.ok(report.observed.work.partial);
 	assert.doesNotMatch(JSON.stringify(report), /private-name/);
 });

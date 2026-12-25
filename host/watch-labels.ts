@@ -1,5 +1,4 @@
 import { createLabel, missingLabels } from "../github/gh.ts";
-import { labelsOfAMachine } from "../github/names.ts";
 import { COMMAND_NAME } from "./command-name.ts";
 import { messageOf } from "./error-facts.ts";
 import type { Exec } from "./exec.ts";
@@ -61,10 +60,9 @@ function lineOfTheLabels(host: HostWithGh, needed: readonly string[]): string | 
 }
 
 export function labelsOfEachRepositoryOnce(
-	places: readonly string[],
+	needed: readonly string[],
 	print: Print,
 ): (repositories: readonly string[], hosts: HostsOfThisTick) => void {
-	const needed = labelsOfAMachine(places);
 	const checked = new Set<string>();
 	return (repositories, hosts) => {
 		for (const repository of repositories) {

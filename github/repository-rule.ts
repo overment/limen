@@ -148,8 +148,19 @@ export function ruleOfContents(read: unknown): RuleRead {
 	return ruleOfFile(bytes.toString("utf8"));
 }
 
-export function readRepositoryRule(gh: Exec, repository: string): RuleRead {
-	const answer = gh({ argv: ["api", `repos/${repository}/contents/${RULE_FILE}`] });
+export function targetRuleProblem(read: RuleRead): string | undefined {
+	if (read.problem) {
+		return read.problem;
+	}
+	if (!read.found || read.rule.review !== "always" || read.rule.merge !== "owner") {
+		return `A development branch requires ${RULE_FILE} with review: always and merge: owner.`;
+	}
+	return undefined;
+}
+
+export function readRepositoryRule(gh: Exec, repository: string, commit?: string): RuleRead {
+	const ref = commit ? `?ref=${encodeURIComponent(commit)}` : "";
+	const answer = gh({ argv: ["api", `repos/${repository}/contents/${RULE_FILE}${ref}`] });
 	if (saysNotFound(answer)) {
 		return ruleOfFile(undefined);
 	}

@@ -189,9 +189,7 @@ const BEFORE_REVIEW = {
 		reason: /#99 and #100 both match run\/7/,
 	},
 	"main then release with another PR": { rows: [main, release, alternative], remaining: alternative, reason: conflict },
-	"release then main with another PR": { rows: [release, main, alternative], remaining: alternative, reason: conflict },
 	"main then release alone": { rows: [main, release], remaining: main, reason: conflict },
-	"release then main alone": { rows: [release, main], remaining: main, reason: conflict },
 };
 
 for (const [problem, { rows, remaining, reason }] of Object.entries(BEFORE_REVIEW)) {

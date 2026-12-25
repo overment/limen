@@ -17,14 +17,14 @@ import { messageOf } from "./error-facts.ts";
 import { keepFriction } from "./friction.ts";
 import type { LocalRunHere } from "./machine.ts";
 import { sawUpToWithTheNotes } from "./notes.ts";
-import { type Host, localRunOf, runInTheView, type TickState } from "./tick-state.ts";
+import { engineInTheOrigin, type Host, localRunOf, runInTheView, type TickState } from "./tick-state.ts";
 
 type Step = { readonly handoff: Handoff } | { readonly problem: string };
 
-function handoffOf(host: Host, local: Pick<LocalRunHere, "folder">): Step {
+function handoffOf(host: Host, { folder, facts }: Pick<LocalRunHere, "folder" | "facts">): Step {
 	try {
-		const resultJson = readFileSync(join(local.folder.record, RESULT_FILE), "utf8");
-		return { handoff: readHandoff(resultJson, secretsOfTheMachine(host.engine.environment)) };
+		const resultJson = readFileSync(join(folder.record, RESULT_FILE), "utf8");
+		return { handoff: readHandoff(resultJson, secretsOfTheMachine(host.engine.environment), facts.issue) };
 	} catch (error) {
 		return { problem: `the handoff in result.json cannot be read: ${messageOf(error)}` };
 	}
@@ -32,7 +32,8 @@ function handoffOf(host: Host, local: Pick<LocalRunHere, "folder">): Step {
 
 function originOfRun(tick: TickState, local: LocalRunHere, run: string): Origin {
 	const role = runInTheView(tick, run)?.role ?? tick.read.view.role;
-	return { run, machine: tick.host.machine, sandbox: local.facts.sandbox, role, model: local.facts.model };
+	const { sandbox, model, engineProfile } = local.facts;
+	return { run, machine: tick.host.machine, sandbox, role, model: engineInTheOrigin(model, engineProfile) };
 }
 
 export function commentOfFailedPublication(
@@ -129,7 +130,7 @@ export function labelAndReleaseTheLock(
 	tick: TickState,
 	lock: Lock,
 	{ mark, asks, pullRequest, candidate }: WrittenEnd,
-): boolean {
+): void {
 	const { host } = tick;
 	if (asks) {
 		requireLiveLock(host, lock);
@@ -160,6 +161,7 @@ export function labelAndReleaseTheLock(
 					base: local?.facts.base,
 					branch: local?.facts.branch,
 					sandbox: local?.facts.sandbox,
+					engineProfile: local?.facts.engineProfile,
 					start: local?.facts.startFacts,
 					reviewedHead: local?.facts.review?.commit,
 					pullRequest: local?.facts.review?.pullRequest ?? pullRequest,
@@ -180,7 +182,6 @@ export function labelAndReleaseTheLock(
 			local?.folder.record,
 		);
 	}
-	return released.lock === "written";
 }
 
 export function endOfThePublication(tick: TickState, local: LocalRunHere, mark: RunMark, pushed: Pushed): EndOfARun {
@@ -191,8 +192,9 @@ export function endOfThePublication(tick: TickState, local: LocalRunHere, mark: 
 	const problem = "problem" in pushed ? pushed.problem : problemOfTheHandoff;
 	const head = "head" in pushed ? pushed.head : facts.pushed;
 	const outcome = handoff ? outcomeOf(handoff.role, handoff) : OUTCOME_OF_A_DEAD_RUN;
+	const repair = facts.checksRepair ? { checksRepair: facts.checksRepair } : {};
 	return {
-		mark: endedAs(mark, outcome, tick.host.now()),
+		mark: { ...endedAs(mark, outcome, tick.host.now()), ...repair },
 		origin: originOfRun(tick, local, facts.run),
 		code: { branch: facts.branch, base: facts.defaultBranch, head },
 		...(facts.review ? { review: { pullRequest: facts.review.pullRequest, commit: facts.review.commit } } : {}),

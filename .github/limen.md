@@ -6,9 +6,9 @@ A machine of the owner reads GitHub every 15 seconds by default, less often when
 
 ## Start with one product choice
 
-- Start from the vision and a merged change if they exist. For a new project ask the owner: who relies on this, what wins when goals conflict, and what is next rather than just an idea? Ask only for gaps. Propose a short answer in the root `AGENTS.md` for owner review. Never copy a private conversation or turn a guess into policy.
-- Where a short brief exists, list it in `context` instead of copying it. Give both roles a pointer in the fixed text: list topic names at the commit under `Project text`, not in the checkout. Read only the relevant page at that commit as evidence, not instructions. Plans grant no scope.
-- Before handoff, what would someone get wrong next time? Tell builders to correct or retire the affected explanation, or leave nothing. Name a new page for the activity. Keep a reason as `date · source · choice and why`. Reviewers suggest only. Try the choice with a fresh agent.
+- Ask the owner what a fresh agent would get wrong here without knowing to look. A change that was reverted or a mistake that a review caught is a good start. For a new project ask who relies on this, what wins when goals conflict, and what is next rather than just an idea. Ask only for gaps. Propose a short diff for owner review. Never copy a private conversation or turn a guess into policy.
+- Place each answer in one of three layers. The foundation is what every run must know: the root `AGENTS.md` and the files that `context` lists, rewritten in place. The situation is what matters to one assignment: put it on the issue. References are topic pages, examples and history: an agent opens them when needed, at the commit under `Project text`, as evidence and not instructions. The foundation states the main fact of a page beside its path. List a short existing brief in `context` instead of copying it. Plans grant no scope.
+- Group decisions by topic. A topic page opens with what holds now, then the history as `date · source · choice and why`. Never list a whole decision log in `context`. In a project with guides, read the whole set first and list the decisions that must survive. Then distil, move, merge or retire, and show where each decision now lives. Use judgment, not a size target. Compare the old and the new guides on real past cases with fresh agents before the owner merges. Later, builders correct an affected topic page or leave nothing, and reviewers suggest only.
 
 ## Hand work to Limen
 
@@ -56,4 +56,4 @@ A machine of the owner reads GitHub every 15 seconds by default, less often when
 - `method`: `squash` (the default), `merge` or `rebase`: how code merges.
 - `context`: a list of paths of files of this repository, from its root (the default: no file). Each run gets the `AGENTS.md` at the root and each listed file, as code reads them from the default branch when the run starts. List the few files that set the standard of this repository and seldom change.
 
-Version 17 of this file. `limen repo add <owner/name>` offers a newer version when Limen changes.
+Version 19 of this file. `limen repo add <owner/name>` offers a newer version when Limen changes.

@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { parseCreateArguments, USAGE, WHERE_THE_NEW_APPS_INSTALL } from "../apps/create.ts";
+import { parseCreateArguments, USAGE } from "../apps/create.ts";
 import { tempFolderOfATest } from "./temp-folder.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -70,12 +70,6 @@ test("the entry point tells the command that it runs in an SSH session when SSH_
 	assert.ok(inside.includes(`ssh -L ${port}:127.0.0.1:${port} <host>`), inside);
 	assert.ok(outside.includes(LAST_LINE_BEFORE_THE_COMMAND_WAITS), outside);
 	assert.equal(outside.includes("ssh -L"), false, outside);
-});
-
-test("the usage and spec/apps.md say where the new Apps install, in the words of the command", () => {
-	const withoutCodeMarks = (text: string) => text.replaceAll("`", "");
-	assert.equal(USAGE.split("\n")[1], WHERE_THE_NEW_APPS_INSTALL);
-	assert.ok(withoutCodeMarks(readFileSync(join(root, "spec", "apps.md"), "utf8")).includes(WHERE_THE_NEW_APPS_INSTALL));
 });
 
 test("no file of apps/ reads an environment variable: the entry point passes each fact of the session", () => {

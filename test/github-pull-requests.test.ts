@@ -42,7 +42,6 @@ test("the open pull request of a run comes from this repository to its default b
 		closed: [62],
 		openPullRequest: 64,
 		listedHead: HEAD,
-		conflict: false,
 	});
 	assert.throws(() => read([]), /no page/);
 	assert.throws(() => read([null]), /not a list/);
@@ -61,13 +60,13 @@ test("the open pull request of a run comes from this repository to its default b
 		assert.throws(() => read([[other]]), /pull request/);
 	}
 	const stale = listed({ head: { ref: run.branch, sha: OLDER, repo: { full_name: R } } });
-	assert.deepEqual(read([[stale]]), { closed: [], openPullRequest: 64, listedHead: OLDER, conflict: false });
+	assert.deepEqual(read([[stale]]), { closed: [], openPullRequest: 64, listedHead: OLDER });
 	assert.throws(() => read([[listed()]], { ...run, base: "old" }), /base/);
 	const match = read([[fork, toNext, byAPerson], [listed()]], { ...run, writer: "LIMEN-Builder-Octo[BOT]" });
 	assert.equal(match.openPullRequest, 64);
 });
 
-test("the listing flags conflicting observations without changing the selected pull request", () => {
+test("a pull request by another writer does not change the selected pull request", () => {
 	const path = `repos/${R}/pulls?state=all&per_page=100&head=octo:run/63`;
 	const run = { issue: 63, writer: BOT, branch: "run/63", base: "main" };
 	const other = listed({
@@ -80,7 +79,6 @@ test("the listing flags conflicting observations without changing the selected p
 		const pull = pullRequestsOfTheRun(byPath({ [path]: ok(pages) }), R, run);
 		assert.equal(pull.openPullRequest, 64);
 		assert.equal(pull.listedHead, HEAD);
-		assert.equal(pull.conflict, true);
 	}
 });
 
