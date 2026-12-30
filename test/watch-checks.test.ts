@@ -158,3 +158,26 @@ test(
 		}
 	},
 );
+
+test(
+	"a run starts and is told that the state of its base is unknown, with the reason, when GitHub does not give the checks",
+	TEST_THAT_STARTS_PROCESSES,
+	async () => {
+		const review = reviewWorld(api, "Fake engine: nothing-to-do", { labels: ["run:mac"] });
+		review.github.failWhen = (argv) =>
+			argv.some((part) => part.includes("statusCheckRollup"))
+				? "gh: Resource not accessible by integration"
+				: undefined;
+		review.stopWhen(() => review.marks().length > 0);
+		try {
+			assert.equal(await review.world.watch(), 0, review.world.lines.join("\n"));
+			assert.deepEqual(review.marks(), ["alpha-7-builder-1 nothing-to-do"]);
+			assert.match(
+				review.task("alpha-7-builder-1"),
+				/\n- State of main: unknown\. Code could not read its checks \(.*Resource not accessible by integration\)\. Unknown does not mean broken\.\n/,
+			);
+		} finally {
+			review.stopTheEngines();
+		}
+	},
+);

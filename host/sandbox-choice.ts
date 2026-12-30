@@ -94,10 +94,12 @@ export function sandboxSettingsOf(choice: SandboxChoice): SandboxSettings {
 		machServices: choice.machServices,
 		localSockets: choice.localSockets,
 		commandVariables: choice.commandVariables,
+		...(choice.artifactCommit ? { artifactCommit: choice.artifactCommit } : {}),
 		...(choice.references ? { references: choice.references } : {}),
 		...(choice.knowledge ? { knowledge: choice.knowledge } : {}),
 		...(choice.builderRepository ? { builderRepository: choice.builderRepository } : {}),
 		...(choice.scoutRepository ? { scoutRepository: choice.scoutRepository } : {}),
+		...(choice.scoutIssue ? { scoutIssue: choice.scoutIssue } : {}),
 	};
 }
 
@@ -109,6 +111,7 @@ export function writeSandboxSettings(
 	choice: SandboxChoice,
 	builderRepository?: string,
 	scoutRepository?: string,
+	scoutIssue?: number,
 ): void {
 	const [config] = choice.hidden;
 	const hasChat = Boolean(
@@ -121,6 +124,7 @@ export function writeSandboxSettings(
 		...choice,
 		...(hasChat && builderRepository ? { builderRepository } : {}),
 		...(hasScout && scoutRepository ? { scoutRepository } : {}),
+		...(hasScout && scoutIssue ? { scoutIssue } : {}),
 	};
 	record.replaceWhole(SANDBOX_SETTINGS_FILE, textOfTheSandboxSettings(settings));
 }
@@ -165,6 +169,9 @@ export function sandboxLine(choice: SandboxChoice, code: string): string {
 		...sentenceOfAList("Allowed Mach service lookups:", choice.machServices),
 		...sentenceOfAList("Allowed Unix socket connections:", choice.localSockets),
 		...sentenceOfTheSharedFolder(choice),
+		...(choice.artifactCommit
+			? ["$LIMEN_BASE_ARTIFACTS holds read-only results for this base. They do not replace branch checks."]
+			: []),
 		...[ONLY_IN_EACH_SANDBOX[choice.name]].filter((sentence) => sentence !== undefined),
 		"PATH is filtered: host entries in the owner's home are kept only under a configured read-only folder.",
 		"Git terminal prompts are disabled (GIT_TERMINAL_PROMPT=0).",

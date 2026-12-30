@@ -37,6 +37,7 @@ type Source = {
 	readonly repository: string;
 	readonly markAuthor: string;
 	readonly since?: string;
+	readonly newestFirst?: boolean;
 };
 
 const MOST_REPORTS_IN_ONE_PASS = 40;
@@ -114,7 +115,7 @@ function answersOnGitHub(tasks: readonly GuideTask[], comments: readonly Comment
 }
 
 export function selectLessons(source: Source): LessonSelection {
-	const { gh, repository, markAuthor, since } = source;
+	const { gh, repository, markAuthor, since, newestFirst } = source;
 	const comments = readCommentsOfEveryIssue(gh, repository, since);
 	const tasks = readGuideTasks(gh, repository, markAuthor);
 	const { reports, fromGuideTasks, unreadable } = reportsIn(comments, repository, markAuthor);
@@ -132,7 +133,8 @@ export function selectLessons(source: Source): LessonSelection {
 	const chosen: ChosenReport[] = [];
 	const waiting: Waiting[] = [];
 	const forTheNextPass: string[] = [];
-	for (const report of others.filter(({ run }) => taskOf(run) === undefined).sort((a, b) => a.at - b.at)) {
+	const unanswered = others.filter(({ run }) => taskOf(run) === undefined).sort((a, b) => a.at - b.at);
+	for (const report of newestFirst ? unanswered.reverse() : unanswered) {
 		if (chosen.length === MOST_REPORTS_IN_ONE_PASS) {
 			forTheNextPass.push(report.run);
 			continue;

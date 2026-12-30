@@ -6,7 +6,7 @@ import type { Permission } from "../github/triggers.ts";
 import type { Answer, Call, Exec } from "../host/exec.ts";
 import { withTokens } from "../host/github-token.ts";
 import { graphqlApi } from "./fake-gh-graphql.ts";
-import { closeIssueCommand, eventsApi, issueJsonOf } from "./fake-gh-issues.ts";
+import { closeIssueCommand, eventsApi, issueJsonOf, issuesApi } from "./fake-gh-issues.ts";
 import { linkReadOf, linksApi } from "./fake-gh-links.ts";
 import { type FakeCheck, type FakeReview, pullApi } from "./fake-gh-pulls.ts";
 
@@ -57,11 +57,13 @@ export type FakePullRequest = {
 	computesTo: string;
 	updated_at: string;
 	reportedHead?: string;
+	reportedBase?: string;
 	polledTip?: string;
 	polledHead?: string;
 	mergedHead?: string;
 	mergedWith?: string;
 	mergeCommit?: string;
+	commitCount?: number;
 	head: string;
 	base: string;
 	title: string;
@@ -81,11 +83,14 @@ export type FakeGitHub = {
 	readonly pullRequests: FakePullRequest[];
 	readonly permissions: Map<string, Permission>;
 	readonly users: Map<string, FakeUser>;
+	defaultBranch?: string;
+	pollNamesTheBases?: boolean;
 	readonly repositoryFiles: Map<string, string>;
 	readonly checks: Map<string, FakeCheck[]>;
 	readonly combinedStatuses: Map<string, { state: string; statuses: { context: string; state: string }[] }>;
 	readonly deletedBranches: string[];
 	mergeIntoBase: (pull: FakePullRequest) => void;
+	previewTree?: (pull: FakePullRequest) => string;
 	readonly calls: Call[];
 	token: string | undefined;
 	tokenRequired: boolean;
@@ -322,6 +327,13 @@ function readApi({ method, path, call, github }: Api): Answer | undefined {
 	if (permission) {
 		return ok({ permission: github.permissions.get(permission[1] ?? "") ?? "none" });
 	}
+	const collaborator = new RegExp(`^${prefix}/collaborators/([^/]+)$`).exec(path)?.[1];
+	if (collaborator !== undefined) {
+		const known = [...github.permissions].some(
+			([login, access]) => login.toLowerCase() === collaborator && access !== "none",
+		);
+		return known ? ok("") : { status: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" };
+	}
 	const [, number, comments] = new RegExp(`^${prefix}/issues/(\\d+)(/comments)?$`).exec(path) ?? [];
 	const ofAPullRequest = github.pullRequests.some((pull) => pull.number === Number(number));
 	if (comments && ofAPullRequest) {
@@ -457,6 +469,7 @@ function handlersFor(bare: string): Handler[] {
 			linksApi(request, bare) ??
 			graphqlApi(request, bare) ??
 			eventsApi(request) ??
+			issuesApi(request) ??
 			pullApi(request, bare) ??
 			readApi(request)
 		);

@@ -12,6 +12,7 @@ type WorkFolder = {
 	readonly temp: string;
 };
 
+export const artifactsOf = (work: string, commit: string) => join(work, "base-artifacts", commit);
 export const checkoutOf = (work: string) => join(work, CHECKOUT_FOLDER);
 
 export function workFolderOf(code: string): WorkFolder {

@@ -154,13 +154,13 @@ test(
 				times(path)
 					.filter((time) => time > approved)
 					.map((time) => time - approved);
-			assert.deepEqual(after(`${pr}/merge`), [30_000]);
-			assert.deepEqual(after(`${pr}/reviews?per_page=100`), [15_000]);
+			assert.deepEqual(after(`${pr}/merge`), [45_000]);
+			assert.deepEqual(after(`${pr}/reviews?per_page=100`), [15_000, 45_000]);
 			assert.deepEqual(after(`${pr}/files?per_page=100`), [15_000]);
-			assert.deepEqual(after(pr), [15_000, 30_000]);
-			assert.deepEqual(after(`${commit}/check-runs?per_page=100`), [30_000]);
-			assert.deepEqual(after(`${commit}/status?per_page=100`), [30_000]);
-			assert.deepEqual(after(`repos/${ALPHA}/git/ref/heads/run/${ISSUE}`), [30_000]);
+			assert.deepEqual(after(pr), [15_000, 30_000, 45_000]);
+			assert.deepEqual(after(`${commit}/check-runs?per_page=100`), [30_000, 45_000]);
+			assert.deepEqual(after(`${commit}/status?per_page=100`), [30_000, 45_000]);
+			assert.deepEqual(after(`repos/${ALPHA}/git/ref/heads/run/${ISSUE}`), [45_000]);
 		} finally {
 			review.stopTheEngines();
 		}
@@ -334,7 +334,7 @@ test(
 			assert.ok(body.includes(`[comment-${id}](${url}/issues/7#issuecomment-${id})`), body);
 			assert.match(body, /doesn't verify.*checks/);
 			assert.match(body, /won't automatically review this commit again/);
-			assert.match(body, /your next comment here is the answer/);
+			assert.match(body, /the next comment here of a person who may start work is the answer/);
 			assert.doesNotMatch(body, /hello\.txt|One line is missing|builder-1|limen-budget|limen-limit|unconfirmed/);
 			const { calls } = review.world;
 			const ended = calls.findIndex(

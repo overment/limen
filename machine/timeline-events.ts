@@ -31,7 +31,7 @@ function target({ pr, head }: Fields) {
 }
 
 function attemptOf({ role, attempt }: Fields) {
-	requireEvidence((role === "builder" || role === "reviewer") && positive(attempt));
+	requireEvidence((role === "builder" || role === "reviewer" || role === "maintainer") && positive(attempt));
 	return { role, attempt } as const;
 }
 
@@ -53,7 +53,7 @@ function attemptEvent(row: Fields) {
 		requireEvidence(run.role === "reviewer" && (verdict === "approve" || verdict === "request-changes"));
 		return { ...run, key, kind, verdict, ...target(row) } as const;
 	}
-	requireEvidence(kind === "published" && run.role === "builder");
+	requireEvidence(kind === "published" && run.role !== "reviewer");
 	if (outcome === "ready" || outcome === "ready-fast") {
 		exact(row, [...EVENT, "pr", "head", "outcome"]);
 		return { ...run, key, kind, outcome, ...target(row) } as const;

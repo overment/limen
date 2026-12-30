@@ -8,7 +8,8 @@ import { ISSUE, reviewWorld } from "./review-world.ts";
 import { TEST_THAT_STARTS_PROCESSES } from "./session.ts";
 import { ALPHA, minutesAgo } from "./watch-world.ts";
 
-const MENTION = "@octo: your next comment here is the answer.";
+const MENTION =
+	"@octo: the next comment here of a person who may start work is the answer, unless it starts with a mention of somebody.";
 const QUESTION_LINE = "<!-- limen-owner-needed -->";
 const TICKS_WITH_NO_ANSWER = 4;
 

@@ -1,6 +1,7 @@
 import { type BadLock, type LockOfARun, readLocks, withTheRunOfTheLock } from "../github/claim.ts";
 import { assignmentForRoleQuestion, faultOfTheLabels, placeLabel } from "../github/names.ts";
-import { type ListedIssue, pollRepository } from "../github/poll.ts";
+import { type ListedIssue, type Poll, pollRepository } from "../github/poll.ts";
+import type { PollSize } from "../github/poll-size.ts";
 import type { IssueRead } from "../github/read.ts";
 import { checkWatchPage } from "../github/watch-page.ts";
 import { startWithNoPrerequisite } from "../loop/review.ts";
@@ -12,22 +13,39 @@ import { issuesWhoseRunGotNotes } from "./notes.ts";
 import { emptyPrerequisiteMemory, type PrerequisiteMemory, withPrerequisites } from "./prerequisites.ts";
 import type { Settings } from "./settings.ts";
 import type { Host } from "./tick-state.ts";
-import { emptyLandingMemory, type LandingMemory, observePullRequests, withLandings } from "./watch-landing.ts";
+import {
+	emptyLandingMemory,
+	type LandingMemory,
+	observePullRequests,
+	otherAssignments,
+	withLandings,
+} from "./watch-landing.ts";
+import type { ObservePoll } from "./watch-poll-cost.ts";
 
 type Matter = {
 	readonly issues: readonly number[];
 	readonly changeOf: ReadonlyMap<number, string>;
+	readonly commentsOf: ReadonlyMap<number, number>;
 	readonly labelsOf: ReadonlyMap<number, readonly string[]>;
 };
-type ThisMachineHere = { readonly places: readonly string[]; readonly localIssues: readonly number[] };
+type ThisMachineHere = {
+	readonly places: readonly string[];
+	readonly localIssues: readonly number[];
+	readonly landingOnly?: ReadonlySet<number>;
+};
 
 export function whatMatters(listed: readonly ListedIssue[], machine: ThisMachineHere): Matter {
 	const changeOf = new Map(listed.map((issue) => [issue.number, issue.change]));
+	const commentsOf = new Map(listed.map((issue) => [issue.number, issue.comments]));
 	const labels = machine.places.map(placeLabel);
 	const labelled = listed.filter((issue) => issue.labels.some((label) => labels.includes(label)));
-	const all = new Set([...labelled.map((issue) => issue.number), ...machine.localIssues]);
+	const all = new Set([
+		...labelled.map((issue) => issue.number),
+		...machine.localIssues,
+		...(machine.landingOnly ?? []),
+	]);
 	const labelsOf = new Map(listed.map((issue) => [issue.number, issue.labels]));
-	return { issues: [...all].sort((a, b) => a - b), changeOf, labelsOf };
+	return { issues: [...all].sort((a, b) => a - b), changeOf, commentsOf, labelsOf };
 }
 
 export type LocksOfThisTick = {
@@ -96,7 +114,13 @@ function issuesNotOpenWhoseLockThisMachineEnds(
 }
 
 type Remembered = Map<number, { readonly change: string; readonly read: IssueRead }>;
-type Memory = { readonly remembered: Remembered; readonly failed: SaidOfAnIssue; readonly locks: LocksOnTheReads };
+type ShortLists = Map<number, { readonly counted: number; readonly since: number }>;
+type Memory = {
+	readonly remembered: Remembered;
+	readonly failed: SaidOfAnIssue;
+	readonly shortLists: ShortLists;
+	readonly locks: LocksOnTheReads;
+};
 export type IssuesOfThisTick = Map<number, IssueRead>;
 type ReadsOfThisTick = {
 	readonly issues: IssuesOfThisTick;
@@ -111,11 +135,40 @@ function sayOnce(host: Host, failed: SaidOfAnIssue, issue: number, line: string,
 	}
 }
 
-function readInFull(host: Host, memory: Memory, issue: number, change: string | undefined, print: Print) {
-	const { remembered, failed, locks } = memory;
-	try {
-		const read = readIssueForTick(host, issue, locks.holds(issue));
+export const MOST_WAIT_FOR_A_COUNTED_COMMENT_MS = 60_000;
+
+function withItsListCompared(read: IssueRead, counted: number): IssueRead {
+	return read.commentsInTheList < counted ? { ...read, listIsShort: true } : read;
+}
+
+function waitsForACountedComment(host: Host, memory: Memory, read: IssueRead, counted: number, print: Print): boolean {
+	const { failed, shortLists } = memory;
+	const issue = read.view.number;
+	const inTheList = read.commentsInTheList;
+	if (!read.listIsShort) {
 		failed.delete(issue);
+		shortLists.delete(issue);
+		return false;
+	}
+	const known = shortLists.get(issue);
+	const since = known?.counted === counted ? known.since : host.now();
+	shortLists.set(issue, { counted, since });
+	const waits = host.now() - since < MOST_WAIT_FOR_A_COUNTED_COMMENT_MS;
+	const next = waits ? "waits and reads the issue again" : "goes on with that list, because it stayed short";
+	sayOnce(host, failed, issue, `the poll counted ${counted} comments, but the list holds ${inTheList}: ${next}`, print);
+	return waits;
+}
+
+function readInFull(host: Host, memory: Memory, issue: number, matter: Matter, print: Print) {
+	const { remembered, failed, locks } = memory;
+	const change = matter.changeOf.get(issue);
+	try {
+		const counted = matter.commentsOf.get(issue) ?? 0;
+		const read = withItsListCompared(readIssueForTick(host, issue, locks.holds(issue)), counted);
+		if (waitsForACountedComment(host, memory, read, counted, print)) {
+			remembered.delete(issue);
+			return locks.on({ ...read, view: { ...read.view, missesACountedComment: true } });
+		}
 		if (change === undefined) {
 			remembered.delete(issue);
 		} else {
@@ -136,13 +189,14 @@ function readIssuesThatMatter(
 	machine: ThisMachineHere,
 	print: Print,
 ): ReadsOfThisTick {
-	const { remembered, failed, locks } = memory;
+	const { remembered, failed, shortLists, locks } = memory;
 	const matter = whatMatters(listed, machine);
 	let anIssueChanged = false;
-	for (const issue of [...remembered.keys(), ...failed.keys()]) {
+	for (const issue of [...remembered.keys(), ...failed.keys(), ...shortLists.keys()]) {
 		if (!matter.issues.includes(issue)) {
 			remembered.delete(issue);
 			failed.delete(issue);
+			shortLists.delete(issue);
 		}
 	}
 	const issues: IssuesOfThisTick = new Map();
@@ -166,14 +220,13 @@ function readIssuesThatMatter(
 			continue;
 		}
 		const known = remembered.get(issue);
-		const change = matter.changeOf.get(issue);
-		const unchanged = known !== undefined && known.change === change;
+		const unchanged = known !== undefined && known.change === matter.changeOf.get(issue);
 		if (known && unchanged && !host.taskOwnerId && !machine.localIssues.includes(issue)) {
 			issues.set(issue, locks.on(known.read));
 			continue;
 		}
 		anIssueChanged ||= !unchanged;
-		const read = readInFull(host, memory, issue, change, print);
+		const read = readInFull(host, memory, issue, matter, print);
 		if (read) {
 			issues.set(issue, read);
 		}
@@ -183,15 +236,17 @@ function readIssuesThatMatter(
 
 type ReadIdentity = Pick<Host, "markAuthor" | "reviewerLogin" | "taskOwnerId" | "targetBranch">;
 type OfARepository = ReadIdentity & {
-	readonly actions: Pick<Host, "branchesToConfirm" | "mergeFailures" | "pushFailures">;
+	readonly actions: Pick<Host, "branchesToConfirm" | "mergeFailures" | "pushFailures" | "baseFailures">;
 	readonly issues: Remembered;
 	readonly failedReads: SaidOfAnIssue;
+	readonly shortLists: ShortLists;
 	readonly badLocks: SaidOfAnIssue;
 	readonly prerequisites: PrerequisiteMemory;
 	landing: LandingMemory;
 	costOfAPoll: string | undefined;
+	lastPollSize?: PollSize;
 };
-export type WatchMemory = Map<string, OfARepository>;
+export type WatchMemory = Map<string, OfARepository> & { observePoll?: ObservePoll };
 
 export function memoryOf(
 	memory: WatchMemory,
@@ -212,9 +267,15 @@ export function memoryOf(
 		reviewerLogin,
 		taskOwnerId,
 		targetBranch,
-		actions: known?.actions ?? { branchesToConfirm: new Set(), mergeFailures: new Map(), pushFailures: new Map() },
+		actions: known?.actions ?? {
+			branchesToConfirm: new Set(),
+			mergeFailures: new Map(),
+			pushFailures: new Map(),
+			baseFailures: new Map(),
+		},
 		issues: new Map(),
 		failedReads: new Map(),
+		shortLists: new Map(),
 		badLocks: new Map(),
 		prerequisites: emptyPrerequisiteMemory(),
 		landing: emptyLandingMemory(),
@@ -259,7 +320,13 @@ export function readsOfRepository(
 ) {
 	const remembered = memoryOf(memory, host.repository, host);
 	const observedAt = host.now();
-	const poll = pollRepository(host.gh, host.repository, checkWatchPage(host), host.targetBranch);
+	let poll: Poll | undefined;
+	try {
+		poll = pollRepository(host.gh, host.repository, checkWatchPage(host), host.targetBranch, remembered.lastPollSize);
+	} finally {
+		memory.observePoll?.(host.repository, poll);
+	}
+	remembered.lastPollSize = { issues: poll.issues.length, pulls: poll.pullRequests.length };
 	const landing = landingForPoll(remembered, poll);
 	if (!landing) {
 		print(`${host.repository}: the poll no longer gives a repository ID, so pull request decisions wait.`);
@@ -275,19 +342,30 @@ export function readsOfRepository(
 		.filter((local) => local.facts.repository === host.repository)
 		.map((local) => local.facts.issue);
 	const readEachTick = [...localIssues, ...issuesNotOpenWhoseLockThisMachineEnds(host, locks, poll.issues)];
-	const machine = { places: settings.machine.places, localIssues: readEachTick };
+	const landingOnly = otherAssignments(host, settings, poll, landing, print);
+	for (const issue of readEachTick) {
+		landingOnly.delete(issue);
+	}
+	const machine = { places: settings.machine.places, localIssues: readEachTick, landingOnly };
 	const onTheReads = locksOnTheReads(host, locks);
-	const memoryOfTheReads = { remembered: remembered.issues, failed: remembered.failedReads, locks: onTheReads };
+	const { issues: rememberedReads, failedReads: failed, shortLists } = remembered;
+	const memoryOfTheReads = { remembered: rememberedReads, failed, shortLists, locks: onTheReads };
 	const reads = readIssuesThatMatter(host, memoryOfTheReads, poll.issues, machine, print);
 	const { issues } = reads;
 	const gotNotes = issuesWhoseRunGotNotes(host, runsHere);
-	const landed = landing ? withLandings(host, issues, poll.pullRequests, landing, print, gotNotes) : issues;
-	const wantsAStart = (view: IssueView) =>
-		mayStart(view) &&
-		startWithNoPrerequisite(view, { ...settings.machine, localRuns: [] }, settings.limits, observedAt).kind ===
-			"wants-a-start";
+	const landed = landing
+		? withLandings(host, issues, poll.pullRequests, landing, print, gotNotes, poll.newestBase?.commit)
+		: issues;
+	const wantsAStart = (view: IssueView) => {
+		if (!mayStart(view)) {
+			return false;
+		}
+		const { kind } = startWithNoPrerequisite(view, { ...settings.machine, localRuns: [] }, settings.limits, observedAt);
+		return kind === "wants-a-start" || kind === "update-branch";
+	};
 	return {
 		repositoryId: poll.repositoryId,
+		landingOnly,
 		nearby: {
 			observedAt,
 			poll,

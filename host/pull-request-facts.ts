@@ -1,5 +1,4 @@
 import { fastHeadWithItsChecks, type HeadWithItsChecks, headWithItsChecks } from "../github/checks.ts";
-import { permissionsLookedUpOnce } from "../github/comments.ts";
 import { failedChecksOf } from "../github/failed-checks.ts";
 import { branchName } from "../github/names.ts";
 import type { PolledPullRequest } from "../github/poll.ts";
@@ -11,7 +10,7 @@ import {
 	type ListedPullRequest,
 	readBranchTip,
 } from "../github/pull-requests.ts";
-import { type ReviewFacts, reviewFactsOf } from "../github/reviews.ts";
+import type { ReviewFacts } from "../github/reviews.ts";
 import { backoffOfTheStep } from "../loop/budget.ts";
 import {
 	fastTrackThatWaitsForItsChecks,
@@ -22,9 +21,10 @@ import {
 } from "../loop/landing.ts";
 import { ruleAllowsTheMergeButForItsPaths } from "../loop/merge-rule.ts";
 import type { ChecksOfAFastTrack, ChecksVerdict, FailedChecks, IssueView, MergeState } from "../loop/world.ts";
+import { approvalBeforeBaseMerges } from "./approval.ts";
 import { secretsOfTheMachine } from "./engine.ts";
 import { messageOf } from "./error-facts.ts";
-import { pullReviews, readPullForIssue } from "./pull-inputs.ts";
+import { readPullForIssue, reviewFacts } from "./pull-inputs.ts";
 import type { Host } from "./tick-state.ts";
 
 type StateOfThisTick = {
@@ -41,6 +41,7 @@ export type PullRequestFacts = {
 	readonly headSeenAt: number;
 	readonly labels: readonly string[];
 	readonly reviews: ReviewFacts;
+	readonly proof?: { base: string; approval: ReturnType<typeof approvalBeforeBaseMerges> } | undefined;
 	readonly changedPaths: ChangedPaths | undefined;
 	readonly merged: boolean;
 	readonly checkFailure?: { readonly count: number; readonly retryAt: number } | undefined;
@@ -69,15 +70,13 @@ function factsOf(
 	before: PullRequestFacts | undefined,
 	seenBeforeReview?: number,
 ): PullRequestFacts {
-	const { gh, repository, reviewerLogin } = host;
-	const who = { reviewer: reviewerLogin, author: listed.author, permissionOf: permissionsLookedUpOnce(gh, repository) };
 	return {
 		number: listed.number,
 		head: listed.head,
 		branchTip: listed.branchTip,
 		headSeenAt: before?.headSeenAt ?? seenBeforeReview ?? host.now(),
 		labels: host.taskOwnerId ? [] : listed.labels,
-		reviews: reviewFactsOf(pullReviews(host, issue, listed.number), listed.head, who),
+		reviews: reviewFacts(host, issue, listed.number, listed.head),
 		changedPaths: before?.changedPaths,
 		merged: false,
 		checkFailure: before?.checkFailure,
@@ -371,7 +370,13 @@ export function readForTheGate(host: Host, remembered: RememberedPullRequests, v
 	}
 	const current = known.headContradicted ? factsOf(host, listed, view.number, undefined) : known.facts;
 	const changedPaths = current.changedPaths ?? changedPathsOf(host.gh, host.repository, listed.number, now.base);
-	const facts = { ...current, changedPaths };
+	const base = now.defaultBase;
+	let proof = current.proof?.base === base ? current.proof : undefined;
+	if (base && !proof && !current.reviews.approvedOnHead && current.reviews.earlierApprovals.length) {
+		const approval = approvalBeforeBaseMerges(host, current.head, base, current.reviews.earlierApprovals);
+		proof = { base, approval };
+	}
+	const facts = { ...current, changedPaths, proof };
 	remembered.set(view.number, { listed, facts });
 	return { facts, mergeState: mergeStateOf(now.mergeState, facts) };
 }

@@ -2,6 +2,8 @@
 
 **Tests only.** A builder can leave a compact checkpoint on the issue. If the next attempt dies, a fresh builder can recover it. After another builder publishes a ready handoff, the reviewer can still see the checkpoint without seeing the old discussion. It records what a builder **reported**, not what is true now.
 
+**No checkpoint needed for the ordinary report.** After two repairs the next reader may see only the second repair's summary. [The builder](../prompts/roles/builder.md) restates the reason that still matters there, with a direct source rather than a trail of earlier reports. The host identifies the latest report, not the truth of claims inside it. Even a verified source for a past check says nothing about whether it passed on a new head.
+
 ## Opt in for one handoff
 
 End the existing `finish.summary` with a blank line and this visible fence after the ordinary report. Close any earlier code fence first. If mixed line endings make it unclear whether the example ended, it stays ordinary text. No prompt requests a checkpoint, and there is no new tool or required field.

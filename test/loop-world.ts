@@ -32,6 +32,7 @@ import {
 	OUTCOMES_THAT_MOVE_THE_HEAD_OF_AN_OPEN_PULL_REQUEST_IN_THE_WORLD,
 	openOrPushThePullRequest,
 	type PullTally,
+	pushNow,
 	RULES,
 	type WorldPull,
 } from "./loop-pull-world.ts";
@@ -534,6 +535,21 @@ function applyOne(world: World, machine: WorldMachine, action: Action, seen: See
 		case "ask-owner":
 			askOwner(world, machine, action, budget);
 			return;
+		case "update-branch": {
+			const issue = world.issues.find((each) => each.number === action.issue);
+			const pull = issue?.pull;
+			if (
+				issue?.open &&
+				pull &&
+				!pull.merged &&
+				pull.mergeState === "behind" &&
+				pull.head === action.head &&
+				writes(world, budget, `update of #${action.pullRequest}`)
+			) {
+				pushNow(world, pull);
+			}
+			return;
+		}
 		case "merge":
 			if (writes(world, budget, `merge of #${action.pullRequest}`)) {
 				mergeInTheWorld(world, machine, action);

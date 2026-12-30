@@ -45,7 +45,7 @@ function afterCreate(publication: Publication, alreadyClosed: readonly number[])
 	return openPullRequest;
 }
 
-function unfinishedIssue({ tick: { host }, lock }: Publication) {
+export function unfinishedIssue({ tick: { host }, lock }: Publication) {
 	const read = readIssueForTick(host, lock.issue, true);
 	if (!read.view.open || read.stop || read.marks.some(({ mark }) => mark.run === lock.data.run)) {
 		throw new Error(
@@ -53,11 +53,6 @@ function unfinishedIssue({ tick: { host }, lock }: Publication) {
 		);
 	}
 	return read.view;
-}
-
-export function headBeforeFailureComment(publication: Publication) {
-	unfinishedIssue(publication);
-	return headUnderLiveLock(publication);
 }
 
 function beforeRecoveryWrite(publication: Publication, alreadyClosed: readonly number[]) {
@@ -89,7 +84,7 @@ export function requireRecoveredPullRequest(
 	}
 }
 
-function headUnderLiveLock(publication: Publication) {
+export function headUnderLiveLock(publication: Publication) {
 	const {
 		tick: { host },
 		lock,

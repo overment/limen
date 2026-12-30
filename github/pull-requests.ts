@@ -1,6 +1,7 @@
+import { FULL_COMMIT } from "../host/build.ts";
 import type { Exec } from "../host/exec.ts";
 import { type Fields, fieldsOf, labelNamesOf, loginOf, numberIn, readObject, readPages, textIn } from "./api-json.ts";
-import { branchName, sameName } from "./names.ts";
+import { branchName, REVIEW_LABEL, sameName } from "./names.ts";
 
 export type ListedPullRequest = {
 	readonly number: number;
@@ -18,6 +19,7 @@ type PullRequestNow = {
 	readonly head: string;
 	readonly mergeState: string;
 	readonly base: string | undefined;
+	readonly defaultBase?: string;
 };
 
 const PULL_REQUESTS_ON_ONE_PAGE = 100;
@@ -129,19 +131,84 @@ export function checkDefaultBase(gh: Exec, repository: string, base: string): vo
 	}
 }
 
+type LandingTarget = {
+	readonly branch: string;
+	readonly base: string;
+	readonly reviewLabel: boolean;
+	readonly resolution: boolean;
+	readonly tree?: string;
+	readonly rebase: boolean;
+};
+
+function confirmMergeTree(
+	gh: Exec,
+	fields: Fields,
+	pull: ReturnType<typeof listedPullRequestOf>,
+	landing: LandingTarget,
+) {
+	const sha = fields.merge_commit_sha;
+	const what = `the test merge of #${pull.number}`;
+	if (landing.rebase && fields.commits !== 1) {
+		throw Error(`Cannot prove the resulting tree from ${what}`);
+	}
+	if (sha === null || sha === undefined) {
+		return;
+	}
+	if (typeof sha !== "string" || !FULL_COMMIT.test(sha)) {
+		throw Error(`Invalid commit for ${what}`);
+	}
+	const preview = readObject(gh, `repos/${pull.target}/git/commits/${sha}`, what);
+	const parents = preview.parents;
+	if (preview.sha !== sha || !Array.isArray(parents) || parents.length !== 2) {
+		throw Error(`Cannot identify ${what} and its parents`);
+	}
+	const base = textIn(fieldsOf(parents[0], what), "sha", what);
+	if (
+		!FULL_COMMIT.test(base) ||
+		fieldsOf(parents[1], what).sha !== pull.head ||
+		(base === landing.base && partOf(preview, "tree", what).sha !== landing.tree)
+	) {
+		throw Error(`The parents or tree of ${what} differ from the checked batch`);
+	}
+}
+
+function confirmLandingBase(
+	gh: Exec,
+	fields: Fields,
+	pull: ReturnType<typeof listedPullRequestOf>,
+	landing: LandingTarget,
+	what: string,
+) {
+	if (
+		pull.base !== landing.branch ||
+		fields.draft === true ||
+		(!landing.resolution && fields.mergeable !== true) ||
+		(pull.labels.includes(REVIEW_LABEL) && !landing.reviewLabel)
+	) {
+		throw Error(`cannot confirm ${what} still matches the landing on ${landing.branch}`);
+	}
+	if (landing.tree) {
+		confirmMergeTree(gh, fields, pull, landing);
+	}
+}
+
 export function readPullRequest(
 	gh: Exec,
 	repository: string,
 	number: number,
 	targetBranch?: string,
-	run?: RunOfAnIssue,
+	run?: RunOfAnIssue & { readonly confirmRoute?: true; readonly landing?: LandingTarget },
 ): PullRequestNow {
 	const what = `the pull request #${number}`;
 	const fields = readObject(gh, `repos/${repository}/pulls/${number}`, what);
-	if (targetBranch !== undefined) {
+	if (targetBranch !== undefined || run?.confirmRoute) {
 		const pull = listedPullRequestOf(fields, repository, targetBranch);
 		if (pull.number !== number || !sameName(pull.target, repository) || !pull.toTheDefaultBranch) {
-			throw new Error(`cannot confirm ${what} targets ${repository}:${targetBranch} as a non-default base`);
+			const expected = targetBranch ? `${targetBranch} as a non-default base` : "the default branch";
+			throw new Error(`cannot confirm ${what} targets ${repository}:${expected}`);
+		}
+		if (run?.landing) {
+			confirmLandingBase(gh, fields, pull, run.landing, what);
 		}
 		if (run && !isThePullRequestOfTheRun(pull, run)) {
 			throw new Error(`cannot confirm ${what} belongs to issue #${run.issue}`);
@@ -149,13 +216,29 @@ export function readPullRequest(
 	}
 	const computed = fields.mergeable !== null && typeof fields.mergeable_state === "string";
 	const base = fields.base;
+	const sha = base && typeof base === "object" && "sha" in base && typeof base.sha === "string" ? base.sha : undefined;
 	return {
-		base: base && typeof base === "object" && "sha" in base && typeof base.sha === "string" ? base.sha : undefined,
+		base: sha,
+		...(sha && isDefaultBase(base, repository) && { defaultBase: sha }),
 		open: fields.state === "open",
 		merged: fields.merged === true,
 		head: textIn(partOf(fields, "head", what), "sha", what),
-		mergeState: computed ? textIn(fields, "mergeable_state", what) : STATE_BEFORE_GITHUB_COMPUTED_IT,
+		mergeState: computed ? computedState(fields, what) : STATE_BEFORE_GITHUB_COMPUTED_IT,
 	};
+}
+
+function isDefaultBase(value: unknown, repository: string): boolean {
+	const base = fieldsOf(value, "the base");
+	if (!base.repo || typeof base.ref !== "string" || !base.ref) {
+		return false;
+	}
+	const repo = fieldsOf(base.repo, "the base repository");
+	return base.ref === repo.default_branch && typeof repo.full_name === "string" && sameName(repo.full_name, repository);
+}
+
+function computedState(fields: Fields, what: string): string {
+	const state = textIn(fields, "mergeable_state", what);
+	return state === "behind" && fields.mergeable !== true ? STATE_BEFORE_GITHUB_COMPUTED_IT : state;
 }
 
 export function readBranchTip(gh: Exec, repository: string, branch: string): string {

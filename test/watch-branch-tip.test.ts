@@ -3,7 +3,7 @@ import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { readStoredApps, storeApp } from "../apps/config.ts";
-import { PULL_REQUESTS_ON_ONE_PAGE } from "../github/poll.ts";
+import { pollSize } from "../github/poll-size.ts";
 import { limenPlacesOf } from "../host/limen-home.ts";
 import { drainFileIn } from "../host/machine.ts";
 import { BUILDER } from "./app-command-world.ts";
@@ -104,13 +104,14 @@ for (const [change, fields] of Object.entries(DURING_REVIEW)) {
 				anOperatorDeletesTheLock(remoteOfTheLocks, 7);
 			}
 		});
-		stopAfter(13);
+		stopAfter(14);
 		assert.equal(await world.watch(), 0, world.lines.join("\n"));
 		const readsOf = ticksThatRead(world);
-		assert.deepEqual(readsOf(REVIEWS), [1, 9]);
-		assert.deepEqual(readsOf(`${PULL}/merge`), change === "failed check" ? [] : [13]);
+		const final = change === "failed check" || !originalId ? [] : [14];
+		assert.deepEqual(readsOf(REVIEWS), [1, 9, ...final]);
+		assert.deepEqual(readsOf(`${PULL}/merge`), final);
 		assert.deepEqual(readsOf(FILES), [5, change === "failed check" ? 9 : 13]);
-		assert.deepEqual(readsOf(CHECKS), [5, change === "failed check" ? 10 : 13]);
+		assert.deepEqual(readsOf(CHECKS), [5, change === "failed check" ? 10 : 13, ...final]);
 	});
 }
 
@@ -122,6 +123,8 @@ const REVIEW_OBSERVATIONS = {
 	"conflicting tip to another base": { continuous: false, first: { number: 1, base: "release", polledTip: OLDER } },
 	"matching tip to another base": { continuous: true, first: { number: 1, base: "release", polledTip: HEAD } },
 };
+
+const boundary = pollSize({ issues: 1, pulls: 1 }, { issues: 0, pulls: 0 }, true, true).pulls;
 
 for (const [observation, { continuous, first }] of Object.entries(REVIEW_OBSERVATIONS)) {
 	test(`review timing follows the poll: ${observation}`, async () => {
@@ -147,22 +150,24 @@ for (const [observation, { continuous, first }] of Object.entries(REVIEW_OBSERVA
 					return;
 				}
 				github.pullRequests.unshift({ ...pull, ...first });
-				for (let i = 1; i < PULL_REQUESTS_ON_ONE_PAGE; i++) {
+				for (let i = 1; i < boundary; i++) {
 					github.pullRequests.push({ ...pull, number: 10 + i, head: `other/${i}` });
 				}
 			}
 			if (number === 7 && !disappeared) {
 				assert.deepEqual(requestsOf(calls), [pollOf(ALPHA), pollOf(ALPHA)]);
+				assert.ok(calls[1]?.argv.includes(`pullRequestsAfter=${boundary}`));
 				github.pullRequests.splice(0, github.pullRequests.length, pull);
 			}
 			if (number === 8) {
 				anOperatorDeletesTheLock(remoteOfTheLocks, 7);
 			}
 		});
-		stopAfter(13);
+		stopAfter(14);
 		assert.equal(await world.watch(), 0, world.lines.join("\n"));
 		const readsOf = ticksThatRead(world);
-		assert.deepEqual(readsOf(`${pr}/reviews?per_page=100`), [1, 9]);
+		const final = continuous ? 11 : 14;
+		assert.deepEqual(readsOf(`${pr}/reviews?per_page=100`), [1, 9, final]);
 		const files = readsOf(`${pr}/files?per_page=100`);
 		const checks = readsOf(CHECKS);
 		const merge = readsOf(`${pr}/merge`);
@@ -170,8 +175,8 @@ for (const [observation, { continuous, first }] of Object.entries(REVIEW_OBSERVA
 			{ files, checks, merge },
 			{
 				files: [5, continuous ? 9 : 13],
-				checks: [5, continuous ? 10 : 13],
-				merge: [continuous ? 10 : 13],
+				checks: [5, continuous ? 10 : 13, final],
+				merge: [final],
 			},
 		);
 	});
@@ -202,13 +207,13 @@ for (const [problem, { rows, remaining, reason }] of Object.entries(BEFORE_REVIE
 			if (number === 5) {
 				const listed = (rows ?? [main, alternative]).map((row) => ({ ...pull, ...row }));
 				github.pullRequests.splice(0, 1, ...listed);
-				for (let i = 1; i < PULL_REQUESTS_ON_ONE_PAGE; i++) {
+				for (let i = 1; i < boundary; i++) {
 					github.pullRequests.push({ ...pull, number: 10 + i, head: `other/${i}` });
 				}
 				if (!rows) {
 					pushTo(OLDER);
 					github.failWhen = (argv) =>
-						argv.includes(`pullRequestsAfter=${PULL_REQUESTS_ON_ONE_PAGE}`) ? "HTTP 502" : undefined;
+						argv.some((field) => field.startsWith("pullRequestsAfter=")) ? "HTTP 502" : undefined;
 				}
 			}
 			if (number === 6) {
@@ -226,21 +231,22 @@ for (const [problem, { rows, remaining, reason }] of Object.entries(BEFORE_REVIE
 				anOperatorDeletesTheLock(remoteOfTheLocks, 7);
 			}
 		});
-		stopAfter(11);
+		stopAfter(12);
 		assert.equal(await world.watch(), 0, world.lines.join("\n"));
 		const readsOf = ticksThatRead(world);
 		const pr = `repos/${ALPHA}/pulls/${remaining.number}`;
 		const merge = readsOf(`${pr}/merge`);
 		const unique = world.ticks.find((tick) => tick.number === 7);
-		const merged = world.ticks.find((tick) => tick.number === merge[0]);
-		assert.ok(unique && merged);
-		assert.equal(merged.clockMs - unique.clockMs, 60_000);
+		const checked = world.ticks.find((tick) => tick.number === 11);
+		assert.ok(unique && checked);
+		assert.equal(checked.clockMs - unique.clockMs, 60_000);
 		assert.deepEqual(requestsOf(world.ticks[5]?.calls ?? []), [pollOf(ALPHA), pollOf(ALPHA)]);
+		assert.ok(world.ticks[5]?.calls[1]?.argv.includes(`pullRequestsAfter=${boundary}`));
 		const sameNumber = remaining.number === main.number;
 		assert.deepEqual(readsOf(`${pr}/files?per_page=100`), sameNumber ? [5, 11] : [11]);
-		assert.deepEqual(readsOf(CHECKS), [5, 11]);
-		assert.deepEqual(merge, [11]);
-		assert.deepEqual(readsOf(`${pr}/reviews?per_page=100`), sameNumber ? [1, 7, 9] : [7, 9]);
+		assert.deepEqual(readsOf(CHECKS), [5, 11, 12]);
+		assert.deepEqual(merge, [12]);
+		assert.deepEqual(readsOf(`${pr}/reviews?per_page=100`), sameNumber ? [1, 7, 9, 12] : [7, 9, 12]);
 		assert.match(world.lines.join("\n"), reason);
 	});
 }
@@ -269,14 +275,14 @@ test("a failed rule refresh cannot hide a head change before a reviewer lock", a
 			anOperatorDeletesTheLock(remoteOfTheLocks, 7);
 		}
 	});
-	stopAfter(23);
+	stopAfter(24);
 	assert.equal(await world.watch(), 0, world.lines.join("\n"));
 	const readsOf = ticksThatRead(world);
-	assert.deepEqual(readsOf(rule), [1, 17, 19]);
-	assert.deepEqual(readsOf(REVIEWS), [1, 19]);
+	assert.deepEqual(readsOf(rule), [1, 17, 19, 24]);
+	assert.deepEqual(readsOf(REVIEWS), [1, 19, 24]);
 	assert.deepEqual(
 		{ files: readsOf(FILES), checks: readsOf(CHECKS), merge: readsOf(`${PULL}/merge`) },
-		{ files: [5, 23], checks: [5, 23], merge: [23] },
+		{ files: [5, 23], checks: [5, 23, 24], merge: [24] },
 	);
 });
 
@@ -327,13 +333,13 @@ test("the pull request catches up without an issue edit: read the new checks and
 			approveOn(HEAD, OWNER);
 		}
 	});
-	stopAfter(8);
+	stopAfter(9);
 	assert.equal(await world.watch(), 0, world.lines.join("\n"));
 	const readsOf = ticksThatRead(world);
-	assert.deepEqual(readsOf(REVIEWS), [1, 4, 8]);
-	assert.deepEqual(readsOf(CHECKS), [5, 6, 8]);
-	assert.deepEqual(readsOf(STATUS), [5, 6, 8]);
-	assert.deepEqual(readsOf(`${PULL}/merge`), [8]);
+	assert.deepEqual(readsOf(REVIEWS), [1, 4, 8, 9]);
+	assert.deepEqual(readsOf(CHECKS), [5, 6, 9]);
+	assert.deepEqual(readsOf(STATUS), [5, 6, 9]);
+	assert.deepEqual(readsOf(`${PULL}/merge`), [9]);
 	assert.equal(pull.mergedHead, HEAD);
 });
 
@@ -399,13 +405,13 @@ test("a REST disagreement invalidates passed checks and an approval even when th
 			approveOn(HEAD, OWNER);
 		}
 	});
-	stopAfter(9);
+	stopAfter(10);
 	assert.equal(await world.watch(), 0, world.lines.join("\n"));
 	const readsOf = ticksThatRead(world);
-	assert.deepEqual(readsOf(REVIEWS), [1, 3, 6, 9]);
+	assert.deepEqual(readsOf(REVIEWS), [1, 3, 6, 9, 10]);
 	assert.deepEqual(readsOf(FILES), [1, 6]);
-	assert.deepEqual(readsOf(CHECKS), [2, 7, 8, 9]);
-	assert.deepEqual(readsOf(`${PULL}/merge`), [9]);
+	assert.deepEqual(readsOf(CHECKS), [2, 7, 8, 10]);
+	assert.deepEqual(readsOf(`${PULL}/merge`), [10]);
 	assert.equal(pull.mergedHead, HEAD);
 	assert.equal(github.comments.length, 1);
 });
@@ -423,7 +429,7 @@ for (const reason of ["moved", "denied"]) {
 				argv.includes(REF) ? "Resource not accessible by integration (HTTP 403)" : undefined;
 		}
 		world.afterEachTick.push(({ number }) => {
-			if (number === 2) {
+			if (number === 3) {
 				pull.mergeableState = "dirty";
 			}
 			if (number === 5) {
@@ -436,18 +442,18 @@ for (const reason of ["moved", "denied"]) {
 				github.checks.set(HEAD, [GREEN]);
 			}
 		});
-		stopAfter(8);
+		stopAfter(9);
 		assert.equal(await world.watch(), 0, world.lines.join("\n"));
 		assert.equal(actionLines().length, 2, actionLines().join("\n"));
 		assert.match(actionLines()[0] ?? "", reason === "moved" ? /run\/7 points to 0000000/ : /run\/7.*HTTP 403/);
-		for (const tick of world.ticks.slice(2, 5)) {
+		for (const tick of world.ticks.slice(3, 5)) {
 			assert.deepEqual(requestsOf(tick.calls), [...IDLE_TICK_WITH_A_WAITING_PULL_REQUEST, REF]);
 		}
 		const readsOf = ticksThatRead(world);
-		assert.deepEqual(readsOf(REVIEWS), [1, 6]);
+		assert.deepEqual(readsOf(REVIEWS), [1, 6, 9]);
 		assert.deepEqual(readsOf(FILES), [1, 6]);
-		assert.deepEqual(readsOf(CHECKS), [2, 7, 8]);
-		assert.deepEqual(readsOf(`${PULL}/merge`), [8]);
+		assert.deepEqual(readsOf(CHECKS), [2, 3, 7, 8, 9]);
+		assert.deepEqual(readsOf(`${PULL}/merge`), [9]);
 		assert.equal(pull.mergedHead, HEAD);
 		assert.equal(github.comments.length, 1);
 	});
@@ -468,11 +474,11 @@ test("a replacement writer without the reviewer App cannot merge on its cached a
 			approveOn(HEAD, OWNER);
 		}
 	});
-	stopAfter(4);
+	stopAfter(5);
 	assert.equal(await world.watch(), 0);
 	const readsOf = ticksThatRead(world);
-	assert.deepEqual(readsOf(REVIEWS), [1, 2, 4]);
-	assert.deepEqual(readsOf(`${PULL}/merge`), [4]);
+	assert.deepEqual(readsOf(REVIEWS), [1, 2, 4, 5]);
+	assert.deepEqual(readsOf(`${PULL}/merge`), [5]);
 	assert.equal(pull.mergedHead, HEAD);
 });
 
@@ -495,11 +501,11 @@ test("re-adding a repository after losing the reviewer App cannot merge on the o
 			approveOn(HEAD, OWNER);
 		}
 	});
-	stopAfter(5);
+	stopAfter(6);
 	assert.equal(await world.watch(), 0);
 	const readsOf = ticksThatRead(world);
-	assert.deepEqual(readsOf(REVIEWS), [1, 3, 5]);
-	assert.deepEqual(readsOf(`${PULL}/merge`), [5]);
+	assert.deepEqual(readsOf(REVIEWS), [1, 3, 5, 6]);
+	assert.deepEqual(readsOf(`${PULL}/merge`), [6]);
 	assert.equal(pull.mergedHead, HEAD);
 });
 
@@ -525,18 +531,18 @@ test("removing a sibling repository cannot clear a failed branch confirmation an
 	github.checks.set(HEAD, [GREEN]);
 	github.failWhen = (argv) => (argv.includes(REF) ? "Resource not accessible by integration (HTTP 403)" : undefined);
 	world.afterEachTick.push(({ number }) => {
-		if (number === 2) {
+		if (number === 3) {
 			github.failWhen = () => undefined;
 			github.checks.set(HEAD, [{ status: "in_progress", conclusion: null }]);
 			world.writeConfig({ repositories: [ALPHA] });
 		}
 	});
-	stopAfter(4);
+	stopAfter(5);
 	assert.equal(await world.watch(), 0);
 	assert.equal(pull.mergedHead, undefined, world.lines.join("\n"));
 	const readsOf = ticksThatRead(world);
-	assert.deepEqual(readsOf(REF), [2, 3]);
-	assert.deepEqual(readsOf(CHECKS), [2, 4]);
+	assert.deepEqual(readsOf(REF), [3, 4]);
+	assert.deepEqual(readsOf(CHECKS), [2, 3, 5]);
 	assert.deepEqual(readsOf(`${PULL}/merge`), []);
 });
 
@@ -547,21 +553,21 @@ test("a failed writer replacement after removal preserves the minute before a re
 	const issueToken = api.issueToken;
 	assert.ok(issueToken);
 	world.afterEachTick.push(({ number }) => {
-		if (number === 2) {
+		if (number === 3) {
 			github.failWhen = () => undefined;
 			world.writeConfig({ repositories: [ALPHA] });
 			api.issueToken = () => undefined;
 		}
-		if (number === 3) {
+		if (number === 4) {
 			api.issueToken = issueToken;
 		}
 	});
-	stopAfter(5);
+	stopAfter(7);
 	assert.equal(await world.watch(), 0);
 	const tries = world.ticks.filter(({ calls }) => requestsOf(calls).includes(`${PULL}/merge`));
 	assert.deepEqual(
 		tries.map(({ clockMs }) => clockMs),
-		[15_000, 75_000],
+		[30_000, 105_000],
 		world.lines.join("\n"),
 	);
 	assert.equal(pull.mergedHead, HEAD);
@@ -680,7 +686,7 @@ test("a missing branch holds a cached head; its return alone makes the watch rea
 			pushTo(HEAD);
 		}
 	});
-	stopAfter(8);
+	stopAfter(9);
 	assert.equal(await world.watch(), 0, world.lines.join("\n"));
 	assert.equal(actionLines().length, 2);
 	assert.match(actionLines()[0] ?? "", /pull request #1 .*run\/7.*unavailable.*check the branch and read access/);

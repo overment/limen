@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { RESULT_FILE } from "../extension/record.ts";
+import { BOUNDARY_FILE, RESULT_FILE } from "../extension/record.ts";
 import { FIXED_PROMPT_FILE } from "../extension/work-folder.ts";
 import { RULE_FILE } from "../github/repository-rule.ts";
 import { checkedTarget } from "../github/target-branch.ts";
@@ -20,7 +20,7 @@ import { ALPHA, FAKE_MODEL, TIMES_LONGER_THAN_A_TEST } from "./watch-world.ts";
 
 const api = await fakeGitHubOfThisFile();
 const target = "staging";
-const policy = JSON.stringify({ review: "always", merge: "owner", context: ["VISION.md"] });
+const policy = JSON.stringify({ review: "always", merge: "owner", context: ["VISION.md"], maintainer: "mac" });
 const production = JSON.stringify({ review: "never", merge: "ready" });
 
 function site() {
@@ -53,11 +53,14 @@ function site() {
 }
 
 test(
-	"development branch supplies checkout, context, repair and fresh review but never auto-merge",
+	"development branch supplies checkout, context, repair and fresh review but never auto-merge, and its field maintainer limits no builder; every run reads that the development branch is broken, although the release branch works",
 	TEST_THAT_STARTS_PROCESSES,
 	async () => {
 		const review = site();
 		const { world, github, bare, main, base } = review;
+		const check = { name: "test", status: "completed" };
+		github.checks.set(main, [{ ...check, conclusion: "success" }]);
+		github.checks.set(base, [{ ...check, conclusion: "failure", html_url: "https://ci.example/runs/9" }]);
 		let approvedTicks = 0;
 		review.stopWhen(() => {
 			if (review.marks().length >= 4) {
@@ -96,10 +99,25 @@ test(
 				assert.throws(() => confirmRecordedTarget({ ...switched, targetBranch: "next" }, facts), /target .* changed/);
 				assert.equal(facts?.base, base);
 				const fixed = readFileSync(join(folder.work, FIXED_PROMPT_FILE), "utf8");
+				const message = readFileSync(join(folder.record, "task.md"), "utf8");
+				assert.ok(
+					message.includes(`- State of staging: broken at its commit ${base}, the base of this run.\n`),
+					message,
+				);
+				assert.ok(
+					message.includes(`failed on the commit ${base}: test (failure, https://ci.example/runs/9).`),
+					message,
+				);
+				assert.ok(message.includes("- These failures are already on staging at that commit: "), message);
 				assert.match(fixed, /target branch staging/);
 				assert.match(fixed, /target instructions/);
 				assert.match(fixed, /target vision/);
 				assert.doesNotMatch(fixed, /production only/);
+				assert.equal(
+					existsSync(join(folder.record, BOUNDARY_FILE)),
+					false,
+					"maintainer has no effect with a target branch",
+				);
 			}
 		} finally {
 			review.stopTheEngines();

@@ -7,7 +7,7 @@
 	"type": "module",
 	"scripts": {
 		"check": "tsc --noEmit && biome check --error-on-warnings . && npm test",
-		"test": "PATH=\"$(git --exec-path):$PATH\" node --test --test-timeout=120000 test/*.test.ts",
+		"test": "PATH=\"$(git --exec-path):$PATH\" node --test --test-concurrency=$(node -p 'Math.max(1, Math.min(12, require(\"node:os\").availableParallelism() - 1))') --test-timeout=120000 test/*.test.ts",
 		"typecheck": "tsc --noEmit",
 		"format": "biome check --write .",
 		"limen": "node --disable-warning=ExperimentalWarning bin/limen.ts"

@@ -19,7 +19,7 @@ const ANNOTATIONS_READ_OF_ONE_CHECK = 50;
 const MOST_MS_OF_A_READ_OF_ANNOTATIONS = 10_000;
 const MOST_LINES_OF_ONE_CHECK = 3;
 const MOST_CHARACTERS_OF_A_LINE = 240;
-const MOST_CHARACTERS_OF_A_NAME = 120;
+export const MOST_CHARACTERS_OF_A_NAME = 120;
 const MOST_CHECKS_WITH_WORDS = 10;
 const HEX_DIGITS_OF_A_KEY = 12;
 const NAME_OF_A_CHECK_THAT_HAS_NONE = "a check with no name";
@@ -30,7 +30,7 @@ type Annotation = { readonly level: string; readonly message: string; readonly w
 type Words = Pick<FailedCheck, "outsideTheCode" | "words" | "whyNoWords">;
 type Clean = (text: string, most?: number) => string;
 
-function cleanWith(secrets: readonly string[]): Clean {
+export function cleanWith(secrets: readonly string[]): Clean {
 	return (text, most = MOST_CHARACTERS_OF_A_LINE) => {
 		const letters = [...oneLine(withoutSecrets(text, secrets).replaceAll(/\p{Cc}/gu, " "))];
 		return letters.length > most ? `${letters.slice(0, most).join("").trimEnd()}…` : letters.join("");

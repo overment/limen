@@ -81,7 +81,10 @@ const CHECKS_THAT_A_FAST_TRACK_MERGES_ON = "passed";
 const endedReady = (mark: RunMark) =>
 	mark.state === "ended" && whatTheOutcomeDoes(mark.role, mark.outcome).publishesAPullRequest === true;
 
-const builderRunsOf = (issue: IssueView) => issue.runs.filter((mark) => !isAReview(mark));
+const foundNothingToChange = (mark: RunMark) => whatTheOutcomeDoes(mark.role, mark.outcome).closesTheTask === true;
+
+const builderRunsOf = (issue: IssueView) =>
+	issue.runs.filter((mark) => !isAReview(mark) && !foundNothingToChange(mark));
 
 const newestBuilderRun = (issue: IssueView) => builderRunsOf(issue).at(-1);
 
@@ -139,7 +142,8 @@ export function pullRequestThatAReviewIsDueFor(issue: IssueView): PullRequestVie
 		return undefined;
 	}
 	const wanted = mustGetAReview(landing.rule, pullRequest) && !ruleAllowsTheMerge(issue);
-	const due = pullRequest.reviewOnHead === undefined || pullRequest.reconsider !== undefined;
+	const notReviewed = pullRequest.reviewOnHead === undefined && !pullRequest.carriedApproval?.byReviewer;
+	const due = notReviewed || pullRequest.reconsider !== undefined;
 	return wanted && landing.reviewerRuns && due ? pullRequest : undefined;
 }
 

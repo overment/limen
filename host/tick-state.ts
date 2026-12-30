@@ -1,9 +1,11 @@
 import type { LockPlace } from "../github/claim.ts";
 import { engineLabel, sameName } from "../github/names.ts";
 import { ORIGIN_RUN_OF_THE_LOOP, type Origin } from "../github/origin.ts";
+import type { NewestBase } from "../github/poll.ts";
 import type { IssueRead } from "../github/read.ts";
 import type { TemplateFiles } from "../github/templates.ts";
 import type { Action, IssueView, Limits } from "../loop/world.ts";
+import type { ArtifactRecipe } from "./artifact-config.ts";
 import type { Attempt } from "./attempt-trace.ts";
 import type { EngineChoice } from "./engine.ts";
 import type { Exec } from "./exec.ts";
@@ -14,6 +16,7 @@ import type { SandboxChoice } from "./sandbox-choice.ts";
 import type { UpdateWorkIndex } from "./work-index.ts";
 import type { GitIdentity, LocalCopy } from "./workspace.ts";
 
+type FailedBase = { readonly why: string; readonly nextTryAt: number };
 type FailedMerge = { readonly head: string; readonly attempts: number; readonly nextTryAt: number };
 
 export type Host = {
@@ -31,6 +34,7 @@ export type Host = {
 	readonly fullBuild?: string | undefined;
 	readonly runsRoot: string;
 	readonly dependencyHome?: string;
+	readonly baseArtifacts?: () => ArtifactRecipe | undefined;
 	readonly cloneUrl: string;
 	readonly locks: LockPlace;
 	readonly localCopy: LocalCopy | undefined;
@@ -47,9 +51,12 @@ export type Host = {
 	readonly mergeFailures: Map<number, FailedMerge>;
 	readonly pushOnEvents: boolean;
 	readonly pushFailures: Map<string, string>;
+	readonly baseFailures: Map<string, FailedBase>;
+	readonly timeForBases?: { leftMs: number };
 	readonly outage: Outage;
 	readonly wake: () => void;
 	readonly commitIdentity: GitIdentity | undefined;
+	readonly readerEnvironment?: () => Readonly<Record<string, string>>;
 	readonly limits: Limits;
 	readonly sandbox: SandboxChoice;
 	readonly sandboxAtStart?: () => SandboxChoice;
@@ -60,6 +67,7 @@ export type TickState = {
 	readonly host: Host;
 	readonly read: IssueRead;
 	readonly nearby?: NearbyWork;
+	readonly newestBase?: NewestBase | undefined;
 	readonly runsHere: readonly LocalRunHere[];
 };
 

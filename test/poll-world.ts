@@ -38,9 +38,6 @@ function pageOf(all: readonly unknown[], after: string | undefined, size: number
 	};
 }
 
-const sizeOfAPageThatTheQueryAsksFor = (query: string, list: string) =>
-	Number(new RegExp(`${list}\\(states: OPEN, first: (\\d+),`).exec(query)?.[1]);
-
 export function gitHubWith(
 	issues: readonly unknown[],
 	pullRequests: readonly unknown[],
@@ -51,16 +48,17 @@ export function gitHubWith(
 	const gh: Exec = (call) => {
 		calls.push(call);
 		const field = (name: string) => fieldOf(call.argv, name, call.stdin);
-		const sizeOf = (list: string) => sizeOfAPageThatTheQueryAsksFor(field("query") ?? "", list);
 		const repository = {
 			databaseId: databaseId(calls.length),
 			nameWithOwner: R,
 			owner: { __typename: "User", id: "owner" },
 			visibility: "PUBLIC",
 			defaultBranchRef: { name: "main" },
-			...(field("issues") === "true" ? { issues: pageOf(issues, field("issuesAfter"), sizeOf("issues")) } : {}),
+			...(field("issues") === "true"
+				? { issues: pageOf(issues, field("issuesAfter"), Number(field("issueSize"))) }
+				: {}),
 			...(field("pullRequests") === "true"
-				? { pullRequests: pageOf(pullRequests, field("pullRequestsAfter"), sizeOf("pullRequests")) }
+				? { pullRequests: pageOf(pullRequests, field("pullRequestsAfter"), Number(field("pullSize"))) }
 				: {}),
 			...fields(calls.length),
 		};

@@ -9,6 +9,7 @@ import {
 	realpathSync,
 	renameSync,
 	symlinkSync,
+	unlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
@@ -16,11 +17,11 @@ import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import type { EditOperations, ReadOperations, WriteOperations } from "../extension/guarded-files.ts";
 import { localChatFileIn } from "../extension/local-chat-grant.ts";
-import { localScoutFileIn } from "../extension/local-scout-grant.ts";
+import { localScoutFileIn, scoutTrialFileIn } from "../extension/local-scout-grant.ts";
 import type { RunOptions } from "../extension/options.ts";
 import type { Events } from "../extension/pi-api.ts";
 import { loadPiToolFactories, type PiToolFactories, type ShellOptions, type ToolOfPi } from "../extension/pi-tools.ts";
-import { openRunRecord, RESULT_FILE, WORK_INDEX_FILE } from "../extension/record.ts";
+import { openRunRecord, RESULT_FILE, SCOUT_OFFER_FILE, WORK_INDEX_FILE } from "../extension/record.ts";
 import { wireRun } from "../extension/run.ts";
 import {
 	PROGRAM_OF_EACH_SANDBOX,
@@ -76,7 +77,7 @@ type Given = {
 };
 type ToolCall = { readonly path?: string; readonly content?: string };
 
-type EventOfTheSandbox = "session_start" | "before_agent_start" | "session_shutdown";
+type EventOfTheSandbox = "session_start" | "before_agent_start" | "tool_result" | "session_shutdown";
 type Seen = { readonly folders: Record<string, string>; readonly contexts: Record<string, object | undefined> };
 
 function actsAsPi(name: string, cwd: string, given: Given, seen: Seen): ToolOfPi {
@@ -102,6 +103,7 @@ function fakeEngine() {
 	const handlers: { [K in EventOfTheSandbox]: Events[K][] } = {
 		session_start: [],
 		before_agent_start: [],
+		tool_result: [],
 		session_shutdown: [],
 	};
 	const state: { active?: string[] } = {};
@@ -212,10 +214,17 @@ function chatMachine(platform: string) {
 	const { config } = limenFoldersOf(machine);
 	mkdirSync(config, { recursive: true });
 	const file = localChatFileIn(config);
-	const start = async (repo?: string, role: RunOptions["role"] = "builder", readOnlyFolders: string[] = []) => {
+	const advice: (string | undefined)[] = [];
+	const offers: (string | undefined)[] = [];
+	const start = async (
+		repo?: string,
+		role: RunOptions["role"] = "builder",
+		readOnlyFolders: string[] = [],
+		issue?: number,
+	) => {
 		const run = aRun(undefined);
 		const choice = sandboxChoiceOf({ readOnlyFolders }, machine);
-		writeSandboxSettings(openRunRecord(run.record), choice, repo, repo);
+		writeSandboxSettings(openRunRecord(run.record), choice, repo, repo, issue);
 		const sandbox = readSandboxSettings(run.record, platform);
 		const engine = fakeEngine();
 		const world = {
@@ -247,7 +256,15 @@ function chatMachine(platform: string) {
 		await write.writeFile(notes, role);
 		assert.equal(readFileSync(notes, "utf8"), role);
 		const record = readdirSync(run.record).map((name) => readFileSync(join(run.record, name), "utf8"));
+		offers.push(
+			readdirSync(run.record).includes(SCOUT_OFFER_FILE)
+				? readFileSync(join(run.record, SCOUT_OFFER_FILE), "utf8")
+				: undefined,
+		);
 		const visible = JSON.stringify([engine.tools, spawn, sandboxLine(choice, run.code), record]);
+		const scout = engine.tools.find((tool) => tool.name === "local_scout");
+		const pattern = ["pattern", "baseline-rg"].includes(offers.at(-1) ?? "");
+		assert.equal(JSON.stringify(scout ?? {}).includes("ripgrep"), pattern);
 		for (const privateValue of [GRANT.model, GRANT.key, GRANT.serverName, GRANT.address]) {
 			assert.ok(!visible.includes(privateValue));
 		}
@@ -255,7 +272,9 @@ function chatMachine(platform: string) {
 		assert.ok(active);
 		const [advise] = engine.advice;
 		assert.equal(engine.advice.length, active.includes("local_scout") ? 1 : 0);
-		assert.match(advise?.()?.message.content ?? "`local_scout`", /`local_scout`/);
+		const delivered = advise?.()?.message.content;
+		advice.push(delivered);
+		assert.match(delivered ?? "`local_scout`", /`local_scout`/);
 		assert.equal(advise?.(), undefined);
 		assert.deepEqual(
 			new Set(engine.tools.map((tool) => tool.name)),
@@ -263,10 +282,113 @@ function chatMachine(platform: string) {
 		);
 		return active;
 	};
-	return { file, scoutFile: localScoutFileIn(config), start };
+	return { file, scoutFile: localScoutFileIn(config), trialFile: scoutTrialFileIn(config), start, advice, offers };
 }
 
 for (const platform of ["darwin", "linux"]) {
+	test(`${platform}: the operator can pause ordinary and experimental scouts without turning off other tools`, async () => {
+		const { trialFile, scoutFile, start, advice, offers } = chatMachine(platform);
+		const control = join(dirname(scoutFile), "scout-control.json");
+		const { repository, ...server } = GRANT;
+		const allowed = JSON.stringify({ ...server, repositories: [repository], roles: ["builder"] });
+		const original = await start(repository);
+		writeFileSync(control, '{"enabled":true}', { mode: 0o600 });
+		assert.deepEqual(await start(repository), original);
+		writeFileSync(scoutFile, allowed, { mode: 0o600 });
+		assert.ok((await start(repository)).includes("local_scout"));
+		assert.match(advice.at(-1) ?? "", /wave/);
+		for (const value of ['{"enabled":false}', '{"enabled":"yes"}', "{}", "{", '{"enabled":true,"extra":1}']) {
+			writeFileSync(control, value);
+			assert.deepEqual(await start(repository), original);
+			assert.equal(offers.at(-1), undefined);
+		}
+		writeFileSync(trialFile, JSON.stringify({ repository, role: "builder" }), { mode: 0o600 });
+		writeFileSync(control, '{"enabled":false}');
+		assert.deepEqual(await start(repository), original);
+		writeFileSync(control, '{"enabled":true}');
+		assert.ok((await start(repository)).includes("local_scout"));
+		assert.equal(offers.at(-1), "guided");
+		assert.deepEqual(await start("south/app"), original);
+		assert.equal(readFileSync(scoutFile, "utf8"), allowed);
+	});
+
+	test(`${platform}: the offer follows the issue across attempts, even if the lead never calls`, async () => {
+		const { trialFile, scoutFile, start, offers, advice } = chatMachine(platform);
+		const { repository, ...server } = GRANT;
+		const selector = { repository, role: "builder", compare: "availability" };
+		writeFileSync(trialFile, JSON.stringify(selector), { mode: 0o600 });
+		const run = (issue: number) => start(repository, "builder", [], issue);
+		const direct = await run(1);
+		assert.ok(!direct.includes("local_scout"));
+		writeFileSync(scoutFile, JSON.stringify({ ...server, repositories: [repository], roles: ["builder"] }), {
+			mode: 0o600,
+		});
+		assert.deepEqual(await run(1), direct);
+		assert.ok((await run(2)).includes("local_scout"));
+		assert.deepEqual(await run(1), direct);
+		assert.ok((await start(repository)).includes("local_scout"));
+		unlinkSync(trialFile);
+		assert.ok((await run(1)).includes("local_scout"));
+		assert.deepEqual(offers, [undefined, "direct", "optional", "direct", "baseline", "baseline"]);
+		assert.equal(advice[1], undefined);
+		assert.ok(advice[2] && advice[2] !== advice[5]);
+	});
+
+	test(`${platform}: only the pattern offer advertises the pinned search tool`, async (t) => {
+		const ripgrep = process.env.LIMEN_TEST_RIPGREP;
+		if (!ripgrep) {
+			t.skip("no pinned Nix ripgrep for the search trial");
+			return;
+		}
+		const { trialFile, scoutFile, start, offers } = chatMachine(platform);
+		const { repository, ...server } = GRANT;
+		const selection = { repository, role: "builder", compare: "search", ripgrep };
+		writeFileSync(trialFile, JSON.stringify(selection), { mode: 0o600 });
+		writeFileSync(
+			scoutFile,
+			JSON.stringify({ ...server, repositories: [repository, "south/app"], roles: ["builder"] }),
+			{ mode: 0o600 },
+		);
+		for (const issue of [1, 2]) {
+			assert.ok((await start(repository, "builder", [], issue)).includes("local_scout"));
+		}
+		await start("south/app", "builder", [], 2);
+		assert.deepEqual(offers, ["literal", "pattern", "baseline"]);
+		unlinkSync(trialFile);
+		const pin = join(dirname(scoutFile), "scout-ripgrep.json");
+		writeFileSync(pin, JSON.stringify({ ripgrep }), { mode: 0o600 });
+		for (const issue of [1, 2]) {
+			await start(repository, "builder", [], issue);
+			assert.equal(offers.at(-1), "baseline-rg");
+		}
+		await start(repository, "reviewer");
+		assert.equal(offers.at(-1), undefined);
+		writeFileSync(pin, JSON.stringify({ ripgrep: "/bin/sh" }));
+		await start(repository);
+		assert.equal(offers.at(-1), "baseline");
+	});
+
+	test(`${platform}: a trial changes advice only for an already granted repository and role`, async () => {
+		const { trialFile, scoutFile, start, advice } = chatMachine(platform);
+		const { repository, ...server } = GRANT;
+		const roles = ["builder", "reviewer"];
+		const allow = { ...server, repositories: [repository, "south/app"], roles };
+		writeFileSync(trialFile, JSON.stringify({ repository, role: "builder" }), { mode: 0o600 });
+		assert.ok(!(await start(repository)).includes("local_scout"));
+		writeFileSync(scoutFile, JSON.stringify(allow), { mode: 0o600 });
+		const active = await start(repository);
+		assert.ok(active.includes("local_scout"));
+		assert.deepEqual(await start("south/app"), active);
+		assert.deepEqual(await start(repository, "reviewer"), active);
+		unlinkSync(trialFile);
+		assert.deepEqual(await start(repository), active);
+		const [none, selected, sibling, reviewer, ordinary] = advice;
+		assert.equal(none, undefined);
+		assert.ok(selected && ordinary && selected !== ordinary);
+		assert.equal(sibling, ordinary);
+		assert.equal(reviewer, ordinary);
+	});
+
 	test(`${platform}: local_scout reaches only a named repository and role, and never through a readable key`, async () => {
 		const { scoutFile, start } = chatMachine(platform);
 		const ordinary = ["read", "bash", "job", "edit", "write", "finish", "complain"];

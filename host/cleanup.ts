@@ -12,7 +12,14 @@ import { FULL_COMMIT } from "./build.ts";
 import { REPOSITORY_NAME } from "./config.ts";
 import type { RunInTheFolder } from "./machine.ts";
 import { processesOfTheUser, processPresence } from "./process.ts";
-import { type LocalRunFacts, localRunFrom, localRunText, MOST_LOCAL_BYTES, matchesRunFolder } from "./run-folder.ts";
+import {
+	type LocalRunFacts,
+	localRunFrom,
+	localRunText,
+	MOST_LOCAL_BYTES,
+	matchesRunFolder,
+	roleOfALocalRun,
+} from "./run-folder.ts";
 
 export const KEEP_ENDED_MS = 7 * 24 * 60 * 60 * 1000;
 const SCAN_EVERY_MS = 60 * 60 * 1000;
@@ -38,8 +45,8 @@ function identity(path: string, device: number) {
 }
 
 function closed(root: string, { folder, facts }: Attempt, now: number) {
-	const { repository, issue, attempt, pid, started, review } = facts;
-	const role = review ? "reviewer" : "builder";
+	const { repository, issue, attempt, pid, started } = facts;
+	const role = roleOfALocalRun(facts);
 	if (
 		!REPOSITORY_NAME.test(repository) ||
 		![issue, attempt, pid, started].every((n) => Number.isSafeInteger(n) && n > 0) ||
@@ -85,7 +92,7 @@ function published({ folder, facts }: Attempt, mark: RunMark, machine: string, e
 		mark.machine === machine &&
 		mark.run === facts.run &&
 		mark.attempt === facts.attempt &&
-		mark.role === (facts.review ? "reviewer" : "builder") &&
+		mark.role === roleOfALocalRun(facts) &&
 		handoff.role === mark.role &&
 		mark.outcome === outcomeOf(handoff.role, handoff) &&
 		head === facts.pushed &&

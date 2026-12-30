@@ -1,4 +1,5 @@
 import { type Reference, referenceList, repeatedKeys } from "../extension/references.ts";
+import { NAME_IN_A_LABEL } from "../host/config-fields.ts";
 import { type Exec, succeeded } from "../host/exec.ts";
 import { MERGE_METHODS, MERGE_RULES, REVIEW_RULES, type RepositoryRule } from "../loop/world.ts";
 import { type Fields, fieldsOf, oneObjectOrItsFault, parseJson } from "./api-json.ts";
@@ -68,6 +69,7 @@ export type RuleRead = {
 	readonly rule: RepositoryRule;
 	readonly context: readonly string[];
 	readonly knowledge?: readonly Reference[];
+	readonly maintainer?: string;
 	readonly problem: string | undefined;
 	readonly found: boolean;
 };
@@ -77,7 +79,8 @@ const THE_RULE_FILE = `the rule file ${RULE_FILE}`;
 export const DEFAULT_RULE: RepositoryRule = { review: "label", merge: "approved", method: "squash" };
 const RULE_OF_A_WRONG_FILE: RepositoryRule = { ...DEFAULT_RULE, merge: "owner" };
 const CHOICES = { review: REVIEW_RULES, merge: MERGE_RULES, method: MERGE_METHODS } as const;
-const FIELDS = [...Object.keys(CHOICES), CONTEXT_FIELD, "knowledge"];
+export const MAINTAINER_FIELD = "maintainer";
+const FIELDS = [...Object.keys(CHOICES), CONTEXT_FIELD, "knowledge", MAINTAINER_FIELD];
 
 const wrong = (problem: string): RuleRead => ({ rule: RULE_OF_A_WRONG_FILE, context: [], problem, found: true });
 
@@ -91,6 +94,15 @@ function choiceOf<T extends string>(fields: Fields, name: string, choices: reado
 	const choice = choices.find((candidate) => candidate === value);
 	const problem = `has ${JSON.stringify(value)} in the field "${name}", which is not one of ${choices.join(", ")}`;
 	return choice === undefined ? { problem } : { value: choice };
+}
+
+function placeOf(value: unknown, field: string): Choice<string> {
+	if (value === undefined) {
+		return {};
+	}
+	return typeof value === "string" && NAME_IN_A_LABEL.test(value)
+		? { value }
+		: { problem: `has ${JSON.stringify(value)} in the field "${field}", which is not the name of a place` };
 }
 
 export function ruleOfFile(text: string | undefined): RuleRead {
@@ -120,7 +132,8 @@ export function ruleOfFile(text: string | undefined): RuleRead {
 	const merge = choiceOf(fields, "merge", CHOICES.merge);
 	const method = choiceOf(fields, "method", CHOICES.method);
 	const context = contextOf(fields[CONTEXT_FIELD]);
-	const problem = review.problem ?? merge.problem ?? method.problem ?? context.problem;
+	const maintainer = placeOf(fields[MAINTAINER_FIELD], MAINTAINER_FIELD);
+	const problem = review.problem ?? merge.problem ?? method.problem ?? context.problem ?? maintainer.problem;
 	if (problem !== undefined) {
 		return wrong(problem);
 	}
@@ -132,6 +145,7 @@ export function ruleOfFile(text: string | undefined): RuleRead {
 		},
 		context: context.paths,
 		...(knowledge ? { knowledge } : {}),
+		...(maintainer.value ? { maintainer: maintainer.value } : {}),
 		problem: undefined,
 		found: true,
 	};

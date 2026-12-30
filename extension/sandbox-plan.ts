@@ -43,6 +43,7 @@ type SandboxInput = {
 	readonly environment: Readonly<Record<string, string | undefined>>;
 	readonly ownerHome: string;
 };
+type CommandPaths = Pick<SandboxInput, "environment" | "ownerHome" | "readOnly">;
 type PathsThatThePlanResolves = Readonly<Record<string, readonly string[]>>;
 type WritableFolderRulesInput = Pick<
 	SandboxInput,
@@ -65,7 +66,6 @@ const LOGS_OF_NPM_IN_THE_HOME_OF_A_RUN = [".npm", "_logs"] as const;
 const PLAYWRIGHT_KEEPS_THE_BROWSERS_OF_OTHER_RUNS = "1";
 export const SHELL_IN_THE_SANDBOX = "/bin/bash";
 export const INSIDE_THE_SANDBOX_VARIABLE = "LIMEN_INSIDE_THE_SANDBOX";
-
 export const shellQuoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 
 const isWithin = (path: string, root: string) => path === root || path.startsWith(`${root}${sep}`);
@@ -75,7 +75,7 @@ const realPathOrAsWritten = (path: string) => (existsSync(path) ? realpathSync(p
 const realOfEach = (folders: readonly string[]) =>
 	folders.filter((folder) => existsSync(folder)).map((folder) => realpathSync(folder));
 
-function developerToolsOf(environment: Readonly<Record<string, string | undefined>>): DeveloperTools | undefined {
+export function developerToolsOf(environment: SandboxInput["environment"]): DeveloperTools | undefined {
 	const candidates = [environment.DEVELOPER_DIR, COMMAND_LINE_TOOLS, XCODE_SELECT_LINK, XCODE];
 	const folder = candidates.flatMap((path) => (path && existsSync(path) ? [realpathSync(path)] : []))[0];
 	if (folder === undefined) {
@@ -252,7 +252,7 @@ export function checkedSharedFolder(path: string): string {
 	return shared;
 }
 
-function pathOfCommands(input: SandboxInput, developer: string | undefined): string {
+export function pathOfCommands(input: CommandPaths, developer: string | undefined): string {
 	const readable = (folder: string) =>
 		!isWithin(folder, input.ownerHome) || input.readOnly.some((root) => isWithin(folder, root));
 	const ofTheHost = (input.environment.PATH ?? "").split(delimiter).filter(Boolean).filter(readable);

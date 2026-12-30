@@ -1,4 +1,4 @@
-import { closeSync, constants, lstatSync, openSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, statSync } from "node:fs";
 import { type FileHandle, open } from "node:fs/promises";
 import { sep } from "node:path";
 
@@ -62,6 +62,13 @@ function folderOnLinux(path: string, names: readonly string[]) {
 		closeSync(folder);
 		throw error;
 	}
+}
+
+export function pinnedFolderPath(fd: number): string | undefined {
+	const { dev, ino } = fstatSync(fd, { bigint: true });
+	const path = process.platform === "darwin" ? `/.vol/${dev}/${ino}` : `/proc/self/fd/${fd}`;
+	const pinned = statSync(path, { bigint: true });
+	return pinned.dev === dev && pinned.ino === ino ? path : undefined;
 }
 
 export function openFolderWithNoLink(path: string): number {

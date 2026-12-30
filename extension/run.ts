@@ -1,5 +1,6 @@
 import { wireComplaints } from "./complain.ts";
 import { wireEnding } from "./ending.ts";
+import { readBoundary } from "./guide-boundary.ts";
 import { openNotes } from "./notes.ts";
 import { type RunOptions, runOptionsFrom } from "./options.ts";
 import type { Pi } from "./pi-api.ts";
@@ -16,7 +17,14 @@ export function wireRun(pi: Pi, options: RunOptions, initialKnowledge?: string):
 	const record = openRunRecord(options.recordDir);
 	const status = trackStatus(record, options.role);
 	const { role, attended, checkouts } = options;
-	const ending = wireEnding(pi, { role, attended, record, status, checkouts });
+	const ending = wireEnding(pi, {
+		role,
+		attended,
+		record,
+		status,
+		checkouts,
+		boundary: readBoundary(options.recordDir),
+	});
 
 	if (initialKnowledge) {
 		let pending = true;

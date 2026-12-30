@@ -106,9 +106,10 @@ export function noteWhatIsNew(
 }
 
 const reviewsAreInTheView = (read: IssueRead) => read.view.landing !== undefined;
+const mayMissAnInput = (read: IssueRead) => read.view.missesACountedComment === true || !reviewsAreInTheView(read);
 
 export function sawUpToWithTheNotes(read: IssueRead, local: LocalRunHere | undefined, sawUpTo: number): number {
-	if (!local || local.notesGot === 0 || local.facts.review !== undefined || !reviewsAreInTheView(read)) {
+	if (!local || local.notesGot === 0 || local.facts.review !== undefined || mayMissAnInput(read)) {
 		return sawUpTo;
 	}
 	const got = new Set(

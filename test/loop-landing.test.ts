@@ -44,7 +44,7 @@ const ready: RunMark = {
 	endedAt: NOW - 1000,
 	attempt: 1,
 };
-const BLOCKERS_THAT_GITHUB_REPORTS = ["conflict", "checks-failed", "behind"] as const;
+const BLOCKERS_THAT_GITHUB_REPORTS = ["conflict", "checks-failed"] as const;
 const PROJECT_TEXT = ["AGENTS.md", "spec/vision.md"];
 const APPROVED: RepositoryRule = { review: "label", merge: "approved", method: "squash" };
 const pull = (fields: Partial<PullRequestView> = {}): PullRequestView => ({
@@ -113,6 +113,16 @@ test("a pull request that changes the rule file is never merged by code, under a
 	}
 });
 
+test("a pull request that changes the script that holds the secrets of bots is merged by a person, with an approval or a fast track too", () => {
+	const changes = (...changedPaths: string[]) => ({ changedPaths, approvedOnHead: true });
+	for (const rule of [{ merge: "approved" }, { merge: "ready" }] as const) {
+		const [decision] = decided(issue(landing(rule, changes("src/a.ts", ".github/limen-wake.mjs"))));
+		assert.equal(decision?.kind, "ask-owner");
+		assert.match(JSON.stringify(decision), /limen-wake\.mjs, and code never merges a change to the script that holds/);
+	}
+	assert.deepEqual(decided(issue(landing({ merge: "ready" }, changes("docs/limen-wake.mjs")))), [mergeOf()]);
+});
+
 test("a pull request that changes the project text is never merged by code, under any rule: the AGENTS.md at the root, a listed file, or a listed file that it renames; a file that is not listed is merged", () => {
 	const changes = (...changedPaths: string[]) => ({ changedPaths, approvedOnHead: true });
 	for (const merge of ["approved", "ready"] as const) {
@@ -139,6 +149,21 @@ const askedFor11 = { needsOwner: true, askedToMergeByHand: ASK_FOR_11.mergeByHan
 
 test("the files of #11, with an approval on the head and a clean state: code asks the owner once to merge by hand, names the blocking path, and never merges", () => {
 	assert.deepEqual(decided(issue(pullRequest11())), [ASK_FOR_11]);
+});
+
+test("a carried App approval avoids a second review but still leaves protected paths to the owner", () => {
+	const carried = (byReviewer: boolean) =>
+		issue({
+			...pullRequest11({
+				reviewOnHead: undefined,
+				carriedApproval: { base: "main-tip", commit: "reviewed", byReviewer },
+			}),
+			reviewerRuns: true,
+		});
+	assert.deepEqual(decided(carried(true)), [ASK_FOR_11]);
+	assert.deepEqual(decided(carried(false)), [
+		{ kind: "claim-and-start", issue: 7, attempt: 2, review: { pullRequest: 12 } },
+	]);
 });
 
 test("the files of #12 give a merge, and so do the files of #11 without the styleguide", () => {
@@ -228,6 +253,18 @@ const fixRun = (attempt: number, outcome = "ready"): RunMark => ({
 	endedAt: outcome === "died" ? NOW - AFTER_EACH_BACKOFF_MS : ready.endedAt,
 });
 const fixOf = (view: IssueView) => decided(view).map((action) => "fix" in action && action.fix);
+
+test("a branch only behind its base updates without an attempt, even at the run limit, but not on hold", () => {
+	const behind = { mergeState: "behind" } as const;
+	const update = [{ kind: "update-branch", issue: 7, pullRequest: 12, head: "abc1234" }];
+	for (const merge of ["owner", "approved", "ready"] as const) {
+		const pull = landing({ merge }, { ...behind, approvedOnHead: false });
+		assert.deepEqual(decided(issue(pull)), update);
+		assert.deepEqual(decided(issue(pull, { runs: [ready, fixRun(2), fixRun(3), fixRun(4)] })), update);
+		assert.deepEqual(decided(issue(pull, { needsOwner: true })), []);
+	}
+	assert.deepEqual(decided(issue(pullRequest11(behind))), update);
+});
 
 for (const blocker of BLOCKERS_THAT_GITHUB_REPORTS) {
 	test(`the one gate: ${blocker} on a pull request starts a builder run with that blocker, under each rule and with or without an approval, on the files of #11 too; needs-owner parks it; and after the runs of the newest request the owner is asked`, () => {

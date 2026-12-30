@@ -12,6 +12,7 @@ import {
 	MOST_LOCAL_BYTES,
 	matchesRunFolder,
 	RECORD_FOLDER,
+	roleOfALocalRun,
 } from "../host/run-folder.ts";
 import { settingsOf } from "../host/settings.ts";
 import { repositoryName } from "../host/tick-state.ts";
@@ -117,7 +118,7 @@ function slot(record: Folder, name: string, now: number, commits: string[]) {
 	}
 	const facts = localRunFrom(text, LOCAL_RUN_FILE);
 	const { repository, issue, attempt, review, started, pid } = facts;
-	const role = review ? "reviewer" : "builder";
+	const role = roleOfALocalRun(facts);
 	const matchesCurrentRun = facts.run === runId({ repository: repositoryName(repository), issue, role, attempt });
 	if (
 		text.includes("\uFFFD") ||
@@ -150,6 +151,7 @@ function slot(record: Folder, name: string, now: number, commits: string[]) {
 function countsIn(root: Folder, now: number) {
 	const counts = { liveBuilders: 0, liveReviewers: 0, unfinishedWithoutLiveEngine: 0 };
 	const commits: string[] = [];
+	let liveMaintainers = 0;
 	let remaining = MOST_ROOT_ENTRIES;
 	let interrupted = 0;
 	try {
@@ -167,13 +169,16 @@ function countsIn(root: Folder, now: number) {
 				counts.liveBuilders++;
 			} else if (state === "reviewer") {
 				counts.liveReviewers++;
+			} else if (state === "maintainer") {
+				liveMaintainers++;
 			} else if (state === "unfinished") {
 				counts.unfinishedWithoutLiveEngine++;
 			} else if (state === "interrupted") {
 				interrupted++;
 			}
 		}
-		return interrupted ? { ...counts, interrupted } : { ...counts, liveRunCommits: commits.sort() };
+		const live = { ...counts, ...(liveMaintainers ? { liveMaintainers } : {}) };
+		return interrupted ? { ...live, interrupted } : { ...live, liveRunCommits: commits.sort() };
 	} catch {
 		return UNKNOWN_COUNTS;
 	}
@@ -189,6 +194,12 @@ async function inspectRuns(path: string, now: number) {
 	} catch {
 		return undefined;
 	}
+}
+
+type Counts = { readonly [K in keyof typeof UNKNOWN_COUNTS]: number | null } & { readonly liveMaintainers?: number };
+
+function liveRunsIn({ liveBuilders, liveReviewers, liveMaintainers = 0 }: Counts): number | null {
+	return liveBuilders === null || liveReviewers === null ? null : liveBuilders + liveReviewers + liveMaintainers;
 }
 
 export async function capacityReport(facts: CapacityFacts) {
@@ -221,11 +232,9 @@ export async function capacityReport(facts: CapacityFacts) {
 			diagnostics.push("Run inventory incomplete. Counts are lower bounds; missing records or scan limit reached.");
 		}
 	}
-	const { liveBuilders, liveReviewers } = inventory ?? UNKNOWN_COUNTS;
+	const live = liveRunsIn(inventory ?? UNKNOWN_COUNTS);
 	const physicalHeadroom =
-		diagnostics.length || configuredCeiling === null || liveBuilders === null || liveReviewers === null
-			? null
-			: Math.max(0, configuredCeiling - liveBuilders - liveReviewers);
+		diagnostics.length || configuredCeiling === null || live === null ? null : Math.max(0, configuredCeiling - live);
 	return {
 		observedAt: new Date(now).toISOString(),
 		configuredCeiling,

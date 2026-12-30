@@ -1,11 +1,16 @@
 import { waitsAfterADeath } from "./budget.ts";
 import { landingActions, withTheGraceOfANewHead } from "./landing.ts";
+import { isTheWorkOfAMaintainer } from "./merge-rule.ts";
 import { startOrReview } from "./review.ts";
 import { anAnswerWaits, claimsWithinRoom, type StartDecision, type WantsAStart } from "./start.ts";
 import { forIssueThatMayHaveNoRun, forLocalRun, forRunWithNoLocalRunHere, sayTheStopOnce } from "./stop.ts";
 import { type Action, currentRunOf, type IssueView, type Limits, type MachineView } from "./world.ts";
 
-const actionOfTheDecision = (decision: StartDecision): Action[] => (decision.kind === "ask-owner" ? [decision] : []);
+const actionOfTheDecision = (decision: StartDecision): Action[] =>
+	decision.kind === "ask-owner" || decision.kind === "update-branch" ? [decision] : [];
+
+const inItsTurn = (issue: IssueView, start: WantsAStart): WantsAStart =>
+	isTheWorkOfAMaintainer(issue) ? { ...start, afterOtherWork: true } : start;
 
 export function decide(issues: readonly IssueView[], machine: MachineView, limits: Limits, now: number): Action[] {
 	const actions: Action[] = [];
@@ -29,7 +34,8 @@ export function decide(issues: readonly IssueView[], machine: MachineView, limit
 			actions.push(...local.flatMap((run) => forLocalRun(issue, run, { limits, now, machine: machine.machine })));
 			continue;
 		}
-		if (currentRunOf(issue)) {
+		const nothingStartsOrLands = currentRunOf(issue) !== undefined || issue.missesACountedComment;
+		if (nothingStartsOrLands) {
 			actions.push(...forRunWithNoLocalRunHere(issue, limits, now));
 			continue;
 		}
@@ -38,7 +44,7 @@ export function decide(issues: readonly IssueView[], machine: MachineView, limit
 		const decision = startOrReview(issue, machine, limits, now);
 		actions.push(...actionOfTheDecision(decision));
 		if (decision.kind === "wants-a-start" && !waitsAfterADeath(issue, limits, now)) {
-			wantStarts.push(decision);
+			wantStarts.push(inItsTurn(issue, decision));
 		}
 	}
 	const alive = machine.localRuns.filter((run) => run.processAlive).length;

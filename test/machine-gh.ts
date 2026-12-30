@@ -1,7 +1,9 @@
 import type { Answer, Call, Exec } from "../host/exec.ts";
-import { failed, ok, okText } from "./fake-gh.ts";
+import { failed, fieldOf, ok, okText } from "./fake-gh.ts";
+import { rollupAnswer } from "./fake-gh-rollup.ts";
 import { contentsAnswer, type FakeContents, fakeContents, fileOfTheContentsApi } from "./machine-gh-files.ts";
 
+type FakeCommit = { readonly sha: string; readonly parents: readonly string[]; readonly checks: readonly object[] };
 export type FakeRepository = {
 	name: string;
 	isPrivate: boolean;
@@ -13,6 +15,7 @@ export type FakeRepository = {
 	ruleFile: string | undefined;
 	secrets: string[] | undefined;
 	contents: FakeContents;
+	history: FakeCommit[] | undefined;
 };
 
 export type MachineGh = {
@@ -27,6 +30,9 @@ export type MachineGh = {
 const NO_PERMISSION_OF_THE_APP = "Resource not accessible by integration";
 const GH_TOKEN_OF_THE_TEST = "gho_testTokenOfTheOwner0123456789abcdef";
 
+export const COMMIT_WITH_A_CHECK = "c".repeat(40);
+export const CHECK_THAT_PASSED = { name: "test", status: "completed", conclusion: "success" };
+
 export function fakeRepository(name: string, fields: Partial<FakeRepository> = {}): FakeRepository {
 	return {
 		name,
@@ -38,6 +44,7 @@ export function fakeRepository(name: string, fields: Partial<FakeRepository> = {
 		ruleFile: undefined,
 		secrets: [],
 		contents: fakeContents(),
+		history: [{ sha: COMMIT_WITH_A_CHECK, parents: [], checks: [CHECK_THAT_PASSED] }],
 		...fields,
 	};
 }
@@ -54,6 +61,26 @@ function repositoryJson(repository: FakeRepository) {
 			? {}
 			: { allow_squash_merge: methods.squash, allow_merge_commit: methods.merge, allow_rebase_merge: methods.rebase }),
 	};
+}
+
+function commitsAnswer({ history }: FakeRepository, tail: string): Answer | undefined {
+	if (history === undefined) {
+		return tail.startsWith("/commits") ? failed(NO_PERMISSION_OF_THE_APP, 403) : undefined;
+	}
+	if (tail.startsWith("/commits?sha=")) {
+		return ok(history.map(({ sha, parents }) => ({ sha, parents: parents.map((parent) => ({ sha: parent })) })));
+	}
+	return undefined;
+}
+
+function graphqlAnswer(gh: MachineGh, call: Call): Answer {
+	const field = (name: string) => fieldOf(call.argv, name, call.stdin) ?? "";
+	const history = gh.repositories.get(`${field("owner")}/${field("name")}`.toLowerCase())?.history ?? [];
+	const answer = rollupAnswer(field("query"), (commit) => {
+		const found = history.find(({ sha }) => sha === commit);
+		return found && { runs: found.checks };
+	});
+	return answer ?? failed("the fake gh does not know this query");
 }
 
 function apiAnswer(gh: MachineGh, path: string, call: Call): Answer {
@@ -86,7 +113,9 @@ function apiAnswer(gh: MachineGh, path: string, call: Call): Answer {
 			: ok({ total_count: secrets.length, secrets: secrets.slice(0, 5).map((each) => ({ name: each })) });
 	}
 	return (
-		contentsAnswer(repository.contents, repository.ruleFile, tail, call) ?? failed(`the fake gh does not know ${path}`)
+		commitsAnswer(repository, tail) ??
+		contentsAnswer(repository.contents, repository.ruleFile, tail, call) ??
+		failed(`the fake gh does not know ${path}`)
 	);
 }
 
@@ -119,6 +148,9 @@ function answerOf(gh: MachineGh, call: Call): Answer {
 	}
 	if (first === "label" && second === "create") {
 		return labelCreate(gh, call);
+	}
+	if (first === "api" && second === "graphql") {
+		return graphqlAnswer(gh, call);
 	}
 	const path = call.argv.filter((part) => !part.startsWith("-")).at(-1) ?? "";
 	if (asTheApp && (path === "user" || path.includes("/actions/secrets"))) {

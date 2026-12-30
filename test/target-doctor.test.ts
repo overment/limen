@@ -62,6 +62,9 @@ test("doctor shows the GitHub default and pins every target file to one fresh br
 	assert.match(finding("target")?.detail ?? "", /staging/);
 	assert.match(finding("context")?.detail ?? "", /AGENTS.md, spec\/target.md/);
 	assert.equal(finding("instructions")?.status, "pass");
+	assert.match(finding("base-checks")?.detail ?? "", /^staging has check results/);
+	const listed = world.gh.calls.flatMap(({ argv }) => argv.filter((path) => path.includes("/commits?")));
+	assert.deepEqual(listed, [`repos/Octo/Alpha/commits?sha=${SHA}&per_page=100`]);
 	const labels = finding("labels");
 	assert.equal(labels?.status, "warning");
 	assert.match(labels.fix, /--no-prepare/);

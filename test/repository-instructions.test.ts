@@ -8,6 +8,7 @@ import {
 	CONTEXT_FIELD,
 	DEFAULT_RULE,
 	FIRST_FILE_OF_THE_PROJECT_TEXT,
+	MAINTAINER_FIELD,
 	RULE_FILE,
 	ruleOfFile,
 } from "../github/repository-rule.ts";
@@ -49,6 +50,7 @@ test("the instruction file names no machine, person, account or project: each ca
 	assert.deepEqual(text.match(/@\w+/g), ["@limen"]);
 	const paths = new Set(text.match(/[\w.<>-]+\/[\w.<>/-]*/g));
 	assert.deepEqual([...paths].sort(), [
+		".github/limen-wake.mjs",
 		".github/limen.json",
 		"<owner/name>",
 		"refs/limen/",
@@ -72,6 +74,7 @@ test("the instruction file names no machine, person, account or project: each ca
 		([, label = ""]) => label,
 	);
 	const known = [
+		"role:maintainer",
 		"run:<place>",
 		`run:${placesOf("any", "darwin")[1]}`,
 		`run:${placesOf("any", "linux")[1]}`,
@@ -120,7 +123,7 @@ test("the instruction file names the field context, and its section Do not names
 test("each field that the instruction file names is a field that the rule file knows", () => {
 	const ofTheRuleFile = text.slice(text.indexOf("## The rule file"));
 	const named = [...ofTheRuleFile.matchAll(/^- `(\w+)`: /gm)].map(([, field = ""]) => field);
-	assert.deepEqual(named, ["review", "merge", "method", CONTEXT_FIELD]);
+	assert.deepEqual(named, ["review", "merge", "method", CONTEXT_FIELD, MAINTAINER_FIELD]);
 	for (const field of named) {
 		assert.doesNotMatch(ruleOfFile(JSON.stringify({ [field]: null })).problem ?? "", /which is not known/, field);
 	}

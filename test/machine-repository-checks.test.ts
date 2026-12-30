@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { machineFactsOf } from "../bin/parts.ts";
 import { doctorReport } from "../machine/doctor.ts";
 import { fakeGitHubOfThisFile } from "./fake-github-of-this-file.ts";
-import type { FakeRepository } from "./machine-gh.ts";
+import { CHECK_THAT_PASSED, type FakeRepository } from "./machine-gh.ts";
 import { installBoth, machineWorld, repository } from "./machine-world.ts";
 
 const github = await fakeGitHubOfThisFile();
@@ -43,6 +43,7 @@ test("a repository that the login cannot see fails reach, names the login, and e
 			"merge-method skipped",
 			"secrets skipped",
 			"instructions skipped",
+			"base-checks skipped",
 		],
 	);
 	assert.equal(report.passed, false);
@@ -89,13 +90,26 @@ test("the rule check says the rule in words with the count of listed files, and 
 	const wrong = await findingsOf({ ruleFile: '{"merge":"always"}' });
 	assert.equal(
 		shownOf(wrong.byId.get("rule")),
-		'warning | .github/limen.json has "always" in the field "merge", which is not one of owner, approved, ready, so code merges nothing. | Correct .github/limen.json on the default branch. Its fields are review, merge, method, context and knowledge.',
+		'warning | .github/limen.json has "always" in the field "merge", which is not one of owner, approved, ready, so code merges nothing. | Correct .github/limen.json on the default branch. Its fields are review, merge, method, context, knowledge and maintainer.',
 	);
 	assert.deepEqual(
 		wrong.report.repositories[0]?.findings.filter((each) => each.status === "fail").map((each) => each.id),
 		["context"],
 		"a wrong rule file fails only the check of the project text, which a run cannot build",
 	);
+});
+
+test("the rule check says where the maintainer works and if this machine serves that place, and a place with a wrong name makes the rule file wrong", async () => {
+	const ruleOf = async (place: unknown) =>
+		shownOf((await findingsOf({ ruleFile: JSON.stringify({ maintainer: place }) })).byId.get("rule"));
+	assert.match(
+		await ruleOf("mac"),
+		/^pass \| .* Maintainer: at the place mac; this machine serves it, so the watch opens upkeep issues\.$/,
+	);
+	assert.match(await ruleOf("linux"), /^pass \| .* Maintainer: at the place linux; this machine does not serve it\.$/);
+	for (const wrong of [true, "", "two words", ["mac"]]) {
+		assert.match(await ruleOf(wrong), /^warning \| .* in the field "maintainer", which is not the name of a place/);
+	}
 });
 
 test("the merge method of the rule must be allowed by the repository, and the fix names the methods it allows", async () => {
@@ -122,4 +136,38 @@ test("Actions secrets are a warning that names them and says how a run can read 
 		shownOf(hidden.byId.get("secrets")),
 		"skipped | This login cannot list the Actions secrets of the repository.",
 	);
+});
+
+test("the doctor says as information that a base branch has no check result: a warning that keeps the setup passing, and that a result only on the branch of a merged pull request does not hide", async () => {
+	const [merge, before, ofThePullRequest] = ["1", "2", "3"].map((digit) => digit.repeat(40));
+	assert.ok(merge && before && ofThePullRequest);
+	const skipped = { ...CHECK_THAT_PASSED, conclusion: "skipped" };
+	const { byId, report } = await findingsOf({
+		history: [
+			{ sha: merge, parents: [before, ofThePullRequest], checks: [skipped] },
+			{ sha: ofThePullRequest, parents: [before], checks: [CHECK_THAT_PASSED] },
+			{ sha: before, parents: [], checks: [] },
+		],
+	});
+	assert.equal(
+		shownOf(byId.get("base-checks")),
+		"warning | No check result on the 2 newest commits of main, so each run is told that the state of main is unknown. A workflow that a schedule or a person starts does not count. Runs still start. | To change that, let a workflow test each push to main.",
+	);
+	assert.deepEqual([report.passed, report.next.command], [true, "limen watch"]);
+	const failing = await findingsOf({
+		history: [{ sha: merge, parents: [], checks: [{ ...CHECK_THAT_PASSED, conclusion: "failure" }] }],
+	});
+	assert.equal(
+		shownOf(failing.byId.get("base-checks")),
+		`pass | main has check results, the newest at commit ${merge}. Each run is told what they say.`,
+	);
+});
+
+test("check results of the base branch that cannot be read are skipped with the reason, and the setup still passes", async () => {
+	const { byId, report } = await findingsOf({ history: undefined });
+	assert.equal(
+		shownOf(byId.get("base-checks")),
+		"skipped | The check results of main could not be read: the read of the commits of main failed (exit 1): gh: Resource not accessible by integration (HTTP 403)",
+	);
+	assert.equal(report.passed, true);
 });

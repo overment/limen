@@ -29,11 +29,12 @@ import {
 import { messageOf } from "./error-facts.ts";
 import type { LocalRunHere } from "./machine.ts";
 import {
-	headBeforeFailureComment,
+	headUnderLiveLock,
 	openForPublication,
 	type Publication,
 	pullRequestsOf,
 	requireRecoveredPullRequest,
+	unfinishedIssue,
 	WRONG_TIP,
 } from "./pr-create.ts";
 import { stopProcessTree } from "./process.ts";
@@ -143,7 +144,8 @@ function prepareFailure(publication: Publication, problem: string) {
 			: undefined;
 	const mark = { ...end.mark, publicationFailed: true } as const;
 	const comment = commentOfFailedPublication(tick, problem, end.origin, lineOf(mark), recovery);
-	const head = recovery && headBeforeFailureComment(publication);
+	unfinishedIssue(publication);
+	const head = recovery && headUnderLiveLock(publication);
 	const write = (): Documents => {
 		commentOnIssue(tick.host.gh, tick.host.repository, lock.issue, comment);
 		return { asks: true, mark, problem };
@@ -168,6 +170,10 @@ function writeTheDocuments(publication: Publication): Documents {
 		if (failure.head !== end.code.head) {
 			return failure.write();
 		}
+	}
+	const opensItsFirstPullRequest = opensAPullRequest(handoff) && facts.openPullRequest === undefined;
+	if (opensItsFirstPullRequest) {
+		unfinishedIssue(publication);
 	}
 	const writes = documentsOf(publication, handoff, facts);
 	if ("problem" in writes) {

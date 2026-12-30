@@ -183,6 +183,7 @@ test(
 		const settings = JSON.parse(readFileSync(join(record, "sandbox.json"), "utf8"));
 		assert.equal(settings.builderRepository, REPOSITORY);
 		assert.equal(settings.scoutRepository, REPOSITORY);
+		assert.equal(settings.scoutIssue, 7);
 		const written = [...lines, ...filesUnder(record).map((file) => readFileSync(file, "utf8"))];
 		assert.ok(written.every((text) => !text.includes(key) && !text.includes(grant.model)));
 	},

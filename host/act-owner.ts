@@ -1,4 +1,4 @@
-import { ROLE_WHEN_NONE_IS_NAMED, whatTheOutcomeDoes } from "../extension/roles.ts";
+import { ROLES_THAT_AN_ISSUE_ASKS_FOR, whatTheOutcomeDoes } from "../extension/roles.ts";
 import {
 	budgetQuestionFor,
 	budgetQuestionLine,
@@ -70,7 +70,7 @@ const UNCONFIRMED = "unconfirmed";
 
 function builderSource({ host, read }: TickState, head: string, reviewedAt: number): string {
 	const end = latestPublishedBuilderEnd(host, read);
-	if (!end || end.mark.commit !== head || !whatTheOutcomeDoes("builder", end.mark.outcome).publishesAPullRequest) {
+	if (!end || end.mark.commit !== head || !whatTheOutcomeDoes(end.mark.role, end.mark.outcome).publishesAPullRequest) {
 		return UNCONFIRMED;
 	}
 	const { mark, commentId, at } = end;
@@ -254,7 +254,7 @@ export function askAboutRole(host: Host, issue: number, place: string): string {
 	}
 	const labels = read.issue.labels.filter(isRoleLabel);
 	const problem = labels.length > 1 ? "The issue has more than one role label" : "Invalid issue role label";
-	const fix = `Remove the extra or invalid labels. Valid issue roles: ${ROLE_WHEN_NONE_IS_NAMED}.`;
+	const fix = `Remove the extra or invalid labels. Valid issue roles: ${ROLES_THAT_AN_ISSUE_ASKS_FOR.join(", ")}.`;
 	const reason = `${problem}: ${namesOf(labels)}. ${fix}`;
 	return askOwner({ host, read, runsHere: [] }, { kind: "ask-owner", issue, reason, invalidLabels: true });
 }

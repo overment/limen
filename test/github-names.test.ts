@@ -4,6 +4,7 @@ import {
 	branchName,
 	engineLabel,
 	faultOfTheLabels,
+	isKnowledgeMaintenance,
 	labelsOfAMachine,
 	parseRunId,
 	placeLabel,
@@ -75,13 +76,20 @@ test("the engine labels of an issue name their profiles, also more than one, so 
 	assert.ok(!labelsOfAMachine(["mac"]).some((label) => label.startsWith("engine:")));
 });
 
+test("work of a maintainer is upkeep with or without the label knowledge-maintenance, so its reports open no more upkeep", () => {
+	assert.equal(isKnowledgeMaintenance(["run:mac", "Knowledge-Maintenance"]), true);
+	assert.equal(isKnowledgeMaintenance(["run:mac", "role:maintainer"]), true);
+	assert.equal(isKnowledgeMaintenance(["run:mac", "role:builder"]), false);
+	assert.equal(readLabels(["run:mac", "role:maintainer"]).role, "maintainer");
+});
+
 test("two labels of one kind, a role that does not exist, or a role that an issue cannot ask for, stop the read", () => {
 	assert.throws(() => readLabels(["run:mac", "run:linux"]), /more than one "run:" label: mac, linux/);
 	assert.throws(() => readLabels(["role:coordinator"]), /The role "coordinator" does not exist/);
 	assert.throws(() => readLabels(["role:manager"]), /The role "manager" does not exist/);
 	assert.throws(
 		() => readLabels(["role:reviewer"]),
-		/^Error: The role "reviewer" is not one that an issue can ask for\. The roles are: builder\.$/,
+		/^Error: The role "reviewer" is not one that an issue can ask for\. The roles are: builder, maintainer\.$/,
 	);
 });
 
@@ -90,7 +98,7 @@ test("the fault of a set of labels is the reason for which its read stops, and l
 	assert.equal(faultOfTheLabels([]), undefined);
 	assert.equal(
 		faultOfTheLabels(["run:mac", "role:researcher"]),
-		'The role "researcher" does not exist. The roles are: builder.',
+		'The role "researcher" does not exist. The roles are: builder, maintainer.',
 	);
 	assert.equal(faultOfTheLabels(["run:mac", "Run:linux"]), 'The issue has more than one "run:" label: mac, linux.');
 });

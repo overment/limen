@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -8,6 +9,7 @@ import { sandboxChoiceOf } from "../host/sandbox-choice.ts";
 import { fakeGitHubOfThisFile } from "./fake-github-of-this-file.ts";
 import { pushCommit, repositoryWith } from "./project-repository.ts";
 import { reviewWorld } from "./review-world.ts";
+import { insideTheSandboxOfARun } from "./sandbox-skip.ts";
 import { TEST_THAT_STARTS_PROCESSES } from "./session.ts";
 import { tempFolderOfATest } from "./temp-folder.ts";
 import { ALPHA } from "./watch-world.ts";
@@ -30,8 +32,20 @@ function capture(machine: Parameters<typeof sandboxChoiceOf>[1]) {
 	return { source, seed, sandbox, data };
 }
 
+function matchingSeedStatus() {
+	if (process.platform === "darwin" && insideTheSandboxOfARun(process.env)) {
+		const env = { PATH: "/usr/bin:/bin", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+		const git = spawnSync("git", ["--version"], { env, encoding: "utf8" });
+		if (git.status !== 0 && git.stderr.includes("xcrun:") && git.stderr.includes("file system sandbox blocked")) {
+			return "unavailable";
+		}
+	}
+	return "restored";
+}
+
 for (const warm of [true, false]) {
-	test(`both roles start privately, matching key: ${warm}`, TEST_THAT_STARTS_PROCESSES, async () => {
+	const expected = warm ? matchingSeedStatus() : "changed";
+	test(`both roles start privately, matching key: ${warm}, copy: ${expected}`, TEST_THAT_STARTS_PROCESSES, async () => {
 		const review = reviewWorld(api, "Fake reviewer: approve");
 		const { world } = review;
 		Object.assign(world.parts, { home: realpathSync(world.parts.home) });
@@ -45,8 +59,8 @@ for (const warm of [true, false]) {
 			if (!job || !existsSync(join(job.record, "dependency-copy"))) {
 				return;
 			}
-			assert.equal(existsSync(library(job.code)), warm);
-			if (warm) {
+			assert.equal(existsSync(library(job.code)), expected === "restored");
+			if (expected === "restored") {
 				assert.equal(readFileSync(library(job.code), "utf8"), "original");
 				writeFileSync(library(job.code), "private edit");
 				assert.equal(readFileSync(library(source), "utf8"), "original");
@@ -60,7 +74,7 @@ for (const warm of [true, false]) {
 			assert.equal(checked, jobs.length);
 			for (const job of jobs) {
 				const status = readFileSync(join(job.record, "dependency-copy"), "utf8").trim();
-				assert.equal(status, warm ? "restored" : "changed");
+				assert.equal(status, expected);
 				assert.equal(existsSync(job.work), false, world.lines.join("\n"));
 			}
 		} finally {
@@ -76,6 +90,9 @@ test("a changed profile, added input, occupied destination or damaged copy never
 	const changed = seedFor(data, ALPHA, { ...sandbox, commandVariables: { LANG: "C" } });
 	assert.ok(changed);
 	assert.equal(restoreSeed(changed, code, noDeadline), "changed");
+	const matching = realpathSync(repositoryWith(files).folder);
+	assert.equal(restoreSeed(seed, matching, noDeadline), "restored");
+	assert.equal(readFileSync(library(matching), "utf8"), "original");
 	assert.notEqual(seedFor(data, "other/alpha", sandbox)?.slot, seed.slot);
 	assert.equal(seedFor(data, ALPHA, { ...sandbox, name: "none" }), undefined);
 	const extra = realpathSync(repositoryWith({ ...files, "optional.config": "extra" }).folder);

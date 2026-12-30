@@ -29,7 +29,7 @@ function aSessionWithJobs({ shellFormOf = endsOnlyItsOwnCommand, mostSecondsOfAC
 	const [cwd, logs] = [join(base, "code"), join(base, "tmp")];
 	mkdirSync(cwd);
 	mkdirSync(logs);
-	const jobs = openJobs({ shellFormOf, cwd, environment: { PATH: process.env.PATH ?? "" }, logs });
+	const jobs = openJobs({ shellFormOf, cwd, environment: { HOME: base, PATH: process.env.PATH ?? "" }, logs });
 	after(async () => {
 		jobs.askAllToEnd();
 		await Promise.all(jobs.all().map((job) => job.ended));

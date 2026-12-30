@@ -37,6 +37,7 @@ export type FakeCheck = {
 	readonly status: string;
 	readonly conclusion: string | null;
 	readonly name?: string;
+	readonly check_suite?: { readonly id: number };
 	readonly output?: { readonly title: string | null; readonly summary: string | null };
 	readonly html_url?: string;
 };
@@ -49,6 +50,17 @@ const SECOND_MS = 1000;
 export const headOf = (pull: FakePullRequest, bare: string) =>
 	pull.mergedHead ?? pull.reportedHead ?? branchHead(bare, pull.head) ?? "";
 
+export const verified = {
+	branch: "main",
+	base: "b".repeat(40),
+	tree: "c".repeat(40),
+	confirm: () => undefined,
+	mergedAt: () => undefined,
+};
+
+const previewOf = (pull: FakePullRequest) => String(pull.number).padStart(40, "a");
+const baseOf = (pull: FakePullRequest, bare: string) => pull.reportedBase ?? branchHead(bare, pull.base);
+
 function pullJsonOf(github: FakeGitHub, pull: FakePullRequest, bare: string) {
 	const computed = pull.mergeableState !== "unknown";
 	return {
@@ -57,11 +69,12 @@ function pullJsonOf(github: FakeGitHub, pull: FakePullRequest, bare: string) {
 		merged: pull.mergedHead !== undefined,
 		mergeable: computed ? pull.mergeableState !== "dirty" : null,
 		mergeable_state: pull.mergeableState,
+		...(github.previewTree && { merge_commit_sha: previewOf(pull), commits: pull.commitCount ?? 1 }),
 		head: { ref: pull.head, sha: headOf(pull, bare), repo: { full_name: github.repository } },
 		base: {
 			ref: pull.base,
-			sha: branchHead(bare, pull.base) ?? "",
-			repo: { full_name: github.repository, default_branch: "main" },
+			sha: baseOf(pull, bare) ?? "",
+			repo: { full_name: github.repository, default_branch: github.defaultBranch ?? "main" },
 		},
 		user: { login: pull.author, type: pull.author.endsWith("[bot]") ? "Bot" : "User" },
 		labels: pull.labels.map((name) => ({ name })),
@@ -93,7 +106,7 @@ function merge(api: Api, pull: FakePullRequest, bare: string): Answer {
 	if (issue && github.issues.get(Number(issue))?.state === "open") {
 		closeIssue(github, Number(issue), "completed", call);
 	}
-	return ok({ sha: `merge-of-${head}`, merged: true, message: "Pull Request successfully merged" });
+	return ok({ sha: pull.mergeCommit ?? `merge-of-${head}`, merged: true, message: "Pull Request successfully merged" });
 }
 
 const STATE_OF_AN_EVENT: Readonly<Record<string, string>> = {
@@ -131,6 +144,14 @@ function onePullRequest(api: Api, number: number, rest: string, bare: string): A
 	const pull = github.pullRequests.find((candidate) => candidate.number === number);
 	if (!pull) {
 		return failed("Not Found", 404);
+	}
+	if (method === "PUT" && rest === "/update-branch") {
+		if (fieldOf(call.argv, "expected_head_sha", call.stdin) !== headOf(pull, bare)) {
+			return failed(HEAD_MOVED, 422);
+		}
+		return pull.state === "open" && pull.mergeableState === "behind"
+			? ok({ message: "Accepted" })
+			: failed(NOT_MERGEABLE, 422);
 	}
 	if (method === "PUT" && rest === "/merge") {
 		return merge(api, pull, bare);
@@ -209,6 +230,13 @@ function deleteBranch({ method, path, github }: Api, bare: string): Answer | und
 
 export function pullApi(api: Api, bare: string): Answer | undefined {
 	const { method, path, call, github } = api;
+	if (github.previewTree && method === "GET" && path.startsWith(`repos/${github.repository}/git/commits/`)) {
+		const pull = github.pullRequests.find((member) => previewOf(member) === path.split("/").at(-1));
+		if (pull) {
+			const parents = [{ sha: baseOf(pull, bare) }, { sha: headOf(pull, bare) }];
+			return ok({ sha: previewOf(pull), parents, tree: { sha: github.previewTree(pull) } });
+		}
+	}
 	const ref = `repos/${github.repository}/git/ref/heads/`;
 	if (method === "GET" && path.startsWith(ref)) {
 		const branch = path.slice(ref.length);

@@ -17,8 +17,8 @@ For each GitHub attempt, Limen starts a fresh Pi session with one code checkout.
 
 | Input | What the agent gets | Where it comes from |
 | --- | --- | --- |
-| Run rules | How to work, report a result and stop. A builder and a reviewer have different jobs. | The installed [run prompt](../prompts/contract.md) and [builder](../prompts/roles/builder.md) or [reviewer](../prompts/roles/reviewer.md) prompt. |
-| Project rules | The standard both roles must follow. A proposed change cannot rewrite its own review criteria. | Root `AGENTS.md` if present, then files listed in `context` in `.github/limen.json`, all from the selected branch at the run’s base commit. |
+| Run rules | How to work, report a result and stop. A builder, a reviewer and a maintainer have different jobs. | The installed [run prompt](../prompts/contract.md) and the [builder](../prompts/roles/builder.md), [reviewer](../prompts/roles/reviewer.md) or [maintainer](../prompts/roles/maintainer.md) prompt. |
+| Project rules | The standard each role must follow. A proposed change cannot rewrite its own review criteria. | Root `AGENTS.md` if present, then files listed in `context` in `.github/limen.json`, all from the selected branch at the run’s base commit. |
 | Current work | The issue, labels, relevant comments and owner answers. The host adds the branch, base, sandbox limits, time budget, recent outcomes and a summary of nearby work when available. | GitHub and the host’s observations. A repair can include blockers. A review names the PR commit and can include a builder handoff. |
 | Optional background | A separate message with source IDs, revisions, page counts and pages marked `always`. | [Reviewed knowledge exports](knowledge.md) requested at the base commit and independently granted to this repository on this machine. |
 
@@ -58,7 +58,7 @@ A reviewer asks for a regression test. The next builder adds one. The new review
 | Re-review | A previous verdict provides a comparison | Verify earlier blockers, then check the changes and regression risks. |
 | Convergence | The App requested changes on at least two distinct commits since its last approval | Also look for a common cause and whether the approach needs to change. |
 
-A demonstrated defect can still block even outside the latest diff. So can missing required proof or a broken project rule. A suggestion about polish cannot. An approval never transfers to another commit. If the builder provides evidence without changing a rejected head, the watch can still ask the owner; a new green check alone does not request another review.
+A demonstrated defect can still block even outside the latest diff. So can missing required proof or a broken project rule. A suggestion about polish cannot. An approval survives only clean merges of the default branch that Git proves left the patch unchanged. Checks always belong to the exact head. If the builder provides evidence without changing a rejected head, the watch can still ask the owner; a new green check alone does not request another review.
 
 ## Where to look in the source
 

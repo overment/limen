@@ -1,7 +1,7 @@
 import { OUTCOME_OF_A_BUILDER_THAT_ASKS_FOR_NO_REVIEW } from "../extension/roles.ts";
 import { repositoryHasWorkflows } from "../github/checks.ts";
-import { FAST_LABEL, REVIEW_LABEL } from "../github/names.ts";
-import type { PolledPullRequest } from "../github/poll.ts";
+import { assignmentForRoleQuestion, branchName, FAST_LABEL, REVIEW_LABEL } from "../github/names.ts";
+import type { Poll, PolledPullRequest } from "../github/poll.ts";
 import type { IssueRead } from "../github/read.ts";
 import {
 	FIRST_FILE_OF_THE_PROJECT_TEXT,
@@ -16,6 +16,7 @@ import { fastTrackOf, whyAFastTrackHasNoEffect } from "../loop/merge-rule.ts";
 import { currentRunOf, type Landing, type PullRequestView, type RepositoryRule } from "../loop/world.ts";
 import { waitsAfterAFailedMerge } from "./act-merge.ts";
 import { messageOf } from "./error-facts.ts";
+import { withLandingFailure } from "./landing-diagnosis.ts";
 import {
 	factsNow,
 	type PullRequestFacts,
@@ -26,11 +27,12 @@ import {
 	viewWithChecks,
 } from "./pull-request-facts.ts";
 import { withReconsideration } from "./reconsider.ts";
+import type { Settings } from "./settings.ts";
 import type { Host } from "./tick-state.ts";
 import type { IssuesOfThisTick } from "./watch-reads.ts";
 
 type RuleAndWorkflows = RuleRead & { readonly workflows: boolean };
-type RuleMemory = { rule: { read: RuleAndWorkflows; at: number } | undefined };
+type RuleMemory = { rule: { read: RuleAndWorkflows; at: number; base: string | undefined } | undefined };
 type Print = (line: string) => void;
 
 const MINUTE_MS = 60_000;
@@ -38,9 +40,10 @@ const RULE_IS_READ_AGAIN_AFTER_MS = 4 * MINUTE_MS;
 
 const WITH_NO_RULE = "so code merges no pull request of this repository (merge: owner)";
 
-function valuesOf({ rule, context, knowledge }: RuleRead): string {
+function valuesOf({ rule, context, knowledge, maintainer }: RuleRead): string {
 	const pins = knowledge ? `, knowledge ${JSON.stringify(knowledge)}` : "";
-	return `review ${rule.review}, merge ${rule.merge}, method ${rule.method}, context ${JSON.stringify(context)}${pins}`;
+	const upkeep = maintainer ? `, maintainer ${maintainer}` : "";
+	return `review ${rule.review}, merge ${rule.merge}, method ${rule.method}, context ${JSON.stringify(context)}${pins}${upkeep}`;
 }
 
 function lineOfAChangedRule(repository: string, read: RuleRead, before: RuleRead | undefined): string | undefined {
@@ -68,9 +71,9 @@ function workflowsNow(host: Host, print: Print, commit?: string): boolean {
 	}
 }
 
-function ruleNow(host: Host, memory: RuleMemory, print: Print): RuleAndWorkflows {
+function ruleNow(host: Host, memory: RuleMemory, print: Print, base?: string): RuleAndWorkflows {
 	const now = host.now();
-	if (memory.rule && now - memory.rule.at < RULE_IS_READ_AGAIN_AFTER_MS) {
+	if (memory.rule && memory.rule.base === base && now - memory.rule.at < RULE_IS_READ_AGAIN_AFTER_MS) {
 		return memory.rule.read;
 	}
 	const target = host.targetBranch ? checkedTarget(host.gh, host.repository, host.targetBranch) : undefined;
@@ -80,7 +83,7 @@ function ruleNow(host: Host, memory: RuleMemory, print: Print): RuleAndWorkflows
 	if (line !== undefined) {
 		print(line);
 	}
-	memory.rule = { read, at: now };
+	memory.rule = { read, at: now, base };
 	return read;
 }
 
@@ -96,7 +99,8 @@ const viewOf = (facts: PullRequestFacts, read: IssueRead): PullRequestView => ({
 	head: facts.head,
 	headSeenAt: facts.headSeenAt,
 	reviewLabel: facts.labels.includes(REVIEW_LABEL) || read.issue.labels.includes(REVIEW_LABEL),
-	approvedOnHead: facts.reviews.approvedOnHead,
+	approvedOnHead: facts.reviews.approvedOnHead || !!facts.proof?.approval,
+	...(facts.proof?.approval && { carriedApproval: facts.proof.approval }),
 	reviewOnHead: facts.reviews.reviewOnHead,
 	changesTheRule: facts.changedPaths?.paths.includes(RULE_FILE) === true,
 	changedPaths: facts.changedPaths?.paths ?? [],
@@ -238,13 +242,46 @@ function sayWhyThereIsNoFastTrack(host: Host, { fastLabel, view }: IssueRead, pr
 
 function withItsLanding(host: Host, context: LandingContext, memory: LandingMemory, read: IssueRead, print: Print) {
 	try {
-		const landed = withReconsideration(host, landingOf(host, context, memory.pulls, read, print));
+		const current = landingOf(host, context, memory.pulls, read, print);
+		const landed = withReconsideration(host, withLandingFailure(host, current));
 		sayWhyThereIsNoFastTrack(host, landed, print);
 		return landed;
 	} catch (error) {
 		print(`${host.repository}#${read.view.number}: its pull request is not read in this tick: ${messageOf(error)}`);
 		return read;
 	}
+}
+
+export function otherAssignments(
+	host: Host,
+	settings: Settings,
+	poll: Poll,
+	landing: LandingMemory | undefined,
+	print: Print,
+) {
+	const issues = new Set<number>();
+	if (!landing || !poll.pullRequests.length || host.targetBranch || host.taskOwnerId) {
+		return issues;
+	}
+	const branches = new Set(poll.pullRequests.map((pull) => pull.branch));
+	for (const { number, labels } of poll.issues) {
+		const place = assignmentForRoleQuestion(labels)?.place;
+		if (place && !settings.machine.places.includes(place) && branches.has(branchName(number))) {
+			issues.add(number);
+		}
+	}
+	if (!issues.size) {
+		return issues;
+	}
+	try {
+		const { rule } = ruleNow(host, landing, print, poll.newestBase?.commit);
+		if (rule.merge !== "owner") {
+			return issues;
+		}
+	} catch (error) {
+		print(`${host.repository}: cannot read the merge rule: ${messageOf(error)}`);
+	}
+	return new Set<number>();
 }
 
 export function withLandings(
@@ -254,6 +291,7 @@ export function withLandings(
 	memory: LandingMemory,
 	print: Print,
 	issuesWhoseRunGotNotes: readonly number[] = [],
+	base?: string,
 ): IssuesOfThisTick {
 	const reads = (read: IssueRead) =>
 		readsItsPullRequest(read.view) ||
@@ -265,7 +303,7 @@ export function withLandings(
 	}
 	let context: LandingContext;
 	try {
-		const { rule, context: paths, workflows } = ruleNow(host, memory, print);
+		const { rule, context: paths, workflows } = ruleNow(host, memory, print, base);
 		context = { rule, projectText: [FIRST_FILE_OF_THE_PROJECT_TEXT, ...paths], workflows, listed, seenBeforeReview };
 	} catch (error) {
 		print(`${host.repository}: the pull requests are not read in this tick: ${messageOf(error)}`);

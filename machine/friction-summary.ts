@@ -49,7 +49,7 @@ function factsOf(text: string) {
 		return undefined;
 	}
 	const repair = row.checksFailedRepair ?? false;
-	if (typeof repair !== "boolean" || (repair && role !== "builder")) {
+	if (typeof repair !== "boolean" || (repair && role === "reviewer")) {
 		return undefined;
 	}
 	const day = new Date(endedAt).toISOString().split("T")[0];

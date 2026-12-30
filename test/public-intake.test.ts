@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { notesInTheRecord } from "../extension/notes.ts";
+import { BOUNDARY_FILE } from "../extension/record.ts";
 import { appReviews } from "../github/owner-task.ts";
 import { readIssue } from "../github/read.ts";
+import { RULE_FILE } from "../github/repository-rule.ts";
 import { checkWatchPage } from "../github/watch-page.ts";
 import { configOfContent, parseMachineConfig } from "../host/config.ts";
 import type { Exec } from "../host/exec.ts";
@@ -15,6 +19,7 @@ import { apiPathOf, type FakeUser, fieldOf, OWNER, ok } from "./fake-gh.ts";
 import { linkReadOf } from "./fake-gh-links.ts";
 import { fakeGitHubOfThisFile } from "./fake-github-of-this-file.ts";
 import { lockIn } from "./locks-in-a-remote.ts";
+import { pushCommit } from "./project-repository.ts";
 import { ISSUE, reviewWorld } from "./review-world.ts";
 import { TEST_THAT_STARTS_PROCESSES } from "./session.ts";
 import { ALPHA, BETA, FAKE_MODEL, TIMES_LONGER_THAN_A_TEST, watchWorld } from "./watch-world.ts";
@@ -247,6 +252,7 @@ test("only an original owner comment on a later page can answer the builder", ()
 	);
 	assert.deepEqual(inputComments(blocked), []);
 	assert.equal(blocked.comments.length, 1);
+	assert.equal(blocked.commentsInTheList, 1 + comments.length, "GitHub counts the comments that the pin leaves out");
 	const answered = issuePages([...comments, { ...reply, author: owner, body: "Proceed", fullDatabaseId: 5 }]);
 	assert.deepEqual(
 		answered.view.inputs.map(({ kind }) => kind),
@@ -381,11 +387,12 @@ test("the watch checks the owner again under the claim and releases a stale lock
 });
 
 test(
-	"a live builder gets only an owner note, also after a watch restart and an incomplete or edited read",
+	"a live builder gets only an owner note, also after a watch restart and an incomplete or edited read, and the field maintainer limits no builder of a pinned repository",
 	TEST_THAT_STARTS_PROCESSES,
 	async () => {
 		const review = reviewWorld(api, "Fake engine: finish-after-a-note", { labels: [label.name] });
 		const { github, world } = review;
+		pushCommit(review.bare, { [RULE_FILE]: '{ "maintainer": "mac" }' });
 		world.writeConfig(pinned);
 		github.permissions.set(visitor.login, "write");
 		let change = {};
@@ -394,6 +401,7 @@ test(
 		try {
 			await watchUntil(review, gh, () => true);
 			assert.equal(localRunsHere(world.runsRoot).length, 1, world.lines.join("\n"));
+			assert.equal(existsSync(join(record, BOUNDARY_FILE)), false);
 			github.addComment(ISSUE, "visitor text", { user: visitor });
 			github.addComment(ISSUE, reply.body, { user: visitor });
 			change = { editor: outsider, title: "visitor text" };

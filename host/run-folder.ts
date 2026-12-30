@@ -4,11 +4,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LOCAL_RUN_FILE, OVER_FILE, openRunRecord, type RunRecord } from "../extension/record.ts";
 import type { Reference } from "../extension/references.ts";
-import type { Role } from "../extension/roles.ts";
+import { isARoleOfAnIssue, ROLE_WHEN_NONE_IS_NAMED, type Role } from "../extension/roles.ts";
 import { NO_SANDBOX } from "../extension/sandbox-settings.ts";
 import { checkoutOf, FIXED_PROMPT_FILE } from "../extension/work-folder.ts";
 import { fieldsOf, numberIn, parseJson, textIn, textOrEmpty } from "../github/api-json.ts";
 import { commitNamed, fileNamed } from "../github/documents.ts";
+import { parseRunId } from "../github/names.ts";
 import {
 	entriesAtCommit,
 	type ProjectFile,
@@ -16,6 +17,7 @@ import {
 	projectTextCannotBeBuilt,
 	withThousands,
 } from "../github/project-text.ts";
+import { FIRST_FILE_OF_THE_PROJECT_TEXT } from "../github/repository-rule.ts";
 import { type ChecksRepair, checksRepairIn } from "../github/run-mark.ts";
 import { FULL_COMMIT } from "./build.ts";
 import type { Exec } from "./exec.ts";
@@ -111,7 +113,12 @@ export function createRunFolder(runsRoot: string, name: string): { folder: RunFo
 }
 
 type FixedPromptOfTheRun =
-	| { readonly text: string; readonly knowledge?: readonly Reference[] }
+	| {
+			readonly text: string;
+			readonly guides: readonly string[];
+			readonly knowledge?: readonly Reference[];
+			readonly maintainer?: string;
+	  }
 	| { readonly fault: string };
 type Base = Omit<ProjectOfTheRun, "files">;
 
@@ -132,7 +139,9 @@ export function fixedPromptOfTheRun(git: Exec, code: string, role: Role, base: B
 		const limit = withThousands(MOST_BYTES_OF_THE_TEXT_OF_LIMEN);
 		return cannotBeBuilt(`the text that Limen writes is ${withThousands(ofLimen)} bytes, and the limit is ${limit}`);
 	}
-	return { text, ...(read.knowledge ? { knowledge: read.knowledge } : {}) };
+	const guides = [...new Set([FIRST_FILE_OF_THE_PROJECT_TEXT, ...read.files.map(({ path }) => path)])];
+	const { knowledge, maintainer } = read;
+	return { text, guides, ...(knowledge ? { knowledge } : {}), ...(maintainer ? { maintainer } : {}) };
 }
 
 import { type StartFacts, savedFacts } from "./attempt-facts.ts";
@@ -164,6 +173,12 @@ export type LocalRunFacts = {
 	readonly review?: ReviewOfARun;
 	readonly repositoryId?: number;
 };
+
+export function roleOfALocalRun({ run, review }: Pick<LocalRunFacts, "run" | "review">): Role {
+	const named = parseRunId(run)?.role;
+	const works = named !== undefined && isARoleOfAnIssue(named) ? named : ROLE_WHEN_NONE_IS_NAMED;
+	return review ? "reviewer" : works;
+}
 
 const TEXTS = ["repository", "run", "branch", "defaultBranch", "base", "pushed", "model"] as const;
 const NUMBERS = ["issue", "attempt", "pid", "started"] as const;

@@ -135,7 +135,7 @@ test("after the merge the repository is prepared: each file is unchanged and no 
 	const { code, script } = await again(world, []);
 	assert.equal(code, 0);
 	const shown = script.shown();
-	assert.ok(shown.includes("  .github/limen.md    unchanged: version 19\n"), shown);
+	assert.ok(shown.includes("  .github/limen.md    unchanged: version 25\n"), shown);
 	assert.ok(shown.includes("  AGENTS.md           unchanged: it points to .github/limen.md\n"));
 	assert.ok(shown.includes("  Pull request   not needed: the repository is prepared\n"));
 	assert.equal(writesToGitHub(world).length, writes);
@@ -188,15 +188,15 @@ test("AGENTS.md that points to the instruction file already is left alone, and a
 	);
 });
 
-test("an older instruction file of Limen, at version 0 or at version 17, is offered as an update to version 19, and a text of the project is kept", async () => {
+test("an older instruction file of Limen, at version 0 or at version 24, is offered as an update to version 25, and a text of the project is kept", async () => {
 	const older = prepareWorld(github, { files: { ".github/limen.md": "# Limen\n\nVersion 0 of this file.\n" } });
 	assert.equal(await dispatch(["repo", "add", "octo/beta", "--yes"], older.parts), 0);
-	assert.ok(older.script.shown().includes("  .github/limen.md    update: version 0 to 19\n"));
+	assert.ok(older.script.shown().includes("  .github/limen.md    update: version 0 to 25\n"));
 	assert.equal(older.contents.pullRequests[0]?.files[".github/limen.md"], instructionsText());
-	const ofTheVersionBefore = instructionsText().replace("Version 19 of this file.", "Version 17 of this file.");
+	const ofTheVersionBefore = instructionsText().replace("Version 25 of this file.", "Version 24 of this file.");
 	const before = prepareWorld(github, { files: { ".github/limen.md": ofTheVersionBefore } });
 	assert.equal(await dispatch(["repo", "add", "octo/beta", "--yes"], before.parts), 0);
-	assert.ok(before.script.shown().includes("  .github/limen.md    update: version 17 to 19\n"), before.script.shown());
+	assert.ok(before.script.shown().includes("  .github/limen.md    update: version 24 to 25\n"), before.script.shown());
 	assert.equal(before.contents.pullRequests[0]?.files[".github/limen.md"], instructionsText());
 	const own = prepareWorld(github, { files: { ".github/limen.md": "# How we use Limen\n" } });
 	assert.equal(await dispatch(["repo", "add", "octo/beta", "--yes"], own.parts), 0);

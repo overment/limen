@@ -56,11 +56,11 @@ function fetchInto({ git, cloneUrl }: Source, folder: string): void {
 	succeeded(git({ argv, cwd: folder }), "git fetch");
 }
 
-function buildWhole({ git, cloneUrl }: Source, folder: string): void {
+export function buildWhole({ git, cloneUrl }: Source, folder: string, timeoutMs = MOST_MS_OF_A_FULL_CLONE): void {
 	const underAnotherName = `${folder}${FOLDER_OF_A_BUILD_THAT_DID_NOT_END}`;
 	rmSync(underAnotherName, { recursive: true, force: true });
 	const argv = ["clone", "--quiet", "--bare", cloneUrl, underAnotherName];
-	succeeded(git({ argv, timeoutMs: MOST_MS_OF_A_FULL_CLONE }), "git clone --bare");
+	succeeded(git({ argv, timeoutMs }), "git clone --bare");
 	rmSync(folder, { recursive: true, force: true });
 	renameSync(underAnotherName, folder);
 }

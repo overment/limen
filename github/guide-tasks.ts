@@ -12,13 +12,24 @@ export type GuideTask = {
 	readonly open: boolean;
 	readonly title?: string;
 	readonly answered?: AnsweredReports;
+	readonly topic?: string;
 };
 
 const KIND_OF_THE_ANSWERED_LINE = "lessons";
+const KIND_OF_THE_TOPIC_LINE = "upkeep";
 const SCHEMA = 1;
 
 export const answeredLine = (repository: string, { readAt, runs }: AnsweredReports) =>
 	hiddenLine(KIND_OF_THE_ANSWERED_LINE, { schema: SCHEMA, repository, readAt, runs });
+
+export const topicLine = (repository: string, topic: string) =>
+	hiddenLine(KIND_OF_THE_TOPIC_LINE, { schema: SCHEMA, repository, topic });
+
+function topicIn(text: string, repository: string): string | undefined {
+	const data = hiddenDataIn(KIND_OF_THE_TOPIC_LINE, text);
+	const isOurs = data?.schema === SCHEMA && data.repository === repository;
+	return isOurs && typeof data.topic === "string" ? data.topic : undefined;
+}
 
 export function answeredIn(text: string, repository: string): AnsweredReports | undefined {
 	const data = hiddenDataIn(KIND_OF_THE_ANSWERED_LINE, text);
@@ -46,7 +57,10 @@ export function readGuideTasks(gh: Exec, repository: string, markAuthor: string)
 			if (!mayRecord(loginOf(issue.user, `the author of ${what}`))) {
 				return task;
 			}
-			const answered = answeredIn(textOrEmpty(issue, "body"), repository);
-			return { ...task, title: textIn(issue, "title", what), ...(answered ? { answered } : {}) };
+			const body = textOrEmpty(issue, "body");
+			const answered = answeredIn(body, repository);
+			const topic = topicIn(body, repository);
+			const title = textIn(issue, "title", what);
+			return { ...task, title, ...(answered ? { answered } : {}), ...(topic ? { topic } : {}) };
 		});
 }

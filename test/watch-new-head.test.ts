@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { execOf } from "../host/exec.ts";
 import { REVIEWER } from "./app-command-world.ts";
 import { fakeGitHubOfThisFile } from "./fake-github-of-this-file.ts";
 import { mergeWorld, OLDER } from "./merge-world.ts";
@@ -22,6 +23,7 @@ function worldWithMerges(merges: readonly HowTheBaseIsMerged[]) {
 		rule: REVIEW_EACH_PULL_REQUEST,
 		engineTimeInEachTickMs: ENGINE_TIME_IN_EACH_TICK_MS,
 	});
+	Object.assign(merge.world.parts, { git: execOf("git") });
 	const made = branchWithMergesOfTheBase(merge.world.repositories[0]?.bare ?? "", merges);
 	const reviews = () => merge.pull.reviews.map((review) => [review.user.login, review.state, review.commit_id]);
 	const claims = () =>
@@ -73,11 +75,126 @@ async function aReviewerRunReviewsTheNewHeadAfter(merges: readonly HowTheBaseIsM
 	}
 }
 
-test(
-	"a merge of the base that Git makes with no conflict, pushed after an approval of the reviewer App, gets a reviewer run on the new head as each new head does: code writes no approval, the run reviews the whole head, and the repository is cloned only for its workspace",
-	TEST_THAT_STARTS_PROCESSES,
-	() => aReviewerRunReviewsTheNewHeadAfter(["as-git-makes-it", "as-git-makes-it"]),
-);
+test("two clean base merges keep the approval but wait for the checks of the new head", async () => {
+	const { world, github, pull, made, approveOn, reviews, claims, stopAfter, stopTheEngines } = worldWithMerges([
+		"as-git-makes-it",
+		"as-git-makes-it",
+	]);
+	approveOn(made.approved);
+	pull.mergeableState = "clean";
+	github.checks.set(made.head, [{ status: "in_progress", conclusion: null }]);
+	world.afterEachTick.push(({ number }) => {
+		if (number === 3) {
+			assert.equal(pull.mergedHead, undefined);
+			github.checks.set(made.head, [{ status: "completed", conclusion: "success" }]);
+		}
+	});
+	stopAfter(5);
+	try {
+		assert.equal(await world.watch(), 0, world.lines.join("\n"));
+		assert.deepEqual(claims(), []);
+		assert.deepEqual(reviews(), [[REVIEWER.login, "APPROVED", made.approved]]);
+		assert.equal(pull.mergedHead, made.head, world.lines.join("\n"));
+	} finally {
+		stopTheEngines();
+	}
+});
+
+const updatePath = `repos/${ALPHA}/pulls/1/update-branch`;
+
+test("a late stop, retarget or conflict prevents the behind update", async () => {
+	for (const change of ["stop", "retarget", "conflict"]) {
+		const { world, github, pull, stopAfter } = mergeWorld(api);
+		pull.mergeableState = "behind";
+		let reads = 0;
+		github.failWhen = (argv) => {
+			if (argv.includes(`repos/${ALPHA}/pulls/1`) && ++reads === 3) {
+				if (change === "stop") {
+					github.issues.get(7)?.labels.push("stop");
+				} else if (change === "retarget") {
+					pull.base = "other";
+				} else {
+					pull.mergeableState = "dirty";
+				}
+			}
+			return undefined;
+		};
+		stopAfter(2);
+		assert.equal(await world.watch(), 0, world.lines.join("\n"));
+		assert.equal(reads, 3);
+		assert.ok(
+			github.calls.every(({ argv }) => !argv.includes("PUT")),
+			change,
+		);
+	}
+});
+
+test("the final merge checks that a carried approval still exists", async () => {
+	const { world, github, pull, made, approveOn, stopAfter } = worldWithMerges(["as-git-makes-it"]);
+	approveOn(made.approved);
+	pull.mergeableState = "clean";
+	let reads = 0;
+	github.failWhen = (argv) => {
+		if (argv.some((arg) => arg.includes("/reviews?")) && ++reads === 2) {
+			pull.reviews.length = 0;
+		}
+		return undefined;
+	};
+	stopAfter(3);
+	assert.equal(await world.watch(), 0, world.lines.join("\n"));
+	assert.equal(reads, 2);
+	assert.equal(pull.mergedHead, undefined);
+	assert.match(world.lines.join("\n"), /cannot confirm the base and earlier approval/);
+});
+
+test("the watch updates only the expected behind head, backs off after refusal and lands the clean merge", async () => {
+	const { world, github, pull, made, approveOn, pushTo, reviews, claims, stopAfter, stopTheEngines } = worldWithMerges([
+		"as-git-makes-it",
+	]);
+	pushTo(made.approved);
+	approveOn(made.approved);
+	pull.mergeableState = "behind";
+	github.failWhen = (argv) => (argv.includes(updatePath) ? "refused" : undefined);
+	world.afterEachTick.push(({ number }) => {
+		if (number === 2) {
+			github.failWhen = () => undefined;
+		}
+		if (number === 7) {
+			pushTo(made.head);
+			pull.mergeableState = "clean";
+		}
+	});
+	stopAfter(10);
+	try {
+		assert.equal(await world.watch(), 0, world.lines.join("\n"));
+		const updates = world.ticks.flatMap((tick) =>
+			tick.calls
+				.filter((call) => call.argv.includes(updatePath))
+				.map((call) => [tick.number, call.actor, ...call.argv]),
+		);
+		assert.deepEqual(
+			updates,
+			[2, 6].map((tick) => [
+				tick,
+				"builder",
+				"api",
+				"--method",
+				"PUT",
+				updatePath,
+				"-f",
+				`expected_head_sha=${made.approved}`,
+			]),
+			world.lines.join("\n"),
+		);
+		assert.match(world.lines.join("\n"), /branch update .*failed, 1 try: .*refused/);
+		assert.match(world.lines.join("\n"), /requested branch update/);
+		assert.deepEqual(claims(), []);
+		assert.deepEqual(reviews(), [[REVIEWER.login, "APPROVED", made.approved]]);
+		assert.equal(pull.mergedHead, made.head);
+	} finally {
+		stopTheEngines();
+	}
+});
 
 test(
 	"a merge of the base with a conflict that a run resolved by hand, pushed after an approval of the reviewer App, gets a reviewer run on the new head whose first message names no scope of merges",

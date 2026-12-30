@@ -12,7 +12,18 @@ const PLACE_OF_THE_SUMMARY = "summary";
 export const FACT_OF_THE_ENGINE_ERROR = "run.error";
 export const FACT_OF_THE_FAILED_CHECKS = "checks.failed";
 export const FACT_OF_THE_PREREQUISITES = "prerequisites.faults";
-const FACTS_OF_LINES = [FACT_OF_THE_ENGINE_ERROR, FACT_OF_THE_FAILED_CHECKS, FACT_OF_THE_PREREQUISITES];
+export const FACTS_OF_AN_UPKEEP_ISSUE = {
+	guides: "upkeep.guides",
+	reports: "upkeep.reports",
+	files: "report.files",
+	evidence: "report.evidence",
+} as const;
+const FACTS_OF_LINES: readonly string[] = [
+	FACT_OF_THE_ENGINE_ERROR,
+	FACT_OF_THE_FAILED_CHECKS,
+	FACT_OF_THE_PREREQUISITES,
+	...Object.values(FACTS_OF_AN_UPKEEP_ISSUE),
+];
 
 export const placeholdersIn = (template: string): string[] =>
 	[...template.matchAll(PLACEHOLDER)].map(([, name = ""]) => name);

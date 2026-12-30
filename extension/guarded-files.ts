@@ -6,6 +6,7 @@ import type { Snapshots } from "./references.ts";
 import { readWorkIndex, WORK_INDEX } from "./work-index.ts";
 
 const READ = constants.O_RDONLY;
+const MOST_SCOUT_BYTES = 1024 * 1024;
 const WRITE_WHOLE = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC;
 const OPEN_OF_THIS_PLATFORM = openWithNoLinkOn(process.platform);
 
@@ -34,6 +35,21 @@ async function writeWithNoLinkOnThePath(path: string, content: string, openWithN
 	const file = await openWithNoLink(path, WRITE_WHOLE);
 	try {
 		await file.writeFile(content);
+	} finally {
+		await file.close();
+	}
+}
+
+export async function readScoutFile(path: string, guard: PathGuard): Promise<Buffer | undefined> {
+	const file = await OPEN_OF_THIS_PLATFORM(guard(path), READ | constants.O_NONBLOCK);
+	try {
+		const info = await file.stat();
+		if (!info.isFile() || info.size > MOST_SCOUT_BYTES) {
+			return undefined;
+		}
+		const buffer = Buffer.alloc(info.size + 1);
+		const { bytesRead } = await file.read(buffer);
+		return bytesRead === info.size ? buffer.subarray(0, bytesRead) : undefined;
 	} finally {
 		await file.close();
 	}

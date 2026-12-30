@@ -127,8 +127,9 @@ test("a fast pull request merges only on checks that passed: checks that run, or
 	assert.deepEqual(decided(issue(landing({ ...FAST, mergeState: "unknown" }))), []);
 });
 
-test("a fast pull request with a conflict, failed checks or a branch behind its base is not merged: a builder run starts for that blocker, as for each pull request, and no reviewer run", () => {
-	for (const reason of ["conflict", "checks-failed", "behind"] as const) {
+test("a fast pull request behind its base gets an update, while conflicts and failed checks start a builder", () => {
+	assert.deepEqual(kinds(decided(issue(landing({ ...FAST, mergeState: "behind" })))), ["update-branch"]);
+	for (const reason of ["conflict", "checks-failed"] as const) {
 		const actions = decided(issue(landing({ ...FAST, mergeState: reason })));
 		assert.deepEqual(kinds(actions), ["claim-and-start"], reason);
 		const [start] = actions;
@@ -392,8 +393,11 @@ test("a ready-fast pull request whose head has no check, or that GitHub holds af
 	assert.deepEqual(kinds(decided(endedReadyFast(approvedWithNoCheck))), ["merge"]);
 });
 
-test("a ready-fast pull request with a conflict, failed checks or a branch behind its base is not merged: a builder run starts for that blocker, as after ready, and no reviewer run", () => {
-	for (const reason of ["conflict", "checks-failed", "behind"] as const) {
+test("ready-fast still updates a behind branch and starts a builder for a conflict or failed checks", () => {
+	assert.deepEqual(kinds(decided(endedReadyFast(landing({ ...CHECKS_PASSED, mergeState: "behind" })))), [
+		"update-branch",
+	]);
+	for (const reason of ["conflict", "checks-failed"] as const) {
 		const actions = decided(endedReadyFast(landing({ ...CHECKS_PASSED, mergeState: reason })));
 		assert.deepEqual(actions, [
 			{ kind: "claim-and-start", issue: 7, attempt: 2, fix: { pullRequest: 12, blocker: reason } },

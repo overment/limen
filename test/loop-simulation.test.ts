@@ -459,7 +459,7 @@ test("no head that nobody approved is merged when the rule needs an approval, al
 	assert.equal(firstOf("merged-a-head-nobody-approved"), "");
 });
 
-test("a pull request that code may merge and that has a conflict, checks that failed, or a base it is behind starts a fix run or asks the owner, and one that only waits asks nobody", () => {
+test("a pull request that code may merge gets a branch update, a fix run or an owner question for its blocker, and one that only waits asks nobody", () => {
 	assert.equal(firstOf("pull-request-that-cannot-move-is-silent"), "");
 	assert.equal(firstOf("pull-request-is-silent-after-a-builder-run-that-died"), "");
 	assert.equal(firstOf("ask-for-a-pull-request-that-only-waits"), "");
@@ -480,7 +480,7 @@ test("a pull request that only its paths hold asks the owner to merge by hand, f
 	assert.equal(whereBreaksAreOften.startsWhileTheOwnerIsAsked, 0);
 });
 
-test("each fix run starts for the blocker of its view: a conflict, a branch behind its base, checks that failed, or a builder run that died; when the runs of the newest request are used up the owner is asked, and code never removes needs-owner for checks that pass later", (t) => {
+test("each fix run starts for the blocker of its view: a conflict, checks that failed, or a builder run that died; when the runs of the newest request are used up the owner is asked, and code never removes needs-owner for checks that pass later", (t) => {
 	const whereBreaksAreOften = worldsWherePullRequestsBreakOften.tally.fixSteps;
 	t.diagnostic(JSON.stringify({ fewBreaks: fixSteps, manyBreaks: whereBreaksAreOften }));
 	assert.equal(firstOf("fix-run-against-its-view"), "");

@@ -1,7 +1,11 @@
-import { readdir, stat } from "node:fs/promises";
+import { closeSync } from "node:fs";
+import { lstat, readdir } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
-import type { ReadOperations } from "./guarded-files.ts";
+import { readScoutFile } from "./guarded-files.ts";
+import { openFolderWithNoLink, pinnedFolderPath } from "./open-no-link.ts";
 import type { PathGuard } from "./path-guard.ts";
+import { searchWithRipgrep } from "./scout-ripgrep.ts";
+import type { ScoutTrial } from "./scout-trial.ts";
 
 const SKIPPED_FOLDERS = new Set([".git", "node_modules", "target", "dist"]);
 const MOST_READ_LINES = 200;
@@ -10,12 +14,11 @@ const MOST_PATHS = 150;
 const MOST_MATCHES = 80;
 const MOST_LINE_LENGTH = 240;
 const MOST_WALKED_FILES = 20_000;
-const MOST_SEARCHED_BYTES = 1024 * 1024;
 
 export type ScoutFiles = {
 	readonly code: string;
 	readonly guard: PathGuard;
-	readonly files: ReadOperations;
+	readonly trial?: ScoutTrial | undefined;
 };
 type Arguments = Readonly<Record<string, unknown>>;
 type Walk = { readonly paths: readonly string[]; readonly whole: boolean };
@@ -53,6 +56,16 @@ export const SCOUT_TOOLS = [
 	),
 ];
 
+export const PATTERN_TOOLS = [
+	...SCOUT_TOOLS,
+	toolOf(
+		"ripgrep",
+		"Search one file or folder for a case-sensitive line pattern. No flags. Start narrow: up to 512 files or 4 MiB. Same skipped folders as search_text.",
+		{ path: TEXT, pattern: TEXT },
+		["pattern"],
+	),
+];
+
 function bounded(text: string): string {
 	if (Buffer.byteLength(text) <= MOST_RESULT_BYTES) {
 		return text;
@@ -68,10 +81,10 @@ const targetOf = ({ code, guard }: ScoutFiles, args: Arguments) => guard(resolve
 
 async function readLines(scope: ScoutFiles, args: Arguments): Promise<string> {
 	const path = targetOf(scope, args);
-	if ((await stat(path)).size > MOST_SEARCHED_BYTES) {
-		return "This file is too large to read here.";
+	const bytes = await readScoutFile(path, scope.guard);
+	if (!bytes) {
+		return "Expected a regular file of at most 1 MiB that did not change size during the read.";
 	}
-	const bytes = await scope.files.readFile(path);
 	if (bytes.includes(0)) {
 		return "This is not a text file.";
 	}
@@ -82,22 +95,35 @@ async function readLines(scope: ScoutFiles, args: Arguments): Promise<string> {
 	return bounded([`${relative(scope.code, path)}, ${lines.length} lines`, ...numbered].join("\n"));
 }
 
+async function entriesIn(folder: string) {
+	const fd = openFolderWithNoLink(folder);
+	try {
+		const pinned = pinnedFolderPath(fd);
+		if (!pinned) {
+			throw new Error("Folder changed during the search.");
+		}
+		return await readdir(pinned, { withFileTypes: true });
+	} finally {
+		closeSync(fd);
+	}
+}
+
 async function listFolder(scope: ScoutFiles, args: Arguments): Promise<string> {
-	const entries = await readdir(targetOf(scope, args), { withFileTypes: true });
+	const entries = await entriesIn(targetOf(scope, args));
 	const names = entries.map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name)).sort();
 	const more = names.length > MOST_PATHS ? [`[${names.length - MOST_PATHS} more entries]`] : [];
 	return bounded([...names.slice(0, MOST_PATHS), ...more].join("\n") || "The folder is empty.");
 }
 
 async function walk(root: string, signal: AbortSignal): Promise<Walk> {
-	if ((await stat(root)).isFile()) {
+	if ((await lstat(root)).isFile()) {
 		return { paths: [root], whole: true };
 	}
 	const paths: string[] = [];
 	const folders = [root];
 	for (let folder = folders.shift(); folder !== undefined; folder = folders.shift()) {
 		signal.throwIfAborted();
-		for (const entry of await readdir(folder, { withFileTypes: true })) {
+		for (const entry of await entriesIn(folder)) {
 			if (entry.isDirectory() && !SKIPPED_FOLDERS.has(entry.name)) {
 				folders.push(join(folder, entry.name));
 			}
@@ -127,8 +153,7 @@ async function findFiles(scope: ScoutFiles, args: Arguments, signal: AbortSignal
 }
 
 async function matchesIn(scope: ScoutFiles, path: string, wanted: string): Promise<readonly string[] | undefined> {
-	const usable = (await stat(path)).size <= MOST_SEARCHED_BYTES;
-	const bytes = usable ? await scope.files.readFile(path) : undefined;
+	const bytes = await readScoutFile(path, scope.guard);
 	if (!bytes) {
 		return undefined;
 	}
@@ -194,6 +219,21 @@ export async function useScoutTool(
 				return await findFiles(scope, args, signal);
 			case "search_text":
 				return await searchText(scope, args, signal);
+			case "ripgrep": {
+				if (!scope.trial?.ripgrep || !scope.trial.current()) {
+					return "There is no tool ripgrep.";
+				}
+				if (
+					typeof args.pattern !== "string" ||
+					Object.keys(args).some((key) => key !== "pattern" && key !== "path") ||
+					(args.path !== undefined && typeof args.path !== "string")
+				) {
+					return "Give a pattern and optionally a path.";
+				}
+				const walked = await walk(targetOf(scope, args), signal);
+				const lines = await searchWithRipgrep(scope, scope.trial, walked.paths, args.pattern, signal);
+				return bounded([...gapOf(walked), ...lines].join("\n"));
+			}
 			default:
 				return `There is no tool ${name}.`;
 		}

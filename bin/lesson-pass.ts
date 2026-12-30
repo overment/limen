@@ -1,12 +1,11 @@
 import { parseArgs } from "node:util";
-import { parseJson, readObject, textIn } from "../github/api-json.ts";
-import { readBranchTip } from "../github/pull-requests.ts";
+import { parseJson } from "../github/api-json.ts";
 import { REPOSITORY_NAME } from "../host/config.ts";
 import { messageOf } from "../host/error-facts.ts";
-import { execOf, succeeded } from "../host/exec.ts";
+import { execOf } from "../host/exec.ts";
 import { settleLessons } from "../host/guide-change.ts";
-import { lessonPass, readerOfGuides } from "../host/lesson-pass.ts";
-import { selectLessons } from "../host/lesson-selection.ts";
+import { readerOfGuides } from "../host/lesson-pass.ts";
+import { readLessonPass } from "../host/lesson-read.ts";
 
 const USAGE =
 	"Usage: node bin/lesson-pass.ts OWNER/REPO WRITER CLONE [--since 2026-12-18T00:00:00Z] [--judgment < judgment.json]";
@@ -39,18 +38,7 @@ async function main() {
 	}
 	const gh = execOf("gh", MOST_MS_OF_ONE_CALL);
 	const git = execOf("git", MOST_MS_OF_ONE_CALL);
-	const selection = selectLessons({ gh, repository, markAuthor, ...(since ? { since } : {}) });
-	const branch = textIn(readObject(gh, `repos/${repository}`, repository), "default_branch", repository);
-	const current = readBranchTip(gh, repository, branch);
-	const fetchFromOrigin = (...refs: string[]) =>
-		git({ argv: ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", ...refs], cwd: folder });
-	succeeded(fetchFromOrigin(branch), `the fetch of ${branch}`);
-	const pulls = selection.chosen.flatMap(({ change }) => ("pullRequest" in change ? [change.pullRequest] : []));
-	if (pulls.length > 0) {
-		fetchFromOrigin(...new Set(pulls.map((number) => `refs/pull/${number}/head`)));
-	}
-	const place = { git, folder, current };
-	const pass = lessonPass(selection, place);
+	const { pass, place } = readLessonPass({ gh, git, repository, markAuthor, folder, ...(since ? { since } : {}) });
 	const answer =
 		values.judgment && pass.kind === "look"
 			? settleLessons(pass.packet, await judgmentFromInput(), readerOfGuides(place))

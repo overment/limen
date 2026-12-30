@@ -3,6 +3,7 @@ import type { Exec } from "../host/exec.ts";
 import { limenFoldersOf, limenPlacesOf } from "../host/limen-home.ts";
 import type { Check } from "./check.ts";
 import { appCheck, installedCheck } from "./check-app.ts";
+import { baseCheck } from "./check-base.ts";
 import { contextCheck } from "./check-context.ts";
 import { type EngineAsked, engineChecks } from "./check-engine.ts";
 import {
@@ -81,6 +82,6 @@ export const repositoryChecks = (
 		contextCheck(reading, repository),
 		mergeMethodCheck(reading, repository),
 		secretsCheck(reading, repository),
-		...(options.addedHere ? [] : [instructionsCheck(reading, repository)]),
+		...(options.addedHere ? [] : [instructionsCheck(reading, repository), baseCheck(reading, repository)]),
 	];
 };

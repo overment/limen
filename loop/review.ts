@@ -12,7 +12,13 @@ import {
 	waitsForALanding,
 	whyAFastTrackCannotMerge,
 } from "./landing.ts";
-import { mustGetAReview, pathsThatCodeNeverMerges, ruleAllowsTheMergeButForItsPaths } from "./merge-rule.ts";
+import {
+	isTheWorkOfAMaintainer,
+	mustGetAReview,
+	pathsThatCodeNeverMerges,
+	ruleAllowsTheMergeButForItsPaths,
+	SCRIPT_THAT_HOLDS_THE_SECRETS_OF_BOTS,
+} from "./merge-rule.ts";
 import { whyItWaits } from "./prerequisites.ts";
 import { NOTHING, type StartDecision, startOrAsk, whyNoStartHere } from "./start.ts";
 import type {
@@ -36,13 +42,22 @@ function theNewestQuestionAskedForIt(issue: IssueView, { pullRequest, paths }: M
 	return forTheSamePaths && !theOwnerAnsweredIt;
 }
 
+function whyAPersonMerges(issue: IssueView, paths: readonly string[]): string {
+	if (isTheWorkOfAMaintainer(issue)) {
+		return "and code never merges the work of a maintainer";
+	}
+	return paths.includes(SCRIPT_THAT_HOLDS_THE_SECRETS_OF_BOTS)
+		? "and code never merges a change to the script that holds the secrets of bots"
+		: "and code never merges a change to the project text or to the rule file";
+}
+
 function askToMergeByHandOnce(issue: IssueView): StartDecision {
 	const { landing } = issue;
 	const pullRequest = landing?.pullRequest;
 	if (!landing || !pullRequest || pullRequest.merged || !waitsForALanding(issue)) {
 		return NOTHING;
 	}
-	const paths = pathsThatCodeNeverMerges(landing, pullRequest);
+	const paths = pathsThatCodeNeverMerges(issue, landing, pullRequest);
 	const onlyItsPathsHoldTheMerge =
 		paths.length > 0 &&
 		ruleAllowsTheMergeButForItsPaths(issue) &&
@@ -53,7 +68,8 @@ function askToMergeByHandOnce(issue: IssueView): StartDecision {
 	if (!onlyItsPathsHoldTheMerge || aReviewOfTheHeadIsStillDue || theNewestQuestionAskedForIt(issue, mergeByHand)) {
 		return NOTHING;
 	}
-	const reason = `GitHub reports the pull request #${pullRequest.number} clean and the rule of the repository allows its merge, but it changes ${paths.join(", ")}, and code never merges a change to the project text or to the rule file: the owner merges it by hand`;
+	const whyByHand = whyAPersonMerges(issue, paths);
+	const reason = `GitHub reports the pull request #${pullRequest.number} clean and the rule of the repository allows its merge, but it changes ${paths.join(", ")}, ${whyByHand}: the owner merges it by hand`;
 	return { kind: "ask-owner", issue: issue.number, reason, mergeByHand };
 }
 
@@ -147,6 +163,9 @@ function stepOrAsk(issue: IssueView, machine: MachineView, limits: Limits, now: 
 	if (!due) {
 		return NOTHING;
 	}
+	if (due === "behind") {
+		return { kind: "update-branch", issue: issue.number, pullRequest: pullRequest.number, head: pullRequest.head };
+	}
 	const question = questionAtTheGate(issue, limits, pullRequest, due);
 	if (question) {
 		return { kind: "ask-owner", issue: issue.number, ...question };
@@ -202,5 +221,7 @@ export function startWithNoPrerequisite(
 
 export function startOrReview(issue: IssueView, machine: MachineView, limits: Limits, now: number): StartDecision {
 	const decision = startWithNoPrerequisite(issue, machine, limits, now);
-	return decision.kind === "wants-a-start" ? (whyItWaits(issue) ?? decision) : decision;
+	return decision.kind === "wants-a-start" || decision.kind === "update-branch"
+		? (whyItWaits(issue) ?? decision)
+		: decision;
 }

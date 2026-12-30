@@ -5,6 +5,7 @@ import { saysNotFound } from "./contents-api.ts";
 
 export type CheckOnACommit = {
 	readonly checkRun?: number;
+	readonly suite?: number;
 	readonly name: string;
 	readonly verdict: ChecksVerdict;
 	readonly status: string;
@@ -27,13 +28,15 @@ const verdictOfOne = (failed: boolean, pending: boolean): ChecksVerdict => {
 	return pending ? "pending" : "passed";
 };
 
-function checkRunOf(value: unknown): CheckOnACommit {
+export function checkRunOf(value: unknown): CheckOnACommit {
 	const run = fieldsOf(value, "a check run");
 	const output: Fields = typeof run.output === "object" && run.output !== null ? { ...run.output } : {};
 	const failed = CONCLUSIONS_OF_A_FAILED_CHECK.includes(String(run.conclusion));
+	const suite: Fields = typeof run.check_suite === "object" && run.check_suite !== null ? { ...run.check_suite } : {};
 	const said = [textOrEmpty(output, "title"), textOrEmpty(output, "summary")].filter((text) => text.trim());
 	return {
 		...(typeof run.id === "number" && Number.isSafeInteger(run.id) ? { checkRun: run.id } : {}),
+		...(typeof suite.id === "number" ? { suite: suite.id } : {}),
 		name: textOrEmpty(run, "name"),
 		verdict: verdictOfOne(failed, run.status !== STATUS_OF_A_FINISHED_CHECK),
 		status: textOrEmpty(run, "status"),
@@ -43,7 +46,7 @@ function checkRunOf(value: unknown): CheckOnACommit {
 	};
 }
 
-function statusOf(value: unknown): CheckOnACommit {
+export function statusOf(value: unknown): CheckOnACommit {
 	const status = fieldsOf(value, "a status");
 	const failed = STATES_OF_A_FAILED_STATUS.includes(String(status.state));
 	const pending = status.state === STATE_OF_A_PENDING_STATUS;

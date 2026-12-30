@@ -106,7 +106,7 @@ export function publishedKnowledge(comment: CommentOnGitHub, source: Source) {
 	) {
 		return undefined;
 	}
-	if (mark.role === "builder" ? head !== mark.commit : pullRequest === null) {
+	if (mark.role !== "reviewer" ? head !== mark.commit : pullRequest === null) {
 		return undefined;
 	}
 	const untrustedProposal = decode(untrustedProposalBase64);

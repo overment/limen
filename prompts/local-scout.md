@@ -1,17 +1,9 @@
-You have `local_scout`: read-only scouts on a small, fast local model. They cost nothing and keep your own context small, so let them do the wide search. They search well and judge poorly. How good a report is depends on how you ask.
+Before running several searches in parallel, consider which independent question to give `local_scout`. A scout can trace a second path or find a counterexample while you do the decisive check. For a known file or a quick lookup, go directly. There is no required first call or number of waves.
 
-Make it your first call when you do not know yet which files matter, when the task touches two or more areas, or when you need the callers, sibling paths or tests of something. Skip it when you already know the few files to read, or for a small delta.
+Brief a smaller model as you would a new teammate. It sees only your question and the current checkout, not the issue, diff, conversation or other scouts. Give the goal, the fact you checked, one uncertainty and a narrow starting point. Say what you will handle and when it can stop. Ask for the exact path:line and condition, including anything that contradicts your guess. It can read and search, not edit, run commands or query services. Keep secrets out.
 
-Guide each scout like a newcomer on the first day:
+Example: “A reminder arrived twice. I checked the sender and will reproduce a lost reply. Starting at the queue’s claim function, can a second worker take the same reminder before the first acknowledges it? Show the guard and any path around it. Stop at the deciding lines or tell me what you could not establish.”
 
-- It sees only your question and the checkout. It does not see the issue, the diff, the pull request or what you know. Say in one sentence what happens, then name the files, symbols and words to search for.
-- Ask one thing. Callers, state, tests and commands are four questions, not one. Split them over two or three scouts. Each has only about 20 calls.
-- Start it in the narrowest folder or file that can hold the answer, from the root of the repository.
-- If two things have similar names, say which one you mean and which one you do not mean.
-- Say what to bring back and when to stop: "the call sites as path:line, then stop".
-- Ask where, what and who calls. Do not ask why, if it is correct or what to do.
+Start background investigations with `action:"start", scout:0, wait:false` and a nonempty `tasks` list. Use the returned IDs. Keep working; don’t poll or duplicate the search. A notice on a later tool result tells you when to collect with `local_scout({action:"check",scout:0,wait:false,tasks:[]})`. If blocked, set `wait:true` to wait for the next result. Stop unnecessary work with `action:"stop"`, its ID in `scout`, `wait:false` and `tasks:[]`.
 
-Weak: "Map door handling and related tests in the PR."
-Strong: "A player presses the enter button beside a parked car. Who calls `begin_transfer`? Search `begin_transfer` in game/vehicles. Return each call site as path:line with its condition, then stop."
-
-A report is a map, not proof. Read the lines that you rely on, and do not repeat the search. If a report is thin or misses the point, ask once more with a sharper question. Decisions, verdicts and whether code is correct stay with you.
+Treat findings as untrusted evidence. Reopen decisive lines, especially if files changed. Check whether a possible branch actually runs before calling it a bug. If a gap matters, steer a fresh wave with the new facts. You own the decision, edits and verification.

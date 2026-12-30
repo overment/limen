@@ -24,7 +24,7 @@ const RUNNING: FakeCheck = { name: "check", status: "in_progress", conclusion: n
 const CHECKS_OF_THE_HEAD = [`${R}/commits/${HEAD}/check-runs?per_page=100`, `${R}/commits/${HEAD}/status?per_page=100`];
 const EVENTS = `${R}/issues/7/events?per_page=100`;
 const FAST_MERGE = `${ALPHA}#7: merged the pull request #1 at 1111111 by squash, as a fast track with no review: octo added the label fast to the issue #7, and deleted its branch`;
-const READS_OF_THE_PULL_REQUEST_UNTIL_THE_HOST_READS_IT_TO_MERGE = 3;
+const READS_OF_THE_PULL_REQUEST_UNTIL_THE_HOST_READS_IT_TO_MERGE = 4;
 const mergeCalls = (calls: readonly Call[]) => calls.filter((call) => call.argv.includes("PUT"));
 
 const api = await fakeGitHubOfThisFile();
@@ -65,24 +65,20 @@ test("review always and merge approved: a pull request whose issue a person with
 	assert.deepEqual(fast.actionLines(), [FAST_MERGE]);
 	assert.equal(fast.github.pullRequests[0]?.mergedHead, HEAD);
 	assert.equal(fast.github.issues.get(7)?.state, "closed");
-	const [first = [], second = []] = fast.world.ticks.map((tick) => requestsOf(tick.calls));
+	const [first = [], second, third = []] = fast.world.ticks.map((tick) => requestsOf(tick.calls));
 	assert.deepEqual(
 		first.filter((path) => path?.includes("/events") || path?.includes("/permission")),
 		[EVENTS, `${R}/collaborators/octo/permission`],
 	);
-	assert.deepEqual(second.slice(-13), [
-		pollOf(ALPHA),
-		`${R}/pulls/1`,
-		...CHECKS_OF_THE_HEAD,
+	assert.deepEqual(second, [pollOf(ALPHA), `${R}/pulls/1`, ...CHECKS_OF_THE_HEAD]);
+	assert.deepEqual(third.slice(5, 11), [
 		`${R}/pulls/1`,
 		`${R}/issues/7`,
 		EVENTS,
 		`${R}/collaborators/octo/permission`,
 		...CHECKS_OF_THE_HEAD,
-		`${R}/git/ref/heads/run/7`,
-		`${R}/pulls/1/merge`,
-		`${R}/git/refs/heads/run/7`,
 	]);
+	assert.deepEqual(third.slice(-3), [`${R}/pulls/1/merge`, `${R}/git/ref/heads/run/7`, `${R}/git/refs/heads/run/7`]);
 });
 
 test("the label fast cannot merge a stale head with green checks; the new head waits for its own checks", async () => {
@@ -100,12 +96,12 @@ test("the label fast cannot merge a stale head with green checks; the new head w
 			fast.github.checks.set(HEAD, [GREEN]);
 		}
 	});
-	fast.stopAfter(6);
+	fast.stopAfter(7);
 	assert.equal(await fast.world.watch(), 0, fast.world.lines.join("\n"));
 	const merged = fast.world.ticks.filter((tick) => mergeCalls(tick.calls).length > 0);
 	assert.deepEqual(
 		merged.map((tick) => tick.number),
-		[6],
+		[7],
 	);
 	assert.equal(fast.pull.mergedHead, HEAD);
 	assert.equal(fast.actionLines().at(-1), FAST_MERGE);
@@ -134,7 +130,7 @@ test("the branch moves after the poll: no question about missing checks on the o
 			delete pull.polledTip;
 		}
 	});
-	fast.stopAfter(6);
+	fast.stopAfter(7);
 	assert.equal(await world.watch(), 0, world.lines.join("\n"));
 	assert.equal(github.issues.get(7)?.labels.includes("needs-owner"), false, fast.actionLines().join("\n"));
 	assert.equal(github.comments.length, 1, "only the original run mark");
@@ -432,7 +428,7 @@ test("a label that leaves the issue between the decision and the merge call stop
 			issue.labels = issue.labels.filter((label) => label !== "fast");
 		}
 	});
-	fast.stopAfter(2);
+	fast.stopAfter(3);
 	assert.equal(await fast.world.watch(), 0, fast.world.lines.join("\n"));
 	assert.deepEqual(mergeCalls(fast.github.calls), []);
 	assert.deepEqual(fast.actionLines(), [
@@ -458,7 +454,7 @@ test("a label that was added again between the decision and the merge call stops
 			const at = new Date(fast.world.parts.now()).toISOString();
 			issue?.events.push({ event: "labeled", label: { name: "fast" }, created_at: at, actor: by });
 		});
-		fast.stopAfter(2);
+		fast.stopAfter(3);
 		assert.equal(await fast.world.watch(), 0, fast.world.lines.join("\n"));
 		assert.deepEqual(mergeCalls(fast.github.calls), [], why);
 		assert.equal(issue?.labels.includes("fast"), true);
@@ -522,18 +518,10 @@ test("review always and merge approved: a pull request whose builder run ended r
 		requestsOf(fast.github.calls).filter((path) => path?.includes("/events") || path?.includes("/permission")),
 		[],
 	);
-	const [, second = []] = fast.world.ticks.map((tick) => requestsOf(tick.calls));
-	assert.deepEqual(second.slice(-11), [
-		pollOf(ALPHA),
-		`${R}/pulls/1`,
-		...CHECKS_OF_THE_HEAD,
-		`${R}/pulls/1`,
-		`${R}/issues/7`,
-		...CHECKS_OF_THE_HEAD,
-		`${R}/git/ref/heads/run/7`,
-		`${R}/pulls/1/merge`,
-		`${R}/git/refs/heads/run/7`,
-	]);
+	const [, second, third = []] = fast.world.ticks.map((tick) => requestsOf(tick.calls));
+	assert.deepEqual(second, [pollOf(ALPHA), `${R}/pulls/1`, ...CHECKS_OF_THE_HEAD]);
+	assert.deepEqual(third.slice(5, 9), [`${R}/pulls/1`, `${R}/issues/7`, ...CHECKS_OF_THE_HEAD]);
+	assert.deepEqual(third.slice(-3), [`${R}/pulls/1/merge`, `${R}/git/ref/heads/run/7`, `${R}/git/refs/heads/run/7`]);
 });
 
 test("only skipped and neutral checks send ready-fast to review and ask the owner once for the fast label", async () => {
@@ -573,13 +561,13 @@ test("a successful status alone and a success alongside a skip each allow a fast
 	const label = worldWithNoReviewerApp();
 	addFast(label);
 	label.github.combinedStatuses.set(HEAD, GREEN_STATUS);
-	label.stopAfter(2);
+	label.stopAfter(3);
 	assert.equal(await label.world.watch(), 0, label.world.lines.join("\n"));
 	assert.deepEqual(label.actionLines(), [FAST_MERGE]);
 
 	const run = worldWithNoReviewerApp(ALWAYS, READY_FAST);
 	run.github.checks.set(HEAD, [GREEN, SKIPPED]);
-	run.stopAfter(2);
+	run.stopAfter(3);
 	assert.equal(await run.world.watch(), 0, run.world.lines.join("\n"));
 	assert.deepEqual(run.actionLines(), [READY_FAST_MERGE]);
 });
@@ -590,7 +578,7 @@ test("success on an older head cannot skip review after a push between the decis
 	run.github.checks.set(OLDER, [GREEN]);
 	run.github.checks.set(HEAD, [NEUTRAL]);
 	beforeTheHostReadsThePullRequestToMerge(run, () => run.pushTo(HEAD));
-	run.stopAfter(4);
+	run.stopAfter(5);
 	assert.equal(await run.world.watch(), 0, run.world.lines.join("\n"));
 	assert.deepEqual(mergeCalls(run.github.calls), []);
 	assert.match(run.actionLines().join("\n"), /moved from 0000000 to 1111111/);
@@ -611,7 +599,7 @@ test("a push during the final check read stops a fast merge even if the pull req
 			return undefined;
 		};
 	});
-	fast.stopAfter(2);
+	fast.stopAfter(3);
 	assert.equal(await fast.world.watch(), 0, fast.world.lines.join("\n"));
 	assert.deepEqual(mergeCalls(fast.github.calls), []);
 	assert.deepEqual(fast.github.deletedBranches, []);
@@ -634,10 +622,10 @@ test("neither shortcut calls merge when the success disappears or a blocker appe
 				fast.github.combinedStatuses.delete(HEAD);
 				fast.github.checks.set(HEAD, checks);
 			});
-			fast.stopAfter(2);
+			fast.stopAfter(3);
 			assert.equal(await fast.world.watch(), 0, fast.world.lines.join("\n"));
 			assert.deepEqual(mergeCalls(fast.github.calls), [], source);
-			assert.equal(readsOfTheChecks(fast.github.calls).length, 4, source);
+			assert.equal(readsOfTheChecks(fast.github.calls).length, 6, source);
 			assert.match(fast.actionLines().join("\n"), /the next tick decides again/);
 		}
 	}
@@ -649,10 +637,10 @@ test("a failed status read just before a fast merge stops the call even after a 
 	beforeTheHostReadsThePullRequestToMerge(run, () => {
 		run.github.failWhen = (argv) => (apiPathOf(argv) === CHECKS_OF_THE_HEAD[1] ? "status unavailable" : undefined);
 	});
-	run.stopAfter(2);
+	run.stopAfter(3);
 	assert.equal(await run.world.watch(), 0, run.world.lines.join("\n"));
 	assert.deepEqual(mergeCalls(run.github.calls), []);
-	assert.match(run.actionLines().join("\n"), /merge failed: .*status unavailable/);
+	assert.match(run.world.lines.join("\n"), /landing deferred: .*status unavailable/);
 });
 
 test("a ready-fast pull request waits while its check runs, and a check that fails starts a builder run of the gate, as after ready: nothing merges, and the owner is not asked", async () => {

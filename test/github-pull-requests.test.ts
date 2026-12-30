@@ -95,6 +95,8 @@ test("a pull request whose mergeable is null reads as unknown, so GitHub compute
 		});
 	assert.equal(readPullRequest(pull({ mergeable: null, mergeable_state: "unknown" }), R, 64).mergeState, "unknown");
 	assert.equal(readPullRequest(pull({ mergeable: null, mergeable_state: "clean" }), R, 64).mergeState, "unknown");
+	assert.equal(readPullRequest(pull({ mergeable: false, mergeable_state: "behind" }), R, 64).mergeState, "unknown");
+	assert.equal(readPullRequest(pull({ mergeable: true, mergeable_state: "behind" }), R, 64).mergeState, "behind");
 	assert.deepEqual(readPullRequest(pull({ mergeable: true, mergeable_state: "clean" }), R, 64), {
 		open: true,
 		merged: false,
@@ -105,6 +107,36 @@ test("a pull request whose mergeable is null reads as unknown, so GitHub compute
 	assert.equal(readPullRequest(pull({ base: { sha: OLDER } }), R, 64).base, OLDER);
 	const merged = pull({ state: "closed", merged: true, mergeable: null, mergeable_state: "unknown" });
 	assert.deepEqual([readPullRequest(merged, R, 64).open, readPullRequest(merged, R, 64).merged], [false, true]);
+});
+
+test("a landing can lack a preview but still checks rebase count, preview identity and the current tree", () => {
+	const sha = "a".repeat(40);
+	const previous = "d".repeat(40);
+	const base = "b".repeat(40);
+	const tree = "c".repeat(40);
+	const landing = { branch: "main", base, tree, reviewLabel: false, resolution: false, rebase: true };
+	const run = { issue: 63, writer: BOT, confirmRoute: true, landing } as const;
+	const read = (mergeCommit: string | null | undefined, preview?: object, commits = 1) => {
+		const fields = listed({
+			mergeable: true,
+			commits,
+			merge_commit_sha: mergeCommit,
+			base: { ...listed().base, sha: previous },
+		});
+		const gh = byPath({ [`repos/${R}/pulls/64`]: ok(fields), [`repos/${R}/git/commits/${sha}`]: ok(preview) });
+		return readPullRequest(gh, R, 64, undefined, run);
+	};
+	assert.equal(read(null).head, HEAD);
+	assert.equal(read(undefined).head, HEAD);
+	assert.throws(() => read(null, undefined, 2), /test merge/);
+	assert.throws(() => read("invalid"), /test merge/);
+	const fresh = { sha, parents: [{ sha: base }, { sha: HEAD }], tree: { sha: tree } };
+	assert.equal(read(sha, fresh).head, HEAD);
+	assert.throws(() => read(sha, { ...fresh, tree: null }), /test merge/);
+	assert.throws(() => read(sha, { ...fresh, tree: { sha: previous } }), /differ from the checked batch/);
+	assert.throws(() => read(sha, { ...fresh, sha: previous }), /test merge/);
+	assert.throws(() => read(sha, { ...fresh, parents: [{}, { sha: HEAD }] }), /test merge/);
+	assert.throws(() => read(sha, { ...fresh, parents: [{ sha: previous }, { sha: base }] }), /test merge/);
 });
 
 test("the final branch read accepts only a commit on the exact run branch", () => {

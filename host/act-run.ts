@@ -2,6 +2,7 @@ import { moveLock } from "../github/claim.ts";
 import { endThatIsWritten, theLockMovedSinceThisTickReadIt } from "./end-of-a-run.ts";
 import { messageOf } from "./error-facts.ts";
 import type { LocalRunHere } from "./machine.ts";
+import { offerTheNewestBase } from "./newest-base.ts";
 import { sawUpToWithTheNotes } from "./notes.ts";
 import { endedAndItsParentDidNotCollectIt, endWhatTheRunLeft, processAlive, stopProcessTree } from "./process.ts";
 import { pushAndRemember } from "./push.ts";
@@ -138,7 +139,7 @@ export function renew(tick: TickState, action: ActionOf<"renew">): string {
 	if (lock?.data.run !== action.run) {
 		return `renew ${action.run}: the lock of #${read.view.number} does not hold it, so nothing is written`;
 	}
-	const sawUpTo = sawUpToWithTheNotes(read, local, lock.data.sawUpTo);
+	const sawUpTo = read.listIsShort ? lock.data.sawUpTo : sawUpToWithTheNotes(read, local, lock.data.sawUpTo);
 	const data = { ...lock.data, sawUpTo, expiresAt: host.now() + host.limits.leaseMs };
 	const moved = moveLock(host.locks, lock.issue, lock.sha, data);
 	if (moved.lock === "refused") {
@@ -146,5 +147,6 @@ export function renew(tick: TickState, action: ActionOf<"renew">): string {
 		return `renew ${action.run}: ${moveIsRefused}${fenceTheRunThatLostItsLock(tick, local)}`;
 	}
 	const pushed = host.pushOnEvents ? undefined : pushAndRemember(host, local);
-	return `renewed ${action.run}${pushed ? ` and pushed ${pushed.slice(0, 7)}` : ""}`;
+	const base = offerTheNewestBase(host, tick.newestBase, local);
+	return `renewed ${action.run}${pushed ? ` and pushed ${pushed.slice(0, 7)}` : ""}${said([base])}`;
 }

@@ -10,7 +10,7 @@ import { knowledgeTools } from "./knowledge-tools.ts";
 import { localChatTool } from "./local-chat.ts";
 import { localChatFor } from "./local-chat-grant.ts";
 import { localScoutTool, scoutAdviceOnce } from "./local-scout.ts";
-import { localScoutFor } from "./local-scout-grant.ts";
+
 import { meshyTools } from "./meshy.ts";
 import type { RunOptions } from "./options.ts";
 import { guardOf } from "./path-guard.ts";
@@ -22,7 +22,13 @@ import {
 	type ShellSpawn,
 	type ToolOfPi,
 } from "./pi-tools.ts";
-import { openRunRecord, type RunRecord, SANDBOX_ARGUMENTS_FILE, SANDBOX_PROFILE_FILE } from "./record.ts";
+import {
+	openRunRecord,
+	type RunRecord,
+	SANDBOX_ARGUMENTS_FILE,
+	SANDBOX_PROFILE_FILE,
+	SCOUT_OFFER_FILE,
+} from "./record.ts";
 import { type Snapshots, snapshotsOf } from "./references.ts";
 import {
 	BWRAP,
@@ -46,15 +52,20 @@ import {
 	NO_SANDBOX,
 	type SandboxOfACommand,
 } from "./sandbox-settings.ts";
+import { scoutSessionFor } from "./scout-control.ts";
 import { NO_SHELL_TIMEOUTS, type ShellLimits, withShellLimits } from "./shell-limits.ts";
 import { inTheCheckout, registerToolsOfTheEngineInTheCheckout } from "./tools-in-the-checkout.ts";
 import { webResearchTools } from "./web-research.ts";
+import { artifactsOf } from "./work-folder.ts";
 import { WORK_INDEX } from "./work-index.ts";
 
 type PiOfTheSandbox = {
 	registerTool(tool: ToolOfPi): void;
 	setActiveTools?(names: string[]): void;
-	on<K extends "session_start" | "before_agent_start" | "session_shutdown">(event: K, handler: Events[K]): void;
+	on<K extends "session_start" | "before_agent_start" | "tool_result" | "session_shutdown">(
+		event: K,
+		handler: Events[K],
+	): void;
 };
 type SandboxWorld = {
 	readonly load: () => Promise<PiToolFactories>;
@@ -243,15 +254,33 @@ async function registerLocalTools(
 		}
 	}
 	if (options.sandbox?.scoutRepository) {
-		const scoutGrant = await localScoutFor(hidden, options.sandbox.scoutRepository, options.role);
-		if (scoutGrant) {
+		const scout = await scoutSessionFor(
+			hidden,
+			options.sandbox.scoutRepository,
+			options.role,
+			options.sandbox.scoutIssue,
+		);
+		if (scout) {
+			const { grant, session: trial } = scout;
+			const { offer } = trial;
+			try {
+				record.replaceWhole(SCOUT_OFFER_FILE, offer);
+			} catch {
+				record.log("Could not record the local scout offer.");
+			}
+			if (offer === "direct") {
+				return added;
+			}
 			const scoutGuard = guardOf([code], "the local_scout tool");
-			const tool = localScoutTool(scoutGrant, { code, guard: scoutGuard, files: readOperations(scoutGuard), record });
+			const place = { code, guard: scoutGuard, record, trial };
+			const { notice, shutdown, ...tool } = localScoutTool(grant, place);
 			pi.registerTool(tool);
 			added.push(tool.name);
-			pi.on("before_agent_start", scoutAdviceOnce());
+			pi.on("before_agent_start", scoutAdviceOnce(trial));
+			pi.on("tool_result", notice);
+			pi.on("session_shutdown", shutdown);
 		} else {
-			record.log("Local scout disabled: no valid grant for this repository and role.");
+			record.log("Local scout disabled: paused or no valid grant for this repository and role.");
 		}
 	}
 	return added;
@@ -293,6 +322,10 @@ export async function wireSandbox(
 		ownerHome: world.ownerHome,
 	});
 	const environment = commandEnvironment(plan, world.host, name, options.sandbox.commandVariables);
+	const commit = options.sandbox.artifactCommit;
+	if (commit && existsSync(artifactsOf(plan.folders.work, commit))) {
+		environment.LIMEN_BASE_ARTIFACTS = artifactsOf(plan.folders.work, commit);
+	}
 	const inTheSandbox = commandFormOf(name, plan, record, world.linux ?? linuxSystemOf, environment);
 	const shellLimits = { sandbox: name, ...(options.shellTimeouts ?? NO_SHELL_TIMEOUTS) };
 	registerGuardedTools(pi, { factories, plan, environment, inTheSandbox, snapshots, shellLimits });

@@ -5,16 +5,17 @@ import { test } from "node:test";
 import { NO_SANDBOX } from "../extension/sandbox-settings.ts";
 import { checksOf } from "../github/checks.ts";
 import { loadTemplates } from "../github/templates.ts";
-import { closeLanded, merge, waitsAfterAFailedMerge } from "../host/act-merge.ts";
+import { closeLanded, merge as mergeVerified, waitsAfterAFailedMerge } from "../host/act-merge.ts";
 import { ENGINE_DEFAULTS } from "../host/engine.ts";
 import { withTokens } from "../host/github-token.ts";
 import { outageMemoryOf } from "../host/outage.ts";
 import { factsNow } from "../host/pull-request-facts.ts";
 import { PROPOSED_LIMITS } from "../host/settings.ts";
 import { tickStateOf } from "../host/tick.ts";
-import type { Host, TickState } from "../host/tick-state.ts";
+import type { ActionOf, Host, TickState } from "../host/tick-state.ts";
 import { NO_WAKE } from "../host/watch-wake.ts";
 import { type FakeGitHub, fakeGitHub, newPullRequestFields } from "./fake-gh.ts";
+import { verified } from "./fake-gh-pulls.ts";
 import { A_HOST_THAT_TOUCHES_NO_LOCK } from "./locks-in-a-remote.ts";
 import { readAsTheWriter, WRITER } from "./question-world.ts";
 import { tempFolderOfATest } from "./temp-folder.ts";
@@ -25,6 +26,7 @@ const OLDER = "0000000000000000000000000000000000000000";
 const TOKEN = "ghs_writerOfTheTree";
 
 const START_OF_THE_TEST_CLOCK = Date.parse("2026-12-11T12:00:00Z");
+const merge = (tick: TickState, action: ActionOf<"merge">) => mergeVerified(tick, action, verified);
 const MINUTE_MS = 60_000;
 const HALF_A_MINUTE = 0.5;
 
@@ -41,7 +43,9 @@ function world(): World {
 	const branch = join(bare, "refs", "heads", "run", "7");
 	mkdirSync(dirname(branch), { recursive: true });
 	writeFileSync(branch, `${HEAD}\n`);
+	writeFileSync(join(bare, "refs/heads/main"), verified.base);
 	const github = fakeGitHub(REPOSITORY, bare);
+	github.previewTree = () => verified.tree;
 	github.users.set(TOKEN, WRITER);
 	github.addIssue({ number: 7, labels: ["run:mac"] });
 	const pull = { ...newPullRequestFields(1), mergeableState: "clean", head: "run/7", base: "main", title: "t" };
@@ -77,6 +81,7 @@ function world(): World {
 		mergeFailures: new Map(),
 		pushOnEvents: false,
 		pushFailures: new Map(),
+		baseFailures: new Map(),
 		outage: outageMemoryOf([]),
 		wake: NO_WAKE,
 		commitIdentity: undefined,
@@ -86,7 +91,26 @@ function world(): World {
 		passedMs += minutes * MINUTE_MS;
 	};
 	const pushTo = (head: string) => writeFileSync(branch, `${head}\n`);
-	return { github, tick: tickStateOf(host, readAsTheWriter(github, 7), []), minutesPass, pushTo };
+	const read = readAsTheWriter(github, 7);
+	const landing = {
+		rule: { review: "never", merge: "ready", method: "squash" },
+		projectText: [],
+		reviewerRuns: false,
+		pullRequest: {
+			number: 1,
+			head: HEAD,
+			reviewLabel: false,
+			approvedOnHead: false,
+			reviewOnHead: undefined,
+			changesTheRule: false,
+			changedPaths: [],
+			merged: false,
+			mergeState: "clean",
+			requiredChecks: "passed",
+		},
+	} as const;
+	const tick = tickStateOf(host, { ...read, view: { ...read.view, landing } }, []);
+	return { github, tick, minutesPass, pushTo };
 }
 
 const action = (head = HEAD) => ({ kind: "merge", issue: 7, pullRequest: 1, head, method: "squash" }) as const;

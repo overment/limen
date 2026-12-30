@@ -1,4 +1,4 @@
-import { type Exec, succeeded } from "../host/exec.ts";
+import { type Answer, type Exec, succeeded } from "../host/exec.ts";
 import type { InputKind } from "../loop/world.ts";
 import {
 	type Fields,
@@ -11,10 +11,11 @@ import {
 	textIn,
 	textOrEmpty,
 } from "./api-json.ts";
+import { saysNotFound } from "./contents-api.ts";
 import { sameName } from "./names.ts";
 import { originOfDocument } from "./origin.ts";
 import { runMarkOf } from "./run-mark.ts";
-import { PERMISSIONS, type Permission, triggerOfComment } from "./triggers.ts";
+import { PERMISSIONS, type Permission, personAddressedBy, triggerOfComment } from "./triggers.ts";
 
 export type CommentOnGitHub = {
 	readonly id: number;
@@ -24,6 +25,7 @@ export type CommentOnGitHub = {
 	readonly isBot: boolean;
 };
 type PermissionOf = (login: string) => Permission;
+type IsACollaborator = (login: string) => boolean;
 
 export const timeOf = (fields: Fields, what: string) => Date.parse(textIn(fields, "created_at", what));
 
@@ -63,7 +65,11 @@ export const commentOfARun = (comments: readonly CommentOnGitHub[], writer: stri
 
 const isWrittenByCode = (body: string) => runMarkOf(body) !== undefined || originOfDocument(body) !== undefined;
 
-export function inputKindOf(comment: CommentOnGitHub, permissionOf: PermissionOf): InputKind | undefined {
+export function inputKindOf(
+	comment: CommentOnGitHub,
+	permissionOf: PermissionOf,
+	isACollaborator: IsACollaborator,
+): InputKind | undefined {
 	if (comment.isBot || isWrittenByCode(comment.body)) {
 		return undefined;
 	}
@@ -72,7 +78,37 @@ export function inputKindOf(comment: CommentOnGitHub, permissionOf: PermissionOf
 	if (trigger.kind === "start") {
 		return "request";
 	}
-	return trigger.kind === "comment" ? "comment" : undefined;
+	const addressed = personAddressedBy(comment.body);
+	const isForAnotherPerson = trigger.kind === "comment" && addressed !== undefined && isACollaborator(addressed);
+	return trigger.kind === "comment" && !isForAnotherPerson ? "comment" : undefined;
+}
+
+function permissionIn(answer: Answer): Permission {
+	const fields = fieldsOf(parseJson(succeeded(answer, "the permission lookup"), "a permission"), "a permission");
+	return PERMISSIONS.find((candidate) => candidate === fields.permission) ?? "none";
+}
+
+const readOfThePermission = (repository: string, login: string) => [
+	"api",
+	`repos/${repository}/collaborators/${login}/permission`,
+];
+
+export function collaboratorsLookedUpOnce(gh: Exec, repository: string): IsACollaborator {
+	const known = new Map<string, boolean>();
+	return (name) => {
+		const login = name.toLowerCase();
+		const already = known.get(login);
+		if (already !== undefined) {
+			return already;
+		}
+		const answer = gh({ argv: ["api", `repos/${repository}/collaborators/${login}`] });
+		const collaborates = !saysNotFound(answer);
+		if (collaborates) {
+			succeeded(answer, "the lookup of a mentioned person");
+		}
+		known.set(login, collaborates);
+		return collaborates;
+	};
 }
 
 export function permissionsLookedUpOnce(gh: Exec, repository: string): PermissionOf {
@@ -82,12 +118,7 @@ export function permissionsLookedUpOnce(gh: Exec, repository: string): Permissio
 		if (already) {
 			return already;
 		}
-		const argv = ["api", `repos/${repository}/collaborators/${login}/permission`];
-		const fields = fieldsOf(
-			parseJson(succeeded(gh({ argv }), "the permission lookup"), "a permission"),
-			"a permission",
-		);
-		const permission = PERMISSIONS.find((candidate) => candidate === fields.permission) ?? "none";
+		const permission = permissionIn(gh({ argv: readOfThePermission(repository, login) }));
 		known.set(login, permission);
 		return permission;
 	};

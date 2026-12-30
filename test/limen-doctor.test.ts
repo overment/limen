@@ -84,7 +84,10 @@ const TRANSCRIPT_OF_TWO_REPOSITORIES = [
 	"  ✓ pass     Merge method   The repository allows squash, the method of the",
 	"                            rule.",
 	"  ✓ pass     Secrets        The repository has no Actions secret.",
-	"  ✓ pass     Instructions   .github/limen.md is version 19.",
+	"  ✓ pass     Instructions   .github/limen.md is version 25.",
+	"  ✓ pass     Base checks    main has check results, the newest at commit",
+	"                            cccccccccccccccccccccccccccccccccccccccc. Each run",
+	"                            is told what they say.",
 	"",
 	"octo/beta",
 	"  ✓ pass     Reach          Public; the default branch is main. Read as octo,",
@@ -112,8 +115,11 @@ const TRANSCRIPT_OF_TWO_REPOSITORIES = [
 	"                            not learn how to hand work to Limen.",
 	"                            fix: limen repo add octo/beta offers it in a pull",
 	"                                 request.",
+	"  ✓ pass     Base checks    main has check results, the newest at commit",
+	"                            cccccccccccccccccccccccccccccccccccccccc. Each run",
+	"                            is told what they say.",
 	"",
-	"28 of 33 checks passed; 4 warnings, 1 skipped.",
+	"30 of 35 checks passed; 4 warnings, 1 skipped.",
 	"",
 	"Next:",
 	"  limen watch  Start the loop of this machine.",
@@ -162,12 +168,14 @@ test("only the Mac doctor checks hidden web and Meshy approvals without printing
 	}
 });
 
-test("limen doctor makes 17 requests to GitHub for two repositories, each a read, and none of them writes", async () => {
+test("limen doctor makes 21 requests to GitHub for two repositories, each a read, and none of them writes", async () => {
 	const world = twoRepositories();
 	assert.equal(await dispatch(["doctor", "--json"], world.parts), 0);
 	const ghRequests = world.gh.calls.filter((call) => call.argv[0] === "api");
 	assert.deepEqual(
-		ghRequests.map((call) => call.argv.filter((part) => !part.startsWith("-")).at(-1)),
+		ghRequests.map(({ argv }) =>
+			argv[1] === "graphql" ? argv[1] : argv.filter((part) => !part.startsWith("-")).at(-1),
+		),
 		[
 			"user",
 			"repos/octo/alpha",
@@ -176,12 +184,16 @@ test("limen doctor makes 17 requests to GitHub for two repositories, each a read
 			"repos/octo/alpha/contents/AGENTS.md",
 			"repos/octo/alpha/actions/secrets?per_page=5",
 			"repos/octo/alpha/contents/.github/limen.md",
+			"repos/octo/alpha/commits?sha=main&per_page=100",
+			"graphql",
 			"repos/octo/beta",
 			"repos/octo/beta/labels",
 			"repos/octo/beta/contents/.github/limen.json",
 			"repos/octo/beta/contents/AGENTS.md",
 			"repos/octo/beta/actions/secrets?per_page=5",
 			"repos/octo/beta/contents/.github/limen.md",
+			"repos/octo/beta/commits?sha=main&per_page=100",
+			"graphql",
 		],
 	);
 	assert.ok(ghRequests.every((call) => !call.argv.includes("--method")));
@@ -191,7 +203,7 @@ test("limen doctor makes 17 requests to GitHub for two repositories, each a read
 		"GET /repos/octo/beta/installation",
 		"GET /repos/octo/beta/installation",
 	]);
-	assert.equal(ghRequests.length + github.requests.length, 17);
+	assert.equal(ghRequests.length + github.requests.length, 21);
 	assert.deepEqual(github.tokenRequests, [], "with a login of gh the doctor makes no App token");
 	assert.ok(!world.gh.calls.some((call) => call.argv[0] === "label"), "the doctor creates no label");
 });

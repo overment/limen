@@ -31,7 +31,7 @@ test("a run with no named role is a builder, and an unknown role stops the start
 	assert.equal(runOptionsFrom({ LIMEN_RUN_DIR: recordDir, LIMEN_ROLE: "reviewer" }, "/run/work")?.role, "reviewer");
 	assert.throws(
 		() => runOptionsFrom({ LIMEN_RUN_DIR: recordDir, LIMEN_ROLE: "reviwer" }, "/run/work"),
-		/The role "reviwer" does not exist\. The roles are: builder, reviewer\./,
+		/The role "reviwer" does not exist\. The roles are: builder, reviewer, maintainer\./,
 	);
 });
 
@@ -98,7 +98,7 @@ test("a broken sandbox settings file stops the start, and the error names the fi
 	const { commandVariables: _variables, ...withNoCommandVariables } = whole;
 	const aListOfTexts = "must be a list of texts, none of them empty";
 	const fields =
-		"name, readOnly, writable, hidden, machServices, localSockets, commandVariables, shared, references, knowledge, builderRepository, scoutRepository";
+		"name, readOnly, writable, hidden, machServices, localSockets, commandVariables, shared, artifactCommit, references, knowledge, builderRepository, scoutRepository, scoutIssue";
 	const refusals: readonly (readonly [unknown, string])[] = [
 		["[]", "the file must hold one JSON object"],
 		["null", "the file must hold one JSON object"],
@@ -107,6 +107,8 @@ test("a broken sandbox settings file stops the start, and the error names the fi
 		[withNoName, 'the field "name" must be one of sandbox-exec, bwrap, none'],
 		[{ ...whole, references: [] }, 'the field "references" needs a sandbox'],
 		[{ ...whole, builderRepository: "a/b" }, 'the field "builderRepository" needs a sandbox and a repository name'],
+		[{ ...whole, artifactCommit: "../other" }, 'the field "artifactCommit" needs a sandbox and a full base commit'],
+		[{ ...whole, scoutIssue: 7 }, 'the field "scoutIssue" needs a scout repository and a positive issue number'],
 		[{ ...whole, scoutRepository: "a/b" }, 'the field "scoutRepository" needs a sandbox and a repository name'],
 		[withNoHiddenFolders, `the field "hidden" ${aListOfTexts}`],
 		[{ ...whole, readOnly: "/opt/node" }, `the field "readOnly" ${aListOfTexts}`],

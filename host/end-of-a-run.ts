@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RESULT_FILE } from "../extension/record.ts";
-import { outcomeOf } from "../extension/roles.ts";
+import { outcomeOf, whatTheOutcomeDoes } from "../extension/roles.ts";
 import { asksTheOwner } from "../github/answers.ts";
 import { deleteLock, type Lock, moveLock, NO_LOCK, shaOfLock } from "../github/claim.ts";
 import { publicationFailedComment } from "../github/documents.ts";
-import { changeLabels } from "../github/gh.ts";
+import { changeLabels, closeAsCompleted } from "../github/gh.ts";
 import { type Handoff, readHandoff } from "../github/handoff.ts";
 import { NEEDS_OWNER_LABEL } from "../github/names.ts";
 import type { Origin } from "../github/origin.ts";
@@ -126,6 +126,17 @@ export function requireLiveLock(
 	}
 }
 
+function nothingIsLeftToDo({ read: { view } }: TickState, mark: RunMark): boolean {
+	const opensAPullRequest = (run: RunMark) => whatTheOutcomeDoes(run.role, run.outcome).publishesAPullRequest === true;
+	const anInputWaits = view.inputs.some((input) => input.at > mark.sawUpTo);
+	return (
+		whatTheOutcomeDoes(mark.role, mark.outcome).closesTheTask === true &&
+		!mark.publicationFailed &&
+		!anInputWaits &&
+		!view.runs.some(opensAPullRequest)
+	);
+}
+
 export function labelAndReleaseTheLock(
 	tick: TickState,
 	lock: Lock,
@@ -135,6 +146,9 @@ export function labelAndReleaseTheLock(
 	if (asks) {
 		requireLiveLock(host, lock);
 		changeLabels(host.gh, host.repository, lock.issue, { add: [NEEDS_OWNER_LABEL], remove: [] });
+	} else if (nothingIsLeftToDo(tick, mark)) {
+		requireLiveLock(host, lock);
+		closeAsCompleted(host.gh, host.repository, lock.issue);
 	}
 	const released = deleteLock(host.locks, lock.issue, lock.sha);
 	if (released.lock === "written") {

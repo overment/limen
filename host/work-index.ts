@@ -6,7 +6,7 @@ import type { IssueRead } from "../github/read.ts";
 import { advanceWatchGeneration } from "./lock-file.ts";
 import type { RunInTheFolder } from "./machine.ts";
 import { type NearbyWork, observedWork } from "./nearby-work.ts";
-import { runFolderName } from "./run-folder.ts";
+import { roleOfALocalRun, runFolderName } from "./run-folder.ts";
 import type { Host, TickState } from "./tick-state.ts";
 
 type Local = Pick<RunInTheFolder, "folder" | "facts">;
@@ -27,7 +27,6 @@ function ownRecord(record: string) {
 
 function mayReceive(host: Host, work: NearbyWork, read: IssueRead, { folder, facts }: Local) {
 	const lock = read.lock?.data;
-	const role = facts.review ? "reviewer" : "builder";
 	return (
 		facts.repository === host.repository &&
 		facts.repositoryId !== undefined &&
@@ -37,7 +36,7 @@ function mayReceive(host: Host, work: NearbyWork, read: IssueRead, { folder, fac
 		!read.view.stop &&
 		lock?.machine === host.machine &&
 		lock.run === facts.run &&
-		lock.role === role &&
+		lock.role === roleOfALocalRun(facts) &&
 		(!facts.review || host.whyNoReviewerRun === undefined) &&
 		(facts.sandbox === "sandbox-exec" || facts.sandbox === "bwrap") &&
 		basename(folder.root) === runFolderName(host.repository, facts.run) &&

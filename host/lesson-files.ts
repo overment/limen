@@ -1,3 +1,4 @@
+import { isAGuide } from "../extension/guide-boundary.ts";
 import type { Exec } from "./exec.ts";
 
 type Tree = ReadonlyMap<string, string>;
@@ -45,7 +46,6 @@ const BETWEEN_COMMIT_AND_SUBJECT = "\t";
 const LETTER_OF_A_PATH = /[\w./%-]/;
 const FULL_STOP_AFTER_A_PATH = /^\.(?!\w)/;
 
-export const isAGuide = (path: string) => path.endsWith(".md");
 const differsFromAPlainWord = (path: string) => path.includes("/") || path.includes(".");
 
 function treeOf(listing: string | undefined): Tree | undefined {

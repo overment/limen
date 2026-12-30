@@ -109,6 +109,20 @@ const VARIABLES_OF_THE_SANDBOX_BEFORE_ITS_SETTINGS_FILE = [
 ] as const;
 export const QUIET_AND_UNTRUSTED = ["--no-approve", "--no-extensions", "--no-skills", "--no-prompt-templates"];
 
+export const oneAnswer = (engine: Packages & Pick<EngineChoice, "model" | "thinking">): string[] => [
+	"--print",
+	"--no-session",
+	"--no-tools",
+	...QUIET_AND_UNTRUSTED,
+	...packagesOfTheEngine(engine),
+	"--provider",
+	engine.provider,
+	"--model",
+	engine.model,
+	"--thinking",
+	engine.thinking,
+];
+
 export const onlyTheAssembledContext = (work: string): readonly string[] => [
 	"--no-context-files",
 	"--append-system-prompt",
@@ -192,7 +206,7 @@ export const MOST_LINES_OF_AN_ENGINE_ERROR = 15;
 export const LONGEST_LINE_OF_AN_ENGINE_ERROR = 400;
 const START_OF_AN_EVENT_OF_THE_ENGINE = '{"';
 const NAME_OF_THE_ERROR_IN_AN_EVENT = "errorMessage";
-const NAME_OF_A_VARIABLE_THAT_HOLDS_A_SECRET = /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH/i;
+export const NAME_OF_A_VARIABLE_THAT_HOLDS_A_SECRET = /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH/i;
 const FENCE_OF_CODE = /`{3,}/g;
 const NO_FENCE = "'''";
 const START_OF_A_HIDDEN_LINE = /<!--/g;

@@ -1,13 +1,14 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { storeApp } from "../apps/config.ts";
-import { type Exec, succeeded } from "../host/exec.ts";
+import type { Exec } from "../host/exec.ts";
 import { limenPlacesOf } from "../host/limen-home.ts";
 import { BUILDER, REVIEWER } from "./app-command-world.ts";
 import type { FakeGitHub as FakeAppsApi } from "./apps-fake-github.ts";
 import { memoryStore, testKey } from "./apps-fakes.ts";
 import { type FakeGitHub, type FakePullRequest, type FakeUser, newPullRequestFields, pollOf } from "./fake-gh.ts";
 import { reviewOn } from "./fake-gh-pulls.ts";
+import { copyOfRemoteWithFirstCommit } from "./repository-templates.ts";
 import {
 	ALPHA,
 	FAKE_MODEL,
@@ -95,7 +96,7 @@ function keepTheLocksInARemoteWithNoMadeUpBranch(world: ReturnType<typeof watchW
 	const remoteOfTheBranches = world.repositories[0]?.bare ?? "";
 	const remoteOfTheLocks = `${remoteOfTheBranches}.locks-remote.git`;
 	const gitOfTheMachine = world.parts.git;
-	succeeded(gitOfTheMachine({ argv: ["init", "--quiet", "--bare", remoteOfTheLocks] }), "git init");
+	copyOfRemoteWithFirstCommit(remoteOfTheLocks);
 	const git: Exec = (call) => {
 		const ofTheLocks = call.cwd?.endsWith(FOLDER_OF_THE_LOCKS_OF_A_MACHINE) === true;
 		const argv = call.argv.map((each) => (ofTheLocks && each === remoteOfTheBranches ? remoteOfTheLocks : each));

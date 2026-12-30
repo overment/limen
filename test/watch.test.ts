@@ -98,7 +98,8 @@ test(
 			[`${ALPHA}: ${costOfAPoll}`, `${BETA}: ${costOfAPoll}`],
 			"the cost of a poll is said once for each repository, and again only when it changes",
 		);
-		assert.equal(others.length, 8 + ofTheLocalCopies.length, others.join("\n"));
+		const hourly = others.filter((line) => line.startsWith("Poll costs for "));
+		assert.equal(others.length, 8 + ofTheLocalCopies.length + hourly.length, others.join("\n"));
 		assert.match(others[0] ?? "", /^limen watch on studio: octo\/alpha, rook\/beta; places mac; at most 1 runs/);
 		assert.equal(
 			others.at(-1),

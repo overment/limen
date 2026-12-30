@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { sameName } from "../github/names.ts";
 import type { Limits } from "../loop/world.ts";
+import type { ArtifactRecipes } from "./artifact-config.ts";
 import { COMMAND_NAME } from "./command-name.ts";
 import { type MachineConfig, readMachineConfig, thisMachine } from "./config.ts";
 import {
@@ -59,6 +60,8 @@ export type Settings = {
 	readonly pushOnEvents: readonly string[];
 	readonly taskOwnerIds?: Readonly<Record<string, number>>;
 	readonly targetBranches?: Readonly<Record<string, string>>;
+	readonly baseArtifacts?: ArtifactRecipes;
+	readonly mergeCheck?: MachineConfig["mergeCheck"];
 	readonly traceProjects?: TraceProjects;
 };
 
@@ -113,6 +116,8 @@ export function settingsOf(
 		pushOnEvents: config?.pushOnEvents ?? [],
 		...(config?.taskOwnerIds ? { taskOwnerIds: config.taskOwnerIds } : {}),
 		...(config?.targetBranches ? { targetBranches: config.targetBranches } : {}),
+		...(config?.mergeCheck ? { mergeCheck: config.mergeCheck } : {}),
+		...(config?.baseArtifacts ? { baseArtifacts: config.baseArtifacts } : {}),
 		...(config?.traceProjects ? { traceProjects: config.traceProjects } : {}),
 	};
 }
@@ -127,6 +132,7 @@ export function startLineOf(config: MachineConfig, settings: Settings): string {
 	return [
 		`${COMMAND_NAME} watch on ${machine}: ${repositories}; places ${places.join(", ")};`,
 		`at most ${mostRunsAtOneTime} runs at one time;`,
+		`mostReviewRounds=${settings.limits.mostReviewRounds}, mostRunsForOneIssue=${settings.limits.mostRunsForOneIssue};`,
 		`one tick each ${tickSeconds} s, and each ${tickSeconds * MOST_TIMES_OF_THE_TICK_TIME} s while the watch is idle.`,
 		...(engines ? [`Engine profiles: ${engines.join(", ")}.`] : []),
 		...(onEvents ? [`A run branch is pushed when it moves, and at no renew, for ${onEvents}.`] : []),
@@ -149,6 +155,40 @@ function unchangedFor(repository: string, atStart: RepositorySettings | undefine
 		atStart?.taskOwnerIds?.[key] === current.taskOwnerIds?.[key] &&
 		(!atStart || atStart.targetBranches?.[key] === current.targetBranches?.[key])
 	);
+}
+
+export function currentMergeCheck(settings: Settings, repository: string, machine: MachineOfTheSandbox) {
+	const key = repository.toLowerCase();
+	const recipe = settings.mergeCheck?.[key];
+	const current = settings.configFile && readMachineConfig({ path: settings.configFile }, machine);
+	if (
+		!current ||
+		typeof current === "string" ||
+		!namedIn(current.repositories, repository) ||
+		!unchangedFor(repository, settings, current) ||
+		!isDeepStrictEqual(recipe, current.mergeCheck?.[key])
+	) {
+		throw Error(`Cannot confirm the operator grant for landing in ${repository}`);
+	}
+	return recipe;
+}
+
+export function artifactGrant(settings: Settings, repository: string, machine: MachineOfTheSandbox) {
+	const key = repository.toLowerCase();
+	const recipe = settings.baseArtifacts?.[key];
+	const file = settings.configFile;
+	if (!recipe?.toolchainDigest || !file) {
+		return {};
+	}
+	return {
+		baseArtifacts() {
+			const current = readMachineConfig({ path: file }, machine);
+			if (typeof current === "string" || !unchangedFor(repository, settings, current)) {
+				return undefined;
+			}
+			return isDeepStrictEqual(recipe, current.baseArtifacts?.[key]) ? recipe : undefined;
+		},
+	};
 }
 
 export function sandboxForStart(

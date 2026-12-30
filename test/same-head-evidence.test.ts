@@ -9,6 +9,7 @@ import { withOrigin } from "../github/documents.ts";
 import { APPROVED, CHANGES_REQUESTED } from "../github/reviews.ts";
 import { endedMarkLine } from "../github/run-mark.ts";
 import { loadTemplates } from "../github/templates.ts";
+import { merge } from "../host/act-merge.ts";
 import { endedAs, lineOf } from "../host/end-of-a-run.ts";
 import { ENGINE_DEFAULTS } from "../host/engine.ts";
 import { withTokens } from "../host/github-token.ts";
@@ -31,6 +32,7 @@ import {
 	okText,
 	valueAfter,
 } from "./fake-gh.ts";
+import { verified } from "./fake-gh-pulls.ts";
 import { A_HOST_THAT_TOUCHES_NO_LOCK } from "./locks-in-a-remote.ts";
 import { at, PERSON, QUESTION_REPOSITORY, WRITER } from "./question-world.ts";
 import { tempFolderOfATest } from "./temp-folder.ts";
@@ -71,6 +73,7 @@ function reader(github: FakeGitHub): Host {
 		branchesToConfirm: new Set(),
 		mergeFailures: new Map(),
 		pushFailures: new Map(),
+		baseFailures: new Map(),
 		pushOnEvents: false,
 		outage: outageMemoryOf([]),
 		wake: NO_WAKE,
@@ -86,7 +89,9 @@ function unchangedHead() {
 	mkdirSync(branch, { recursive: true });
 	const moveHead = (sha: string) => writeFileSync(join(branch, "40"), `${sha}\n`);
 	moveHead(head);
+	writeFileSync(join(bare, "refs/heads/main"), verified.base);
 	const github = fakeGitHub(QUESTION_REPOSITORY, bare);
+	github.previewTree = () => verified.tree;
 	github.now = () => now;
 	github.labels.set("needs-owner", "ffffff");
 	const host = reader(github);
@@ -201,7 +206,7 @@ function watch() {
 	const { github, host, poll, settings } = world;
 	const memory: WatchMemory = new Map();
 	const questions = () => github.comments.filter(({ body }) => asksTheOwner(body));
-	const next = (afterRead?: () => void) => {
+	const next = (afterRead?: () => void, verifiedHead?: string) => {
 		const snapshot = poll(memory);
 		afterRead?.();
 		const lines: string[] = [];
@@ -212,14 +217,24 @@ function watch() {
 			settings,
 			(_state, _action, line) => lines.push(line),
 		);
+		const [candidate] = result.ready;
+		if (candidate && candidate.action.head === verifiedHead) {
+			lines.push(merge(candidate.state, candidate.action, verified));
+		}
 		const writes = github.calls
 			.slice(before)
 			.map(({ argv }) => (argv[0] === "api" ? valueAfter(argv, "--method") : argv.slice(0, 2).join(" ")))
 			.filter(Boolean);
 		const { actions } = result;
-		return { ...snapshot, actions, lines, writes, kinds: actions.map(({ kind }) => kind) };
+		return { ...snapshot, actions, lines, writes, candidate, kinds: actions.map(({ kind }) => kind) };
 	};
-	return { ...world, next, questions };
+	const land = () => {
+		const selected = next();
+		assert.deepEqual(selected.writes, []);
+		assert.equal(selected.candidate?.action.head, head);
+		return next(undefined, head);
+	};
+	return { ...world, next, land, questions };
 }
 
 const tied = { ...approval, submitted_at: rejected.submitted_at };
@@ -265,7 +280,7 @@ test("a cold watch parks before checks settle and a later approval cannot restar
 	assert.equal(questions().length, 1);
 });
 
-test("on a cold watch reversing tied App reviews changes an owner hold into a merge on the next tick", () => {
+test("on a cold watch reversing tied App reviews changes an owner hold into a verified merge", () => {
 	const parked = watch();
 	parked.pull.reviews = [tied, rejected];
 	parked.github.checks.set(head, [success]);
@@ -287,16 +302,16 @@ test("on a cold watch reversing tied App reviews changes an owner hold into a me
 	assert.equal(pending.view.landing?.pullRequest?.reviewOnHead, "approved");
 	assert.equal(pending.blockingReview, undefined);
 	assert.deepEqual(pending.actions, []);
-	assert.deepEqual(reversed.next().writes, ["PUT", "DELETE"]);
+	assert.deepEqual(reversed.land().writes, ["PUT", "DELETE"]);
 	assert.equal(reversed.pull.mergedHead, head);
 	assert.deepEqual(reversed.questions(), []);
 });
 
 test("an approval with a cached pass offers merge but a failing rerun stops the actual request", () => {
-	const { github, pull, read, next } = beforeTheReviewLabel();
+	const { github, pull, read, land } = beforeTheReviewLabel();
 	github.checks.set(head, [{ ...success, conclusion: "failure" }]);
 	pull.reviews.push({ ...approval, submitted_at: human.submitted_at });
-	const tick = next();
+	const tick = land();
 	assert.deepEqual(tick.kinds, ["merge"]);
 	assert.ok(tick.actions[0]?.kind === "merge" && !tick.actions[0].fastTrack);
 	assert.match(tick.lines[0] ?? "", /checks failed/);
@@ -307,28 +322,18 @@ test("an approval with a cached pass offers merge but a failing rerun stops the 
 	assert.deepEqual(kinds(fresh), ["claim-and-start"]);
 });
 
-test("after a human-approved merge the question reaches the closed issue if branch deletion fails", () => {
-	for (const refuseDelete of [false, true]) {
-		const { github, issue, pull, next, questions } = beforeTheReviewLabel();
-		pull.reviews.push(human);
-		github.failWhen = (argv) => (refuseDelete && argv.includes("DELETE") ? "branch stays" : undefined);
-		const tick = next();
-		assert.deepEqual(tick.kinds, ["merge", "ask-owner"]);
-		assert.equal(pull.mergedHead, head);
-		assert.equal(issue.state, "closed");
-		if (refuseDelete) {
-			assert.deepEqual(tick.writes, ["PUT", "DELETE", ...questionWrites]);
-			assert.deepEqual(github.deletedBranches, []);
-			assert.ok(issue.labels.includes("needs-owner"));
-			assert.match(questions()[0]?.body ?? "", /pullrequestreview-8/);
-		} else {
-			assert.deepEqual(tick.writes, ["PUT", "DELETE"]);
-			assert.deepEqual(github.deletedBranches, ["run/40"]);
-			assert.match(tick.lines[1] ?? "", /cannot confirm run\/40/);
-			assert.ok(!issue.labels.includes("needs-owner"));
-			assert.deepEqual(questions(), []);
-		}
-	}
+test("a same-head question puts the issue on hold before a human-approved batch can land", () => {
+	const { github, issue, pull, next, questions } = beforeTheReviewLabel();
+	pull.reviews.push(human);
+	const tick = next();
+	assert.deepEqual(tick.kinds, ["merge", "ask-owner"]);
+	assert.deepEqual(tick.writes, questionWrites);
+	assert.ok(issue.labels.includes("needs-owner"));
+	assert.match(questions()[0]?.body ?? "", /pullrequestreview-8/);
+	assert.deepEqual(next(undefined, head).actions, []);
+	assert.equal(pull.mergedHead, undefined);
+	assert.equal(issue.state, "open");
+	assert.deepEqual(github.deletedBranches, []);
 });
 
 test("a read-only person's approval gives no merge attempt", () => {
@@ -347,16 +352,16 @@ test("a failed rerun stops the human-approved merge but not the same-head questi
 	github.checks.set(head, [{ ...success, conclusion: "failure" }]);
 	const tick = next();
 	assert.deepEqual(tick.kinds, ["merge", "ask-owner"]);
-	assert.match(tick.lines[0] ?? "", /checks failed/);
+	assert.equal(tick.candidate?.action.head, head);
 	assert.deepEqual(tick.writes, questionWrites);
 	assert.equal(host.mergeFailures.size, 0);
 	assert.match(questions()[0]?.body ?? "", /demo-40-builder-3/);
 	assert.deepEqual(next().actions, []);
 });
 
-function refuseFirstMerge({ github, host, pull, next }: ReturnType<typeof watch>) {
+function refuseFirstMerge({ github, host, pull, next, land }: ReturnType<typeof watch>) {
 	github.failWhen = (argv) => (argv.includes("PUT") ? "merge refused" : undefined);
-	const tick = next();
+	const tick = land();
 	assert.equal(tick.view.landing?.pullRequest?.approvedOnHead, true);
 	const nextTryAt = github.now() + 60_000;
 	assert.deepEqual(host.mergeFailures.get(41), { head, attempts: 1, nextTryAt });
@@ -369,25 +374,12 @@ function refuseFirstMerge({ github, host, pull, next }: ReturnType<typeof watch>
 	return tick;
 }
 
-test("a refused human-approved merge posts a question and the hold outlasts the retry delay", () => {
-	const world = beforeTheReviewLabel();
-	world.pull.reviews.push(human);
-	const tick = refuseFirstMerge(world);
-	assert.deepEqual(tick.kinds, ["merge", "ask-owner"]);
-	assert.deepEqual(tick.writes, ["PUT", ...questionWrites]);
-	assert.equal(tick.blockingReview?.id, 8);
-	assert.deepEqual(world.next().actions, []);
-	assert.ok(world.issue.labels.includes("needs-owner"));
-	assert.equal(world.questions().length, 1);
-	assert.match(world.questions()[0]?.body ?? "", /pullrequestreview-8/);
-});
-
 test("on a warm watch reversing tied App reviews changes an owner hold into a retry after a refused merge", () => {
 	const parked = beforeTheReviewLabel([tied, rejected]);
-	const first = refuseFirstMerge(parked);
+	const first = parked.next();
 	assert.equal(first.blockingReview, undefined);
 	assert.deepEqual(first.kinds, ["merge", "ask-owner"]);
-	assert.deepEqual(first.writes, ["PUT", ...questionWrites]);
+	assert.deepEqual(first.writes, questionWrites);
 	assert.deepEqual(parked.next().actions, []);
 	assert.ok(parked.issue.labels.includes("needs-owner"));
 	assert.equal(parked.questions().length, 1);
@@ -398,7 +390,7 @@ test("on a warm watch reversing tied App reviews changes an owner hold into a re
 	assert.equal(refused.blockingReview, undefined);
 	assert.deepEqual(refused.kinds, ["merge"]);
 	assert.deepEqual(refused.writes, ["PUT"]);
-	assert.deepEqual(reversed.next().writes, ["PUT", "DELETE"]);
+	assert.deepEqual(reversed.land().writes, ["PUT", "DELETE"]);
 	assert.equal(reversed.pull.mergedHead, head);
 	assert.equal(reversed.host.mergeFailures.size, 0);
 	assert.deepEqual(reversed.questions(), []);
@@ -411,8 +403,8 @@ test("a head change after the poll stops both actions and the new head needs its
 	const tick = next(() => moveHead(moved));
 	assert.deepEqual(tick.kinds, ["merge", "ask-owner"]);
 	assert.deepEqual(tick.writes, []);
-	assert.match(tick.lines[0] ?? "", /head of #41 moved/);
-	assert.match(tick.lines[1] ?? "", /waiting for the heads to match/);
+	assert.equal(tick.candidate?.action.head, head);
+	assert.match(tick.lines[0] ?? "", /waiting for the heads to match/);
 	assert.ok(host.branchesToConfirm.has(41));
 	github.checks.set(moved, [success]);
 	const pending = next();

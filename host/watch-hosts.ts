@@ -9,8 +9,9 @@ import { withTheTokenAsGitCredential, withTokens } from "./github-token.ts";
 import { limenFoldersOf, limenPlacesOf } from "./limen-home.ts";
 import type { RunToDrain } from "./machine.ts";
 import { type Outage, outageMemoryOf } from "./outage.ts";
-import { type EngineSettings, type Settings, sandboxForStart } from "./settings.ts";
+import { artifactGrant, type EngineSettings, type Settings, sandboxForStart } from "./settings.ts";
 import type { Host } from "./tick-state.ts";
+import type { StartPass } from "./upkeep-process.ts";
 import { memoryOf, type WatchMemory } from "./watch-reads.ts";
 import { NO_WAKE } from "./watch-wake.ts";
 import type { workIndexes } from "./work-index.ts";
@@ -33,6 +34,8 @@ export type WatchParts = WriterParts & {
 	readonly runsFolder?: string | undefined;
 	readonly outage?: Outage;
 	readonly wake?: () => void;
+	readonly startPass?: StartPass;
+	readonly verifyLanding?: typeof import("./landing-check.ts").verifyLanding;
 };
 
 type Watching = WatchParts & {
@@ -70,6 +73,7 @@ export function hostOf(parts: Watching, repository: string, settings: Settings, 
 		fullBuild: parts.fullBuild,
 		runsRoot: places.runs,
 		dependencyHome: limenFoldersOf(parts).data,
+		...artifactGrant(settings, repository, parts),
 		cloneUrl,
 		locks: openLocks({ git, remote: cloneUrl, folder, identity: writer.commitIdentity }),
 		localCopy: { folder: localCopyFolderOf(places.localCopies, repository), say: parts.print },
@@ -87,6 +91,7 @@ export function hostOf(parts: Watching, repository: string, settings: Settings, 
 		outage: parts.outage ?? outageMemoryOf(settings.limits.outageBackoffMs),
 		wake: parts.wake ?? NO_WAKE,
 		commitIdentity: writer.commitIdentity,
+		readerEnvironment: () => ({ GH_TOKEN: writer.tokenOf("builder") }),
 		limits: settings.limits,
 		sandbox,
 		...(configFile

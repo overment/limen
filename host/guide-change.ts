@@ -1,8 +1,8 @@
 import { posix } from "node:path";
+import { isAGuide } from "../extension/guide-boundary.ts";
 import { type Fields, fieldsOf, listOf, numberIn, textIn } from "../github/api-json.ts";
 import { answeredLine } from "../github/guide-tasks.ts";
 import { messageOf } from "./error-facts.ts";
-import { isAGuide } from "./lesson-files.ts";
 import type { LessonPacket, ReportInThePacket } from "./lesson-pass.ts";
 
 const OUTCOMES_THE_STRONGEST_FIRST = [

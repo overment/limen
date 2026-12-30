@@ -50,6 +50,7 @@ type IssueNow = {
 	readonly comments?: readonly Comment[];
 	readonly lockOf?: string;
 	readonly withTheReviews?: boolean;
+	readonly missesACountedComment?: true;
 };
 
 const timeOf = (comment: Comment) => AT_THE_CLAIM + comment.minutes * 60_000;
@@ -63,6 +64,7 @@ const LANDING_WITH_NO_PULL_REQUEST = {
 
 function readOfTheIssue(now: IssueNow): IssueRead {
 	const { title = TITLE, body = BODY, comments = [], lockOf = "studio", withTheReviews = false } = now;
+	const { missesACountedComment } = now;
 	const inputs = comments.map((comment) => ({
 		id: `comment-${comment.id}`,
 		kind: comment.kind ?? "comment",
@@ -85,11 +87,13 @@ function readOfTheIssue(now: IssueNow): IssueRead {
 			inputs,
 			runs: [],
 			...(withTheReviews ? { landing: LANDING_WITH_NO_PULL_REQUEST } : {}),
+			...(missesACountedComment ? { missesACountedComment } : {}),
 		},
 		issue: { number: 7, title, body, labels: ["run:mac"], at: AT_THE_CLAIM },
 		texts: new Map(texts.map((text) => [text.id, text])),
 		marks: [],
 		comments: [],
+		commentsInTheList: 0,
 		lock: { issue: 7, sha: "a".repeat(40), data },
 	};
 }
@@ -274,7 +278,7 @@ test("a run that is no live builder run with its lock gets no note: a run with a
 	assert.deepEqual(lines, [`${REPOSITORY}#7: wrote 2 note(s) for ${RUN}`]);
 });
 
-test("sawUpTo of a run rises to the newest comment that the run got as a note, and over no input that it did not get: a comment that it did not get yet, a request, a review, an input in the same second, or a view that holds no reviews", () => {
+test("sawUpTo of a run rises to the newest comment that the run got as a note, and over no input that it did not get: a comment that it did not get yet, a request, a review, an input in the same second, or a view that holds no reviews or misses a comment that the poll counted", () => {
 	const { tickThatReads, sawUpToAfter } = liveBuilderRunWithItsHost();
 	const third = { id: 3, minutes: 3, body: "The first." };
 	const fifth = { id: 5, minutes: 5, body: "The second." };
@@ -292,6 +296,11 @@ test("sawUpTo of a run rises to the newest comment that the run got as a note, a
 		sawUpToAfter({ comments }, { notesGot: 2 }),
 		AT_THE_CLAIM,
 		"the watch did not read the reviews in this tick",
+	);
+	assert.equal(
+		sawUpToAfter({ ...read, missesACountedComment: true }, { notesGot: 2 }),
+		AT_THE_CLAIM,
+		"the list is shorter than the count of the poll",
 	);
 	const between = (kind: InputKind, minutes: number): IssueNow => ({
 		comments: [...comments, { id: 9, minutes, body: "Not a note.", kind }],

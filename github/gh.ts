@@ -127,9 +127,29 @@ export function changeLabels(gh: Exec, repository: string, issue: number, change
 	succeeded(runGhCommand(gh, command), `the label change on #${issue}`);
 }
 
+export function closeAsCompleted(gh: Exec, repository: string, issue: number): void {
+	const command = ghCommandFor({ kind: "close-as-completed", actor: "builder", issue }, repository);
+	succeeded(runGhCommand(gh, command), `the close of #${issue}`);
+}
+
+type NewIssue = { readonly title: string; readonly body: string; readonly labels: readonly string[] };
+
+export const openIssue = (gh: Exec, repository: string, issue: NewIssue): Answer =>
+	gh({
+		argv: ["api", "--method", "POST", `repos/${repository}/issues`, "--input", "-"],
+		actor: "builder",
+		stdin: JSON.stringify(issue),
+	});
+
 export function commentOnIssue(gh: Exec, repository: string, issue: number, body: string): void {
 	const command = ghCommandFor({ kind: "comment", actor: "builder", issue, body }, repository);
 	succeeded(runGhCommand(gh, command), `the comment on #${issue}`);
+}
+
+export function updatePullBranch(gh: Exec, repository: string, pullRequest: number, head: string): void {
+	const path = `repos/${repository}/pulls/${pullRequest}/update-branch`;
+	const argv = ["api", "--method", "PUT", path, "-f", `expected_head_sha=${head}`];
+	succeeded(gh({ argv, actor: "builder" }), "the branch update");
 }
 
 export function mergePullRequest(
@@ -138,11 +158,22 @@ export function mergePullRequest(
 	pullRequest: number,
 	head: string,
 	method: MergeMethod,
+	mergedAt?: (commit: string) => void,
 ): string | undefined {
 	const path = `repos/${repository}/pulls/${pullRequest}/merge`;
 	const argv = ["api", "--method", "PUT", path, "-f", `sha=${head}`, "-f", `merge_method=${method}`];
 	const answer = gh({ argv, actor: "builder" });
-	return answer.status === 0 ? undefined : firstLineOf(answer.stderr || answer.stdout);
+	if (answer.status !== 0) {
+		return firstLineOf(answer.stderr || answer.stdout);
+	}
+	if (mergedAt) {
+		const result = fieldsOf(JSON.parse(answer.stdout), "the merge response");
+		if (result.merged !== true) {
+			return "GitHub did not confirm the merge";
+		}
+		mergedAt(textIn(result, "sha", "the merge response"));
+	}
+	return undefined;
 }
 
 export function deleteRunBranch(gh: Exec, repository: string, issue: number): string | undefined {

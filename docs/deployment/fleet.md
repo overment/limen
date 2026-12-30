@@ -24,6 +24,8 @@ Example fragments for two **separate** machine configurations. Keep your working
 }
 ```
 
+**A place can also name a tool.** If only `birch` has a game engine, add `"engine"` to its `places` alone. An issue with `run:engine` then waits for `birch` and never starts on `cedar`. An issue has one `run:` label, so choose the tool instead of the machine. Limen doesn't check that the tool works: try it in that machine's job sandbox before you add the place.
+
 Use a unique `machine` identity and a local runs folder on each host. Don't sync workspaces, locks or mutable build directories. Share App credentials only within one trust boundary. Both machines need their own Pi login, working sandbox, compatible build and the same repository policy. Check the [repository trust boundary](../limitations.md#reports-and-tasks) on **every** machine before enabling any watch.
 
 Prepare the repository once. On the next host, review `limen repo add octo/hello-limen --no-prepare`, then apply with `--yes`. Verify the released setup files on the default branch and check each machine with `limen doctor --repo octo/hello-limen --engine --json`.

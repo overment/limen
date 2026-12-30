@@ -5,21 +5,21 @@ import { BLOCKED_BY, type BlockingIssue, blockedByOf, PART_WITH_THE_LINKS } from
 import { sameName } from "./names.ts";
 import { type NearbyTitles, nearbyTitles, REPOSITORY_FIELDS, TITLE_FIELDS } from "./nearby-titles.ts";
 import { observedParents, observeIdentity } from "./observed-parents.ts";
+import { type PollSize, pollSize } from "./poll-size.ts";
 import type { ListedPullRequest } from "./pull-requests.ts";
 
-export const ISSUES_ON_ONE_PAGE = 100;
 export const ISSUE_LABELS_IN_THE_POLL = 100;
-export const PULL_REQUESTS_ON_ONE_PAGE = 40;
 
 const OLDEST_FIRST = "orderBy: {field: CREATED_AT, direction: ASC}";
 
 export const POLL_QUERY = `query($owner: String!, $name: String!, $issues: Boolean!, $pullRequests: Boolean!,
-  $issuesAfter: String, $pullRequestsAfter: String) {
+  $issueSize: Int!, $pullSize: Int!, $target: String!, $hasTarget: Boolean!, $issuesAfter: String, $pullRequestsAfter: String) {
   rateLimit { cost }
   repository(owner: $owner, name: $name) {
     ${REPOSITORY_FIELDS}
     defaultBranchRef { name target { oid } }
-    issues(states: OPEN, first: ${ISSUES_ON_ONE_PAGE}, after: $issuesAfter, ${OLDEST_FIRST}) @include(if: $issues) {
+    targetRef: ref(qualifiedName: $target) @include(if: $hasTarget) { target { oid } }
+    issues(states: OPEN, first: $issueSize, after: $issuesAfter, ${OLDEST_FIRST}) @include(if: $issues) {
       pageInfo { hasNextPage endCursor }
       nodes {
         id parent { id } ${BLOCKED_BY}
@@ -27,7 +27,7 @@ export const POLL_QUERY = `query($owner: String!, $name: String!, $issues: Boole
         ${TITLE_FIELDS}
       }
     }
-    pullRequests(states: OPEN, first: ${PULL_REQUESTS_ON_ONE_PAGE}, after: $pullRequestsAfter, ${OLDEST_FIRST})
+    pullRequests(states: OPEN, first: $pullSize, after: $pullRequestsAfter, ${OLDEST_FIRST})
       @include(if: $pullRequests) {
       pageInfo { hasNextPage endCursor }
       nodes {
@@ -50,13 +50,15 @@ const FIRST_PAGES: PagesToRead = { issues: { after: undefined }, pullRequests: {
 const cursorField = (name: string, page: PageToRead) =>
 	page?.after === undefined ? [] : ["-f", `${name}=${page.after}`];
 
-function pollArgv(repository: string, pages: PagesToRead): string[] {
+function pollArgv(repository: string, pages: PagesToRead, size: PollSize, target = ""): string[] {
 	const [owner = "", name = ""] = repository.split("/");
 	return [
 		"api",
 		"graphql",
 		...["-f", `query=${POLL_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`],
 		...["-F", `issues=${pages.issues !== undefined}`, "-F", `pullRequests=${pages.pullRequests !== undefined}`],
+		...["-f", `target=refs/heads/${target}`, "-F", `hasTarget=${target !== ""}`],
+		...["-F", `issueSize=${size.issues}`, "-F", `pullSize=${size.pulls}`],
 		...cursorField("issuesAfter", pages.issues),
 		...cursorField("pullRequestsAfter", pages.pullRequests),
 	];
@@ -134,6 +136,7 @@ export type ListedIssue = {
 	readonly number: number;
 	readonly labels: readonly string[];
 	readonly change: string;
+	readonly comments: number;
 	readonly updatedAt: string;
 	readonly blockedBy: readonly BlockingIssue[];
 };
@@ -144,7 +147,9 @@ export type PollEvidence = NearbyTitles & {
 	readonly unverifiedPulls: ReadonlySet<number>;
 	readonly localHeadsAgree: (branch: string, head: string) => boolean;
 };
+export type NewestBase = { readonly branch: string; readonly commit: string };
 export type Poll = {
+	readonly newestBase?: NewestBase | undefined;
 	readonly forRun: (repository: string, defaultBranch: string, current: number) => PollEvidence | undefined;
 	readonly forIndex: (repository: string, defaultBranch: string) => PollEvidence | undefined;
 	readonly repositoryId: number | undefined;
@@ -174,17 +179,20 @@ function listedIssueOf(value: unknown, repository: string): ListedIssue {
 		number: numberIn(node, "number", WHAT),
 		labels,
 		change,
+		comments,
 		updatedAt,
 		blockedBy: blockedByOf(node, repository),
 	};
 }
 
+const rowsOf = (page?: Fields) => listOf(page?.nodes ?? [], WHAT);
+
 function nextPageOf(connection: Fields): PageToRead {
 	const info = fieldsAt(connection, "pageInfo");
-	if (info.hasNextPage !== true) {
-		return undefined;
+	if (typeof info.hasNextPage !== "boolean" || (info.hasNextPage && (!info.endCursor || !rowsOf(connection).length))) {
+		throw new Error(`Missing pagination evidence in ${WHAT}`);
 	}
-	return { after: textIn(info, "endCursor", WHAT) };
+	return info.hasNextPage ? { after: textIn(info, "endCursor", WHAT) } : undefined;
 }
 
 type OnePage = { readonly repository: Fields; readonly cost: number; readonly partial: boolean };
@@ -198,8 +206,8 @@ function incomplete(connection: Fields | undefined) {
 	);
 }
 
-function readOnePage(gh: Exec, repository: string, pages: PagesToRead): OnePage {
-	const response = graphqlResponse(gh({ argv: pollArgv(repository, pages) }), WHAT, PART_WITH_THE_LINKS);
+function readOnePage(gh: Exec, argv: string[]): OnePage {
+	const response = graphqlResponse(gh({ argv }), WHAT, PART_WITH_THE_LINKS);
 	const data = fieldsAt(response, "data");
 	const partial = response.errors !== undefined && !(Array.isArray(response.errors) && response.errors.length === 0);
 	return {
@@ -259,9 +267,15 @@ function scopeOf(pages: readonly Observation[], repository: string, base: string
 	return pages.every(confirmsScope) ? first : undefined;
 }
 
-function defaultHeadOf({ repository }: Observation) {
-	const ref = fieldsAt(repository, "defaultBranchRef");
-	const target = ref.target;
+const defaultHeadOf = ({ repository }: Observation) => commitOf(fieldsAt(repository, "defaultBranchRef"));
+
+function newestBaseOf({ repository }: OnePage, branch: string | undefined, target: string | undefined) {
+	const ref = target === undefined ? repository.defaultBranchRef : repository.targetRef;
+	const commit = ref ? commitOf(fieldsOf(ref, `the base branch in ${WHAT}`)) : undefined;
+	return branch !== undefined && commit !== undefined ? { branch, commit } : undefined;
+}
+
+function commitOf({ target }: Fields) {
 	return target && typeof target === "object" && "oid" in target && typeof target.oid === "string"
 		? target.oid
 		: undefined;
@@ -317,16 +331,25 @@ function evidenceForRun(
 }
 
 type CheckPage = (page: Observation) => void;
-export function pollRepository(gh: Exec, repository: string, check?: CheckPage, target?: string): Poll {
+export function pollRepository(
+	gh: Exec,
+	repository: string,
+	check?: CheckPage,
+	target?: string,
+	previous?: PollSize,
+): Poll {
 	const issues: ListedIssue[] = [];
 	const pullRequests: ObservedPullRequest[] = [];
 	let repositoryId: number | undefined;
+	let newestBase: NewestBase | undefined;
 	let cost = 0;
 	let requests = 0;
 	const observations: Observation[] = [];
 	let pages: PagesToRead = FIRST_PAGES;
 	while (pages.issues !== undefined || pages.pullRequests !== undefined) {
-		const page = readOnePage(gh, repository, pages);
+		const read = { issues: issues.length, pulls: pullRequests.length };
+		const size = pollSize(previous, read, !!pages.pullRequests, !!pages.issues);
+		const page = readOnePage(gh, pollArgv(repository, pages, size, target));
 		const { databaseId } = page.repository;
 		if (requests === 0 && typeof databaseId === "number" && Number.isSafeInteger(databaseId) && databaseId > 0) {
 			repositoryId = databaseId;
@@ -343,10 +366,9 @@ export function pollRepository(gh: Exec, repository: string, check?: CheckPage, 
 		const production = defaultBranchOf(page.repository);
 		const invalid = target && (!production || sameName(target, production));
 		const base = invalid ? undefined : (target ?? production);
-		issues.push(...listOf(issuesOfThePage?.nodes ?? [], WHAT).map((node) => listedIssueOf(node, repository)));
-		pullRequests.push(
-			...listOf(pullsOfThePage?.nodes ?? [], WHAT).map((node) => polledPullRequestOf(node, repository, base)),
-		);
+		newestBase = newestBaseOf(page, base, target);
+		issues.push(...rowsOf(issuesOfThePage).map((node) => listedIssueOf(node, repository)));
+		pullRequests.push(...rowsOf(pullsOfThePage).map((node) => polledPullRequestOf(node, repository, base)));
 		pages = {
 			issues: issuesOfThePage && nextPageOf(issuesOfThePage),
 			pullRequests: pullsOfThePage && nextPageOf(pullsOfThePage),
@@ -362,6 +384,7 @@ export function pollRepository(gh: Exec, repository: string, check?: CheckPage, 
 		return first && evidenceForRun(atStart, observations, pullRequests, first, current);
 	};
 	return {
+		newestBase,
 		repositoryId,
 		issues: uniqueIssues,
 		pullRequests: pullRequestsByNumber(pullRequests),

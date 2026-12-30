@@ -1,7 +1,8 @@
 import type { IncomingMessage } from "node:http";
 import { type RequestOptions, request } from "node:https";
-import type { LocalScoutGrant } from "./local-scout-grant.ts";
-import { SCOUT_TOOLS } from "./local-scout-tools.ts";
+import { type LocalScoutGrant, MOST_SCOUT_MS } from "./local-scout-grant.ts";
+import { PATTERN_TOOLS, SCOUT_TOOLS } from "./local-scout-tools.ts";
+import { FINISHES, type ScoutFinish } from "./scout-metrics.ts";
 
 type Reply = Pick<IncomingMessage, "statusCode" | "headers" | "on" | "destroy">;
 export type Send = (
@@ -22,14 +23,17 @@ export type ScoutTokens = { readonly input: number; readonly output: number; rea
 export type ScoutAnswer = {
 	readonly text: string;
 	readonly calls: readonly ScoutCall[];
-	readonly complete: boolean;
+	readonly finish: ScoutFinish;
+	readonly hasUsage: boolean;
+	readonly queueMs?: number;
 	readonly tokens: ScoutTokens;
 };
 
 const POOL_PORT = 8011;
 const MOST_HEADER_BYTES = 8192;
-const MOST_RESPONSE_BYTES = 256 * 1024;
-const MOST_TOKENS = 4096;
+const MOST_RESPONSE_BYTES = 2 * 1024 * 1024;
+const MOST_TOOL_MESSAGE_BYTES = 256 * 1024;
+const MOST_OUTPUT_TOKENS = 131_072;
 const MOST_CALLS_IN_ONE_ANSWER = 32;
 
 const fieldsOf = (value: unknown): Record<string, unknown> =>
@@ -55,11 +59,20 @@ function callsOf(value: unknown): readonly ScoutCall[] | undefined {
 	return calls.length === value.length ? calls : undefined;
 }
 
-function tokensOf(value: unknown): ScoutTokens {
+function queueOf(value: unknown) {
+	const ms = fieldsOf(fieldsOf(value).request_latency).queue_to_start_ms;
+	return typeof ms === "number" && Number.isFinite(ms) && ms >= 0 && ms <= MOST_SCOUT_MS ? { queueMs: ms } : {};
+}
+
+function tokensOf(value: unknown) {
 	const usage = fieldsOf(value);
 	const prompt = countOf(usage.prompt_tokens);
 	const cacheRead = Math.min(prompt, countOf(fieldsOf(usage.prompt_tokens_details).cached_tokens));
-	return { input: prompt - cacheRead, output: countOf(usage.completion_tokens), cacheRead };
+	const output = countOf(usage.completion_tokens);
+	return {
+		tokens: { input: prompt - cacheRead, output, cacheRead },
+		hasUsage: usage.prompt_tokens === prompt && usage.completion_tokens === output,
+	};
 }
 
 function answerOf(bytes: Buffer, key: string): ScoutAnswer | undefined {
@@ -76,11 +89,15 @@ function answerOf(bytes: Buffer, key: string): ScoutAnswer | undefined {
 		if (whole.error || role !== "assistant" || !calls) {
 			return undefined;
 		}
+		if (calls.length && Buffer.byteLength(JSON.stringify({ content, tool_calls })) > MOST_TOOL_MESSAGE_BYTES) {
+			return undefined;
+		}
 		return {
 			text: typeof content === "string" ? content.trim() : "",
 			calls,
-			complete: finish_reason !== "length",
-			tokens: tokensOf(whole.usage),
+			finish: FINISHES.find((reason) => reason === finish_reason) ?? "unknown",
+			...queueOf(whole.metrics),
+			...tokensOf(whole.usage),
 		};
 	} catch {
 		return undefined;
@@ -115,16 +132,17 @@ export function askScout(
 	mayUseTools: boolean,
 	signal: AbortSignal,
 	send: Send = request,
+	patternSearch = false,
 ): Promise<ScoutAnswer | undefined> {
 	const body = JSON.stringify({
 		model: grant.model,
 		messages,
-		tools: SCOUT_TOOLS,
+		tools: patternSearch ? PATTERN_TOOLS : SCOUT_TOOLS,
 		tool_choice: mayUseTools ? "auto" : "none",
 		reasoning_effort: grant.reasoningEffort,
 		temperature: 0,
 		stream: false,
-		max_tokens: MOST_TOKENS,
+		max_tokens: MOST_OUTPUT_TOKENS,
 	});
 	const options: RequestOptions = {
 		hostname: grant.address,

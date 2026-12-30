@@ -118,32 +118,29 @@ test("rule 1: the current run of an issue with the label stop that this machine 
 	]);
 });
 
+const READY = [ended(1, "ready")];
+const TWO_DEATHS = [ended(1, "died"), ended(2, "died")];
+const WHAT_STARTS_ASKS_OR_LANDS: [string, Partial<IssueView>, string][] = [
+	["a request", {}, "claim-and-start"],
+	["a review that asks for changes", { inputs: [request, review], runs: READY, landing: landing() }, "claim-and-start"],
+	["a merge that the rule allows", { runs: READY, landing: landing() }, "merge"],
+	["a fix", { runs: READY, landing: landing({ mergeState: "conflict" }) }, "claim-and-start"],
+	[
+		"a review that is due",
+		{ runs: READY, landing: landing({ approvedOnHead: false, reviewLabel: true }) },
+		"claim-and-start",
+	],
+	["a merged pull request", { runs: READY, landing: landing({ merged: true }) }, "close-landed"],
+	["a row of deaths", { runs: TWO_DEATHS }, "claim-and-start"],
+	["the runs of a request", { runs: [...TWO_DEATHS, ended(3, "died")] }, "ask-owner"],
+];
+
 test("while the label stop is on, nothing starts and nothing merges: no builder run, no reviewer run, no fix run, no merge, no close of a landed issue and no question to the owner; each starts in the pass after the label goes", () => {
-	const ready = [ended(1, "ready")];
-	const twoDeaths = [ended(1, "died"), ended(2, "died")];
-	const cases: [string, Partial<IssueView>, string][] = [
-		["a request", {}, "claim-and-start"],
-		[
-			"a review that asks for changes",
-			{ inputs: [request, review], runs: ready, landing: landing() },
-			"claim-and-start",
-		],
-		["a merge that the rule allows", { runs: ready, landing: landing() }, "merge"],
-		["a fix", { runs: ready, landing: landing({ mergeState: "conflict" }) }, "claim-and-start"],
-		[
-			"a review that is due",
-			{ runs: ready, landing: landing({ approvedOnHead: false, reviewLabel: true }) },
-			"claim-and-start",
-		],
-		["a merged pull request", { runs: ready, landing: landing({ merged: true }) }, "close-landed"],
-		["a row of deaths", { runs: twoDeaths }, "claim-and-start"],
-		["the runs of a request", { runs: [...twoDeaths, ended(3, "died")] }, "ask-owner"],
-	];
-	for (const [what, fields, kind] of cases) {
+	for (const [what, fields, kind] of WHAT_STARTS_ASKS_OR_LANDS) {
 		assert.deepEqual(kindsOf(issue({ ...fields, ...STOP_SAID })), [], `${what}, with the label`);
 		assert.deepEqual(kindsOf(issue(fields)), [kind], `${what}, after the label went`);
 	}
-	const waitsForItsLanding = { runs: ready, landing: landing() };
+	const waitsForItsLanding = { runs: READY, landing: landing() };
 	assert.deepEqual(
 		[
 			readsItsPullRequest(issue({ ...waitsForItsLanding, ...STOP_SAID })),
@@ -152,6 +149,31 @@ test("while the label stop is on, nothing starts and nothing merges: no builder 
 		[false, true],
 		"the watch reads no pull request for an issue with the label",
 	);
+});
+
+const MISSES_A_COMMENT = { missesACountedComment: true } as const;
+
+test("while the list of an issue misses a comment that the poll counted, nothing starts, nothing merges, no issue closes, nobody is asked and no stop is said a second time", () => {
+	for (const [what, fields, kind] of WHAT_STARTS_ASKS_OR_LANDS) {
+		assert.deepEqual(kindsOf(issue({ ...fields, ...MISSES_A_COMMENT })), [], `${what}, with a short list`);
+		assert.deepEqual(kindsOf(issue(fields)), [kind], `${what}, with the whole list`);
+	}
+	assert.deepEqual(kindsOf(issue({ ...STOP_NOT_SAID, ...MISSES_A_COMMENT })), []);
+});
+
+test("a run that finished while the list misses a counted comment keeps its lease and does not publish; a stop, a close, a death and an expired lease wait for no list", () => {
+	const finished = machine({ localRuns: [local({ hasResult: true, processAlive: false })] });
+	const runs = [mark(1)];
+	const renewIsDue = [mark(1, { lastSeen: NOW - limits.renewMs })];
+	assert.deepEqual(kindsOf(issue({ runs, ...MISSES_A_COMMENT }), finished), []);
+	assert.deepEqual(kindsOf(issue({ runs: renewIsDue, ...MISSES_A_COMMENT }), finished), ["renew"]);
+	assert.deepEqual(kindsOf(issue({ runs: renewIsDue }), finished), ["publish"]);
+	assert.deepEqual(kindsOf(issue({ runs, ...STOP_NOT_SAID, ...MISSES_A_COMMENT }), finished), ["end-run"]);
+	assert.deepEqual(kindsOf(issue({ runs, open: false, ...MISSES_A_COMMENT }), finished), ["end-run"]);
+	const dead = machine({ localRuns: [local({ processAlive: false })] });
+	assert.deepEqual(kindsOf(issue({ runs, ...MISSES_A_COMMENT }), dead), ["end-run"]);
+	const expired = [mark(1, { machine: "other", lastSeen: NOW - limits.leaseMs - 1 })];
+	assert.deepEqual(kindsOf(issue({ runs: expired, ...MISSES_A_COMMENT })), ["end-run"]);
 });
 
 test("an issue with the label stop and no current run gets one comment: the action say-stop while no comment of this stop exists, only from a machine that serves its place", () => {
@@ -247,10 +269,12 @@ test("a stopped builder run does not start again by itself while the label stop 
 });
 
 test("after a stopped builder run a blocker of the gate still starts its builder run with fix, and a stopped builder run before any run ended ready still starts again from its input by rule 4", () => {
+	assert.deepEqual(decide([afterAStop({ landing: landing({ mergeState: "behind" }) })], machine(), limits, NOW), [
+		{ kind: "update-branch", issue: 7, pullRequest: 12, head: "abc1234" },
+	]);
 	const blockers = [
 		["conflict", { mergeState: "conflict" }],
 		["checks-failed", { requiredChecks: "failed" }],
-		["behind", { mergeState: "behind" }],
 	] as const;
 	for (const [blocker, fields] of blockers) {
 		assert.deepEqual(decide([afterAStop({ landing: landing(fields) })], machine(), limits, NOW), [

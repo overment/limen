@@ -19,7 +19,12 @@ import {
 } from "./machine.ts";
 import { outageMemoryOf } from "./outage.ts";
 import { repositoriesOfEachTick, type Settings, settingsOf, startLineOf } from "./settings.ts";
+import { probeUnderDrain } from "./system-drain.ts";
 import { watchTick } from "./tick.ts";
+import { upkeepOf } from "./upkeep.ts";
+import { startPassInItsOwnProcess } from "./upkeep-process.ts";
+import { artifactRefresh } from "./watch-artifacts.ts";
+import { landingBatches } from "./watch-batches.ts";
 import { setWatchBuild } from "./watch-build.ts";
 import {
 	type FailingWriters,
@@ -30,6 +35,7 @@ import {
 } from "./watch-hosts.ts";
 import { labelsOfEachRepositoryOnce } from "./watch-labels.ts";
 import { watchLogOf } from "./watch-log.ts";
+import { pollCostsOf } from "./watch-poll-cost.ts";
 import { forgetUnpolledHeads, type WatchMemory } from "./watch-reads.ts";
 import { type ActivityOfATick, sleepThatAWakeEnds } from "./watch-wake.ts";
 import { workIndexes } from "./work-index.ts";
@@ -64,22 +70,35 @@ const ACTIVITY_OF_A_TICK_THAT_FAILED: ActivityOfATick = "active";
 type Watch = {
 	readonly config: MachineConfig;
 	readonly settings: Settings;
+	readonly probe: ReturnType<typeof probeUnderDrain>;
 	readonly endOfTick: () => void;
 	readonly send: SendTrace | undefined;
 	readonly indexes: ReturnType<typeof workIndexes>;
 	readonly cleanup: ReturnType<typeof cleanup>;
+	readonly artifacts: ReturnType<typeof artifactRefresh>;
+	readonly batches: ReturnType<typeof landingBatches>;
 };
 
 async function tickUntilStopped(outside: WatchParts, watch: Watch, stop: AbortSignal) {
 	const { config, settings, endOfTick, send, indexes } = watch;
 	const outage = outside.outage ?? outageMemoryOf(settings.limits.outageBackoffMs);
 	const sleep = sleepThatAWakeEnds(outside.sleep);
+	const polls = pollCostsOf(outside.now, outside.print);
 	const memory: WatchMemory = new Map();
+	memory.observePoll = polls.observe;
 	const parts = { ...outside, outage, wake: sleep.wake, memory, indexes, finish: watch.cleanup.finish };
 	const runsRoot = limenPlacesOf(parts).runs;
 	const hasSpace = diskAdmission(runsRoot, parts.environment, parts.print, parts.readDisk);
 	const writers: HeldWriters = new Map();
 	const failing: FailingWriters = new Map();
+	const upkeep = upkeepOf({
+		print: parts.print,
+		wake: sleep.wake,
+		startPass: parts.startPass ?? startPassInItsOwnProcess,
+		places: settings.machine.places,
+		startedAt: parts.now(),
+	});
+	stop.addEventListener("abort", upkeep.stop, { once: true });
 	const sayNotARun = sayEachNotARunOnce(parts.print);
 	const repositoriesNow = repositoriesOfEachTick(config, parts.print, parts, indexes.restrictTo);
 	const sayTheDrain = sayerOfTheDrain(runsRoot, settings.machine.machine, parts.print);
@@ -104,18 +123,14 @@ async function tickUntilStopped(outside: WatchParts, watch: Watch, stop: AbortSi
 			sayTheDrain();
 			makeSureOfTheLabels(ready, hosts);
 			const admitted = hasSpace();
-			tick = watchTick(
-				ready,
-				hosts,
-				memory,
-				settings,
-				parts.print,
-				sayNotARun,
-				send,
-				() => admitted && hasSpace(),
-				inventory,
-			);
+			const room = () => admitted && hasSpace();
+			const result = watchTick(ready, hosts, memory, settings, parts.print, sayNotARun, send, room, inventory);
+			tick = result.activity;
+			watch.probe?.(result.read, repositories);
+			watch.batches.afterTick(result.batches, room);
+			upkeep.afterTheTick(ready, hosts, room);
 			watch.cleanup.expire(inventory.runs, parts.now());
+			watch.artifacts.afterTick(result.bases, hosts, room);
 			sayTheDrain();
 		} catch (error) {
 			indexes.restrictTo([]);
@@ -123,11 +138,13 @@ async function tickUntilStopped(outside: WatchParts, watch: Watch, stop: AbortSi
 			parts.print(`The tick failed: ${messageOf(error)}`);
 		}
 		indexes.endTick();
+		polls.reportThroughTick(memory);
 		endOfTick();
 		if (!stop.aborted) {
 			await sleep.untilTheNextTick(tick, settings.tickMs, stop);
 		}
 	}
+	polls.reportThroughTick();
 }
 
 export async function watchCommand(argv: readonly string[], outside: WatchParts, stop: AbortSignal): Promise<number> {
@@ -162,19 +179,36 @@ export async function watchCommand(argv: readonly string[], outside: WatchParts,
 	const traces = langfuseOf(parts.environment, parts.print);
 	const indexes = workIndexes(parts.print);
 	const disposal = cleanup(runsRoot, settings.machine.machine, parts.print, stop);
+	const closing = new AbortController();
+	const signal = AbortSignal.any([stop, closing.signal]);
+	const artifacts = artifactRefresh(parts.print, signal);
+	const batches = landingBatches(settings, here, parts.print, signal, parts.verifyLanding);
 	try {
 		const commit = parts.fullBuild?.startsWith(parts.build) ? parts.fullBuild : undefined;
 		parts.print(startLineOf(config, settings));
-		endTheDrainAtTheStart(
-			runsRoot,
-			settings.machine.machine,
-			parts.print,
-			parts.platform === "darwin" ? here : undefined,
-		);
+		const probe = parts.platform === "linux" ? probeUnderDrain(runsRoot, lock) : undefined;
+		if (!probe) {
+			endTheDrainAtTheStart(
+				runsRoot,
+				settings.machine.machine,
+				parts.print,
+				parts.platform === "darwin" ? here : undefined,
+			);
+		}
 		setWatchBuild(runsRoot, lock, commit);
 		await tickUntilStopped(
 			here,
-			{ config, settings, endOfTick: log.endOfTick, send: traces?.send, indexes, cleanup: disposal },
+			{
+				config,
+				settings,
+				probe,
+				endOfTick: log.endOfTick,
+				send: traces?.send,
+				indexes,
+				cleanup: disposal,
+				artifacts,
+				batches,
+			},
 			stop,
 		);
 		const live = localRunsHere(runsRoot).filter((local) => local.processAlive).length;
@@ -183,6 +217,9 @@ export async function watchCommand(argv: readonly string[], outside: WatchParts,
 		);
 		return 0;
 	} finally {
+		closing.abort();
+		await batches.settled();
+		await artifacts.settled();
 		await disposal.settled();
 		indexes.close();
 		setWatchBuild(runsRoot, lock, undefined);

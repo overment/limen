@@ -17,12 +17,13 @@ I plan with a voice or chat assistant and track outcomes and priorities in Linea
 5. **Review.** When a review is due and the checks allow it, the reviewer App reviews the exact head. A request for changes can start a builder on the same branch. [Repeat reviews](how-it-works.md#what-changes-on-a-second-pass) start with prior findings. A budget limit or an unchanged rejected head can require an owner decision.
 6. **Merge.** The [repository rule](#rule-of-a-repository) sets the normal approval requirement. A qualifying [shortcut](#labels-and-stops) can skip review and approval even with `review: always` and `merge: approved`. Under `merge: owner` you always merge yourself. A merge can close the linked issue. Deployment is separate.
 
-There are two roles:
+There are three roles:
 
 | Role | Label on the issue | What the run does |
 |---|---|---|
 | builder | none | Changes code and ends with a pull request. |
-| reviewer | set by code | Reviews the pull request of a builder. |
+| reviewer | set by code | Reviews the pull request of a builder or a maintainer. |
+| maintainer | `role:maintainer` | Changes the [guides of the project](#keep-the-guides-true) and no code. Only you merge its pull request. |
 
 ## Install and setup
 
@@ -59,7 +60,7 @@ limen doctor
 limen watch
 ```
 
-`limen doctor` checks the machine and each repository. A failed line shows its fix. `limen watch` runs the loop until you stop it with Ctrl-C. Live engines continue. The next watch can resume work only for repositories it still serves.
+`limen doctor` checks the machine and each repository. A failed line shows its fix. **Base checks** says whether the branch that runs start from has a check result. Without one Limen still works, but each run is told that the state of the branch is unknown. Let a workflow test each push to that branch, and each run learns from its first message whether the branch works or which checks already fail on it. `limen watch` runs the loop until you stop it with Ctrl-C. Live engines continue. The next watch can resume work only for repositories it still serves.
 
 **5. Start the watch at login (optional).** Expand [Step 5 in the README](../README.md#install-and-setup) for the tested template command and platform instructions.
 
@@ -97,6 +98,8 @@ On interruption inspect `.release-switch`, `current`, the lock, service, receipt
 
 On these releases, later rollback uses the same explicit pair below, with the last successful `.release-pair` and retained clean destination in place of reflog evidence. No unfinished work may remain. Failed cold launches with new work need operator recovery. The updater keeps the current and previous trees and three recent directories, skips uncertain pruning and never prunes the anchor. See [what was verified on macOS](setup/platforms.md#evidence-by-worker-host).
 
+**Linux system service.** For a system unit running as an unprivileged worker, use the [administrator preview and apply procedure](deployment/vps.md#update-a-system-service). The CLI controls only the user unit on Linux.
+
 **Other installations with the same entry point.** Repeat the pinned command with `--yes` to apply the update in place. This requires the login service from step 5. Verify publication and keep a recovery plan. The in-place sequence is:
 
 1. It writes `<runs folder>/.drain` to prevent new claims. It waits for live runs but refuses with exit 1 if a repository is missing or recovery times out. Ctrl-C ends the wait with exit 2. Either path leaves an existing drain in place and removes only the update's own drain.
@@ -120,7 +123,7 @@ limen update --rollback owner/name@CURRENT_SHA..PREVIOUS_SHA --yes
 
 Don't combine it with `--pin`. Both commands require clean `main` (including no ignored files), the named GitHub origin and local `origin/main` at the installed commit. A selected release needs the exact successful switch pair and a clean predecessor. Only an in-place update requires the last local `main` reflog entry to match the updater's exact fast-forward. Missing, expired or superseded evidence means stop. The reflog records a Git move, not who made it or whether a launch succeeded. A prior drain or unfinished work blocks rollback rather than waiting. Apply repeats the checks after stopping. Verify HEAD and the running build separately. After interruption inspect the actual checkout and service before retrying; a completed switch consumes the evidence.
 
-To stop new runs with no update, drain the machine by hand: `touch <runs folder>/.drain` (the default runs folder is `~/.local/share/limen/runs`). From its next tick the watch starts no new run, takes over no lock of another machine and writes nothing to an issue that waits; its live runs go on and end as usual. To end the drain, delete the file. A watch that starts normally deletes it too. During a guarded Mac release switch the starting watch clears only a drain matching the updater’s private receipt. Do not edit markers concurrently with a switch.
+To stop new runs with no update, drain the machine by hand: `touch <runs folder>/.drain` (the default runs folder is `~/.local/share/limen/runs`). From its next tick the watch starts no new run, takes over no lock of another machine and writes nothing to an issue that waits; its live runs go on and end as usual. To end the drain, delete the file. A watch that starts normally deletes it too. During a guarded Mac release switch the starting watch clears only a drain matching the updater’s private receipt. During a guarded system service update the starting Linux watch leaves the drain for the updater to clear. Do not edit markers concurrently with a switch.
 
 **If a repository left the watch with unfinished work**, keep the entire run folder. Removal stops lock renewals, not the engine. Check App access, the issue's lock, end comment and remote branch. A local `result.json` or `over` does not prove publication.
 
@@ -151,8 +154,8 @@ On GitHub:
 - **See the live runs:** `git ls-remote https://github.com/<owner/name>.git 'refs/limen/lock/*'`. Each line is the lock of one issue with a run: `refs/limen/lock/<issue>`. The message of the commit of a lock is one JSON object with the run and its machine.
 - **See one ended run:** read the comment that ended the run on the issue: the handoff of the run, or the reason why code ended it. Its last line names the run, the machine and the model. A run writes no comment while it works.
 - **Give new input to an issue:** comment on the issue. A comment of a person with write access starts a run on the same branch, with the comment in its first message. A builder run that works gets the comment as a note after its next tool call, and it decides what the note means; it gets a new title or body of the issue in the same way. A comment that the run did not get starts the next run when that run ended. A reviewer run gets no note, and a comment whose line starts with `@limen` is never a note: both start the next run. A comment on the pull request is not read. A review that asks for changes on the pull request starts the builder again in the same way.
-- **Stop a run and keep the issue open:** add the label `stop` to its issue. At its next tick the watch ends the run as stopped, stops its engine and writes one comment. Nothing starts and nothing merges for the issue while the label is on. Remove the label, and the watch decides again at its next tick: the stopped builder run starts again by itself, with no comment from you, unless the issue has `needs-owner`. After a stopped builder run, code merges the pull request only when a later builder run ended `ready`.
-- **Stop a run for good:** close its issue. The watch ends the run at its next tick.
+- **Stop a run and keep the issue open:** add the label `stop` to its issue. At its next tick the watch ends the run as stopped, stops its engine and writes one comment. If no comment comes, look for conflicting `run:` or `role:` labels on the issue and at the watch log: a watch that cannot read the issue cannot stop its run. Nothing starts and nothing merges for the issue while the label is on. Remove the label, and the watch decides again at its next tick: the stopped builder run starts again by itself, with no comment from you, unless the issue has `needs-owner`. After a stopped builder run, code merges the pull request only when a later builder run ended `ready`.
+- **Stop a run for good:** close its issue. The watch ends the run at its next tick. Closing only the pull request stops nothing: a builder that still works opens a new one.
 
 ### Check proposed issue labels
 
@@ -179,8 +182,8 @@ Two inventories must agree within two minutes. This is not an atomic snapshot. E
 
 - `configuredCeiling` is `limits.mostRunsAtOneTime` on disk, including the default for a valid configuration. A running watch need not have applied it.
 - `watchLock` is `absent`, `stale`, `live-pid` or `unknown`. A live PID does not identify a process or prove successful polling. `drain` is the local marker (`present`, `absent` or `unknown`), not an acknowledgement from the watch.
-- `liveBuilders` and `liveReviewers` count unfinished records whose PID responds. `unfinishedWithoutLiveEngine` counts those whose PID is gone. They may await publication. A local end marker excludes a record but proves nothing about GitHub.
-- `physicalHeadroom` is the configured ceiling minus both live counts, never below zero. It can be positive during a drain or with no watch. `eligibility` is always `not-checked`: the report knows neither the queue nor a pause in watch memory.
+- `liveBuilders` and `liveReviewers` count unfinished records whose PID responds. `liveMaintainers` does the same, and is there only when it is not zero. `unfinishedWithoutLiveEngine` counts those whose PID is gone. They may await publication. A local end marker excludes a record but proves nothing about GitHub.
+- `physicalHeadroom` is the configured ceiling minus the live counts, never below zero. It can be positive during a drain or with no watch. `eligibility` is always `not-checked`: the report knows neither the queue nor a pause in watch memory.
 
 Exit 0 means the read was complete, not that a run can start. Exit 1 means evidence was uncertain: see `diagnostics`. Unknown numbers are `null` in JSON. With an interrupted start (run folder with a record directory but no `local.json`) or a truncated scan, the reported counts are lower bounds only. Other unreadable evidence withholds the counts. Any uncertainty withholds headroom. Only `--json` goes with `--capacity`; other combinations exit 2. The scan covers at most 2,000 entries in the runs folder, including hidden entries. A missing or unreadable run record makes the inventory incomplete.
 
@@ -244,6 +247,22 @@ This offline diagnostic reads only local records. Keep its JSON private. Excerpt
 `groups` ranks up to 50 daily groups by distinct attempts, then complaint count, then a stable key. One attempt can have several signals. `local-handoff` uses the time of local closure and does not establish publication. `issues` counts distinct repository and issue pairs in a group. `repeatedIssues` counts those with that signal on at least two attempts, not multiple reports in one attempt. `comparison` counts attempts per signal in `bySignal` and gives both issue counts in `issuesBySignal`, across all observed repositories on each build before truncation. Both maps are `null` for an unobserved build. Unknown builds do not enter either side. Use the daily groups to check for differences in workload. The counts prove neither deployment nor a cause, a rate or a fix.
 
 `unavailable` includes runs still open or without evidence. `invalid` counts rejected inputs. Identical copies count once; conflicting attempts are withheld. An empty result does not mean friction-free. Bad arguments, an unreadable or changing root or over 2,000 entries exit 1 without a partial ranking.
+
+### See where the time of the runs went
+
+The same folder and dates give hours for tests, waiting, other commands, and thinking and writing, then the same by role and by reason of the start. Name one repository to leave out the others.
+
+```sh
+LIMEN_RUNS_DIR=/absolute/path/to/runs node bin/run-time.ts 2026-12-01 2026-12-15 octo/alpha --tests 'npm test|run-level'
+```
+
+`--tests` is a regular expression for the commands that count as tests. It replaces a general one for common test runners, and `testPattern` shows the one used. If your project has its own runner, name it, or its hours land in `otherCommands`.
+
+- Hours run from the first to the last line of a session, only inside the dates. Setup and publication are not in them. Hours of runs that worked side by side add up.
+- Calls that overlap count once: as tests first, then waiting, then other commands. A wait for a background job counts as the kind of that job. While the agent thinks beside a running job, the time is thinking.
+- `waiting` is a command with `sleep` or a `gh` watch. `otherCommands` holds every other tool too, such as reads and edits.
+- `incompleteRuns` are in the hours, but a line was broken or a call has no result. The runs under `notMeasured` are in no hours: `noEnd` still works or crashed, `unreadable` has no usable session, and `unidentified` has no usable `local.json`, so its date and repository are unknown.
+- The report covers one machine and only runs that have not [expired](#what-can-actually-expire). It prints no command, path or prompt, and sends nothing.
 
 ### Disk reserve for new work
 
@@ -330,6 +349,7 @@ The JSON separates estimated `work` bytes from `record` bytes. `partial` means t
 | `pushOnEvents` | Repositories whose run branch is pushed when it moves, not at each renew. | none |
 | `taskOwnerIds` | The one person whose issues can start runs in a repository, as a numeric GitHub id: `{"octo/site": 4711}`. Get it with `gh api users/THEIR_LOGIN --jq .id`. Keys must match the full entries in `repositories`. A repository that is not private [needs it](limitations.md#reports-and-tasks). | none: in a private repository, each person with write access |
 | `targetBranches` | [Separate development branches](#a-separate-development-branch) for private repositories. Keys must match the full entries in `repositories`. | GitHub default |
+| `mergeCheck` | Optional sandboxed check of the combined tree before an automatic merge, for example `{"octo/alpha": {"command": "npm ci && npm run check", "timeoutMs": 600000}}`. Keys must name listed repositories. The timeout defaults to 10 minutes. Restart the watch after changes. | no extra command |
 | `traceProjects` | [Group repositories for attempt reporting](#optional-traces-for-langfuse). | lowercase `owner/repo` |
 | `sandbox` | `sandbox-exec` on macOS, `bwrap` on Linux, or `none`. | the sandbox of the platform |
 | `readOnlyFolders` | Folders in your home folder that a command of a run may read. When Node is installed in your home folder (nvm, fnm, asdf, mise, volta), list the folder of that install: `limen doctor` names it when `node` does not run in the sandbox. | none |
@@ -477,7 +497,7 @@ Use the full repository name, a model ID with at most one namespace separator an
 
 ### Optional local scouts
 
-`local_scout` is off by default. It sends up to three read-only scouts on a private local model through the checkout and gives their reports to the run as untrusted evidence. The run still reads, decides and edits by itself. **Whether this makes runs better is not proven**: compare matched runs before you widen it.
+`local_scout` is off by default. When granted, it starts up to three read-only scouts on a private local model while the lead keeps working. Scouts see live files, not a snapshot. The lead treats their reports as untrusted evidence and checks the current lines before deciding or editing. **Whether this makes runs better is not proven**: compare matched runs before you widen it.
 
 Meet the conditions of the [local second opinion](#optional-local-second-opinion) first; the server, the address and the file rules are the same. Then put `local-scout.json` in the same hidden folder, with a mode of `0600` or `0400`:
 
@@ -496,16 +516,90 @@ Meet the conditions of the [local second opinion](#optional-local-second-opinion
 |---|---:|---:|
 | `reasoningEffort` | `high` | `none`, `low`, `high`, `xhigh` |
 | `maxCalls`: scouts in one run | 6 | 1 to 12 |
-| `maxParallel`: scouts in one call | 3 | 1 to 3 |
-| `maxToolCalls`: reads and searches of one scout | 20 | 1 to 25 |
-| `timeoutMs`: time of one scout | 60000 | 5000 to 120000 |
+| `maxParallel`: active scouts in one run across all calls | 3 | 1 to 3 |
+| `maxToolCalls`: reads and searches of one scout | 250 | 1 to 250 |
+| `timeoutMs`: time of one scout | 600000 | 5000 to 600000 |
 | `sharedConcurrency`: scouts at one time, all runs of this user on this machine | 6 | 1 to 32 |
 
 An unknown field, a wrong value, another repository or another role gives no tool. Remove the file to turn scouts off for the next run. The limits count on one machine only: add them up over the machines that share one server.
 
+**Tool calls.** Each read or search counts separately, even when the model asks for several at once. At the limit the scout can still answer without tools. A lower explicit limit stays in effect. Older clients reject grants above 25, so leave the field absent for the default or update all readers before setting a higher value.
+
+**Time.** Each scout has up to ten minutes for the whole assignment, including queueing, searches and its answer. A new request does not restart the clock. Each scout has its own deadline. Checking does not extend it. A later batch gets its own deadlines. A shorter `timeoutMs`, a pause, cancellation or the enclosing run's limits can end the wait sooner.
+
+**Updating a machine with scouts.** Drain old runs before switching across this change in either direction. An older client can mistake a long-running scout's slot for an abandoned one and refuses a grant above 120000 ms. Leave `timeoutMs` absent for the default. A scout normally releases its slot as soon as it ends. After a crash allow ten minutes plus 15 seconds from acquisition before another scout can reclaim it.
+
+**Output and context.** The scout calls the server directly, not through the personal model profile. Each request allows up to 131,072 output tokens, including reasoning. The server applies its context window (1,048,576 tokens on the intended model) and can reduce the output to fit the remaining space. The token allowance is not a promise of time to generate that many tokens.
+
+Limen accepts at most 2 MiB of JSON per response. It does not forward separate reasoning fields. An assistant message with tool calls must fit in 256 KiB to go into the next request. The lead gets at most 8,192 bytes of the final answer and the record keeps at most 2,048.
+
 **What crosses the boundary:** the server gets the question and the text that a scout reads in the checkout, also from files that Git ignores. A scout has no shell, no network tool and no write. It cannot leave the checkout, and it says when a search skipped a file. The report goes to the engine and its provider. A failed, busy or late scout gives no report, and the run goes on.
 
 The record of the run keeps the counts, the question and the report in `local-scout.jsonl`. With Langfuse on, each scout is a `limen.local-scout` generation under its attempt, with the local model, its tokens and no cost. The tokens of the engine stay apart.
+
+#### Pause ordinary scouts or allow pattern search
+
+`local_scout({tasks: [{question: "Can a second worker claim a reminder before expiry? Cite the guard.", start: "src/queue"}]})` starts work in the background. IDs are assigned locally in task order. For clients that fill every field, start with `action: "start"`, `scout: 0` (ignored on start), `wait: false` and a nonempty `tasks` list. On check or stop use `tasks: []`. Check ignores any repeated task list and never launches work. A zero scout number on check means all new results. Stop needs a positive ID. A notice on a later tool result lists newly finished IDs without the report text. Use the same tool to collect reports:
+
+- `{action: "check"}` returns new results and lists running scouts. Add `wait: true` to wait for the next result, not the slowest sibling. Add `scout: 2` to check, wait for or reread just that ID. Cancelling a check leaves the investigation alone.
+- `{action: "stop", scout: 2}` stops that investigation. Ending the session stops outstanding work. A pause also withholds uncollected answers. A run need not wait for optional reports before finishing.
+- For a question that blocks all other work, `wait: true` **on start** returns that group together instead of starting background work.
+
+Each wave starts fresh: give the smaller model one uncertainty, what you already know, a narrow place to start and what evidence would settle it. A later wave can follow one report while its siblings still work. Only starts spend the assignment budget; cancellation does not refund it. Checking and stopping do not start a batch.
+
+The following two optional files live beside `local-scout.json` and have the same private file requirements. They cannot authorize a repository or role. Write them by atomic replacement, never by editing a live file in place.
+
+- **Pause:** `scout-control.json` containing only `{"enabled":false}` withholds the tool and its advice for new runs, including comparisons. Restore with `{"enabled":true}`. Absence preserves normal behavior. An invalid or unreadable control disables scouting. Changes to the control or ordinary grant end current scout sessions, even if immediately replaced with an enabled file. A waiting client checks every 250 ms, subject to event-loop delay. An already sent request cannot be recalled. The lead can continue directly. No watch restart. Verify every worker's release and setting; older builds ignore the control. This controls the worker tool, not a personal model picker.
+- **Read-only pattern search, no comparison:** to enable `ripgrep` for normal granted scouts on this machine, put only `{"ripgrep":"/nix/store/…-ripgrep-X.Y.Z/bin/rg"}` in `scout-ripgrep.json`, using a reviewed physical executable as in the search comparison below. No pin or an invalid pin leaves the original tools alone. `scoutOffer=baseline-rg` records the offer; `toolKinds` records attempts. Remove the pin to withdraw it. An existing pattern session stops and a fresh run has literal search. A separately selected experiment uses its own tools, not this pin.
+
+#### Try a different scout brief on one worker
+
+**Off by default.** Try this on one machine first. Only the guidance given to the lead changes. The scout still has the same four read-only tools, grant and limits. It gets no shell, API access or write permission. No watch restart is needed.
+
+**Turn the experiment off** on the worker as the operator, using the same configuration folder as the watch:
+
+```sh
+rm -f -- "${XDG_CONFIG_HOME:-$HOME/.config}/limen/scout-experiment.json"
+```
+
+This leaves `local-scout.json` alone. A running trial checks before each request and tool, after each answer and every 250 ms while waiting, subject to event-loop delay. Removal or replacement of either file stops that trial for the rest of the session. The client aborts outstanding requests and discards late answers. The lead can continue directly. This cannot recall a request already sent, undo a read or erase advice already delivered. Fresh runs use the normal scout if still granted. Other machines and sessions that started outside the trial are unaffected. For an emergency stop of the whole run, use [the issue stop](#labels-and-stops).
+
+**Opt in** only after granting normal scouts. In the same private configuration folder as `local-scout.json`, install an owner-only regular file `scout-experiment.json` (mode `0600` or `0400`, no links) containing exactly the following two fields, with the full repository name and role as the worker sees them:
+
+```json
+{"repository":"octo/alpha","role":"builder"}
+```
+
+A missing or invalid selection enables no trial. Check the actual run: a scout attempt in `local-scout.jsonl` has `"trial":"brief"` only under the experiment. `stopped` means a pending scout was withdrawn. No record does not prove a worker is off. Check removal on every opted-in machine; an unreachable worker is unconfirmed. Re-enabling requires a fresh run.
+
+#### Compare ordinary work without replaying it
+
+Select one comparison instead of the two-field brief above. Keep the same grant, repository, role, lead model and worker revision. For example:
+
+```json
+{"repository":"octo/alpha","role":"builder","compare":"availability"}
+```
+
+The first byte of SHA-256 of `repository#issue` (such as `octo/alpha#7`) selects the group. Odd means `direct`: no scout tool or advice. Even means `optional`: the alternate brief and four read-only tools. This gives a stable split, not exactly equal counts. A retry stays in its group only on a worker with the same selection. Turning the trial off restores normal behavior for **new** runs; a direct session never gains a tool mid-run.
+
+To test search separately, use `"compare":"search"` and add a fourth field `ripgrep` with the full, physical path of a reviewed, immutable Nix store executable ending in `-ripgrep-X.Y.Z/bin/rg`. Keep it rooted. Both groups get the alternate brief. Odd (`literal`) keeps four tools; even (`pattern`) can also search by line pattern. The extension runs the pinned program outside the shell with fixed options, no inherited environment and guarded text on standard input, not filenames. It limits one search to 512 files, 1 MiB per file, 4 MiB total, 80 matches and three seconds in the program. Large, binary or unreadable files and incomplete walks can leave gaps. No matches do not prove absence. An invalid pin selects neither group.
+
+Read `scoutOffer` on `limen.attempt` or `scout-offer` in the private record. It records assignment at startup, even without any call. `baseline` and `guided` are the ordinary and brief-only offers, not controls. Missing means unknown. Count all assigned issues, including unused offers, failures and retries. Check for mixed workers, changed offers and missing traces before comparing. Keep these cases visible as gaps. Compare verified outcomes and rework first, then time to result and lead input, output and cache separately. Do not equate `ready` with a merge or a call with a useful finding.
+
+#### Read a local scout trace
+
+With tracing enabled, filter generations by `limen.local-scout`. One generation is one scout, not a model turn. Its model and usage belong to the local model; `leadModel` is the model named by the attempt. The fields below are observation metadata. Older watches may not send them. No scout observation does not prove which advice a lead received or whether a model chose to work directly.
+
+| Question | Evidence |
+|---|---|
+| Which brief? | `scoutVariant` is `baseline`, `guided` (`trial=brief`) or `unknown`. A historical `trial: "brief"` is guided. Missing or contradictory selection evidence is not a control. |
+| How many calls? | `modelCalls` counts request attempts, including failed waits. Each `limen.local-scout.request` child is a span with `turn`, `finishReason`, `clientWaitMs` and, when reported, token counters. Only the scout generation carries usage and cost. Do not sum turn metadata into generation totals. |
+| Where did time go? | `modelWaitMs` sums client round trips, including transport and response handling. `serverQueueMs` is the server’s `metrics.request_latency.queue_to_start_ms`, not total router delay. The scout sum is present only with a sample for every request. `queueSamples` shows coverage. Missing is not zero. Parallel waits overlap. |
+| What stopped it? | `endReason`: `answer`, `empty`, `token-limit` (final response said `length`), `turn-limit`, `busy` (no slot), `unavailable`, `timeout`, `cancelled` (caller) or `stopped` (trial). `searchLimit=tools` or `time` means the scout was forced to answer without further searches. It may still complete. `toolKinds` lists requested tool families, not proof of success. |
+| What was clipped? | `sourceBytes` measures the cleaned answer, `reportBytes` the text prepared for the lead (8,192 bytes at most), `recordedBytes` the saved excerpt (2,048 at most). `reportClipped` and `recordClipped` are separate from a token limit. Neither proves the lead read the report. |
+| Did the lead ask again? | `scoutId` identifies an assignment in launch order, `background` distinguishes asynchronous starts, and `scoutBatch` numbers accepted starts. Siblings share a batch number. `afterBatch` is the highest prior batch from which a result had been collected at launch; `afterReturn` means that number is positive. `exactRepeat` and `repeatOf` compare the trimmed question and starting path against collected assignments only. Zero means no prior match. Older rows lack IDs and returned whole batches. A scout generation measures work, not the lead’s wait. Check the `local_scout` tool durations for wait and collection. A new task can follow a report; a reworded retry can look new. Review intent and evidence reuse separately. |
+
+Request spans contain no prompt, reply, command or tool arguments. The pre-existing scout generation still includes the bounded question and report. Check the [trial switch](#try-a-different-scout-brief-on-one-worker) separately: withdrawing the experiment does not disable normal scout tracing. Verify received data on ordinary work after deployment; do not replay old sessions or send test traces to a live project.
 
 ### Optional traces for Langfuse
 
@@ -614,60 +708,132 @@ Use compact UTF-8 JSON objects, one per line as produced by `JSON.stringify`, LF
 | Field | Values |
 |---|---|
 | `review` | `label`: a review only with the label `review`. `always`: each pull request. `never`: no review. |
-| `merge` | `owner`: code never merges. `approved`: code requires approval on the head commit unless a [shortcut](#labels-and-stops) applies. `ready`: as `approved`, and code also merges a pull request that needs no review when its run ends ready. |
+| `merge` | `owner`: code never merges. `approved`: code requires an approval that counts for the head unless a [shortcut](#labels-and-stops) applies. `ready`: as `approved`, and code also merges a pull request that needs no review when its run ends ready. |
 | `method` | `squash`, `merge` or `rebase`. |
 | `context` | Files that each run gets in its fixed prompt, beside the `AGENTS.md` at the root. At most 128 KB together with that `AGENTS.md`. |
-| `knowledge` | Optional [pinned libraries](knowledge.md) for both roles. Each also needs an exact grant on the machine. Knowledge is evidence, not a second fixed prompt. |
+| `maintainer` | The place where a maintainer [keeps the guides true](#keep-the-guides-true). With no such field no upkeep starts by itself, and builders may change each guide. |
+| `knowledge` | Optional [pinned libraries](knowledge.md) for each role. Each also needs an exact grant on the machine. Knowledge is evidence, not a second fixed prompt. |
 
-With no file, the defaults are `review: label`, `merge: approved` and `method: squash`. `limen repo add` offers `review: always` and `merge: owner` for a new file. A file that is wrong makes the rule `merge: owner`. The watch reads the file at most once each 4 minutes, and only while a pull request of the repository waits. When it reads other values, it prints one line with the new rule.
+With no file, the defaults are `review: label`, `merge: approved` and `method: squash`. `limen repo add` offers `review: always` and `merge: owner` for a new file. A file that is wrong makes the rule `merge: owner`. The watch can reuse a rule for up to 4 minutes on the same base. It reads the file again before each automatic merge. When it reads other values, it prints one line with the new rule.
 
-An approval counts when it is on the head commit, and it comes from the reviewer App or from a person with write access who did not write the pull request.
+An approval must come from the reviewer App or a person with write access who did not write the pull request. A later request for changes from either cancels it.
 
-Code never merges a pull request that changes `.github/limen.json`, the `AGENTS.md` at the root or a file of `context`. Such a pull request waits for a person. When only these files hold the merge and GitHub reports the pull request clean, code sets `needs-owner` and asks you one time to merge it by hand. The comment names the files. Before that question, builder runs fix a conflict, a branch behind the base and failed checks. After it, `needs-owner` stops each run, as after each question: when the pull request gets a conflict later, comment on the issue or remove the label, and a builder run fixes it. A new head with the same files gets no second comment. This rule has tests only. It has not run on GitHub yet.
+Code never merges a pull request that changes `.github/limen.json`, `.github/limen-wake.mjs`, the `AGENTS.md` at the root or a file of `context`. Such a pull request waits for a person. When only these files hold the merge and GitHub reports the pull request clean, code sets `needs-owner` and asks you one time to merge it by hand. The comment names the files. Before that question, builder runs fix conflicts and failed checks. After it, `needs-owner` stops each run, as after each question: when the pull request gets a conflict later, comment on the issue or remove the label, and a builder run fixes it. A new head with the same files gets no second comment. This rule has tests only. It has not run on GitHub yet.
 
-Each new head commit of a pull request that must get a review gets a reviewer run, also when its only new commits are merges of the base branch.
+A new head needs a new review when the rule calls for one, with one exception. Limen can keep an earlier approval if Git proves that only clean merges of the default branch followed it and the patch stayed identical. It checks every merge, not just the final diff. A conflict resolution, an extra commit or missing proof gets the ordinary review decision. Limen never posts a replacement approval. GitHub’s own review requirements still apply.
 
 One gate decides the next step of each open pull request of a run, under each rule and with or without an approval. It reads the merge state that GitHub reports and each check of the head commit: each check run and each status, also one that the branch does not require. Skipped and neutral checks do not block an ordinary merge, but neither counts as a success for skipping review. While GitHub computes the state, or a check runs, the gate waits. In a repository with a file in `.github/workflows` it also waits 60 seconds after it first read a new head, so that the checks of that head can appear. A head with no check after that time goes on. Limen does not read the rules of the branch.
 
-A passing result can be remembered while a PR waits. Immediately before a merge, the host confirms the clean head, rereads its check runs and commit statuses, then confirms the branch tip. A pending, failed or unreadable result stops the merge request. The request names the exact head. These reads and the write are not atomic; GitHub enforces its own protections when it receives the request.
+Every automatic merge goes through `refs/limen/landing`. One watch at a time combines ready pull requests across places, in pull request number order, on the default branch. This needs Git 2.38 or newer for `git merge-tree --write-tree`, even for one pull request. The retired `landing` field makes the rule invalid. Update all watches before removing it so an old watch cannot merge directly.
 
-When the pull request has a conflict with the base branch, is behind the base, or has a failed check that a change to the code could fix, code starts a builder run to fix it. No comment from you is necessary. The first message of that run holds what GitHub reports: the merge state, and the name, the conclusion, the link and a few annotation lines of each failed check.
+**A local check is optional and machine-specific.** If the project needs `mergeCheck`, configure it on every watch of this repository. A watch without it still verifies the trees but runs no extra command. The command gets the machine's read-only paths, Mach services and sockets on macOS, non-secret command variables and `.shared` caches, not the machine's writable folders or the token used to clone. Grant only resources safe for code from the pull requests.
+
+Only a conflict or a failed command can trigger one model call per set of heads. The model can select a combination of Markdown additions on the run branch for fresh checks, or leave one pull request for repair with a diagnosis on its issue. Limen rebuilds the remaining set and runs the configured check on it before landing.
+
+A passing result can be remembered while a PR waits. Before each merge, the watch rechecks the clean head, checks and statuses, branch tips, reviews, issue and comments. GitHub's preview can lag behind the default branch. A preview must name the current head. On the expected base its tree must also match the local result. With an older base or no preview, the watch relies on the local merge tree and the live Git branch tip. A pending, failed or unreadable check stops the merge request. A multi-commit rebase waits for a person. The request pins the head, not the base. The reads and writes are not atomic: some pull requests can land before a later one stops the batch.
+
+After three failed landing attempts, watches on the same build wait for a different batch, base or build. A new build can retry the checks, not repeat the model call for the same heads.
+
+When the branch is only `behind`, Limen asks GitHub to update it at the exact head it checked. This spends no run. If the head stays put, the watch retries with the same backoff as a refused merge. The new head gets its own checks.
+
+When the pull request has a conflict with the base branch or a failed check that a change to the code could fix, code starts a builder run to fix it. No comment from you is necessary. The first message of that run holds what GitHub reports: the merge state, and the name, the conclusion, the link and a few annotation lines of each failed check.
 
 A job that GitHub never started, cancelled or stopped at its time limit starts no builder. Limen sets `needs-owner` and writes one message with the check, GitHub's reason and the next step: rerun the check, then remove the label. The same happens when a builder ends without a new commit and the same checks still fail. Rerun before you remove the label: while the same failure is there, Limen puts it back. A comment starts a builder instead. Limen never reruns a job. This has tests only. It has not run on GitHub yet. A review that asks for changes starts a builder run in the same way as a conflict, with the text of the review. A request of a person pays for at most 8 runs on an issue, and then Limen sets `needs-owner`. A new head gets its checks and its review again before the merge. When a builder run dies, code merges nothing and starts no review until the next builder run ends ready. When the gate has nothing to fix, a review starts when one is due, and then code merges by the rule.
 
+## Keep the guides true
+
+A fresh run believes its guides. When a finished run finds that a guide is wrong or silent, it can publish that lesson. A maintainer turns such lessons into better guides, on an issue of its own.
+
+Turn it on for one project:
+
+1. Update each machine that serves the repository. An older Limen reads a rule file with a new field as wrong: it merges nothing there and starts no run.
+2. Add the field to `.github/limen.json`, with the name of a place that one of your machines serves, and merge that change: `"maintainer": "mac"`.
+3. Run `limen doctor --repo <owner/name>` on that machine. The line `Rule file` says if it serves the place.
+
+About 15 minutes later the watch reads what the runs of the last 30 days learned. If a guide may need a change, it opens one issue with the reports and the current guides, and a maintainer starts. After that it looks again every 6 hours. While any issue with the label `knowledge-maintenance` is open in the repository, the watch opens no more. After it closes, the next look can open an issue for the next topic. The main guides come first: the root `AGENTS.md` and the files of `context`. An issue holds at most 12 reports and says how many are left.
+
+- **You merge.** Code never merges what a maintainer wrote, also with the label `fast` or an approval. When its pull request is clean, Limen asks you once, but not under `merge: owner`. No person asked for an upkeep issue, so that question mentions nobody: look for `needs-owner`.
+- **Often nothing changes.** Someone may have corrected the guide already. The maintainer then says so and Limen closes the issue. To disagree, reopen it and comment.
+- **It waits its turn.** On one machine a maintainer starts after other waiting work, and only one works at a time. With `mostRunsAtOneTime: 1`, new work waits until a maintainer that already runs is done.
+- **It can have its own model.** Name an [engine profile](#choose-an-engine-for-one-issue) `maintainer` on the machine that serves the place. Each upkeep issue that it opens then gets `engine:maintainer`. With no such profile it uses the default engine.
+- **You can ask for it yourself**, also with the setting off: give an issue the labels `run:<place>` and `role:maintainer`.
+- **Builders then leave the main guides alone** and say in their summary what those should say. One exception: when a builder's own change makes a main guide wrong, for example it renames a page that `AGENTS.md` links, it corrects that place in the same pull request. Limen asks it once to put everything else back. With no `maintainer` in the rule file, builders change the main guides as before. Either way, only you merge such a change.
+- **To stop**, remove the field. Close the upkeep issues that are still open, or add `stop`. Do both before you go back to an older Limen: on such an issue it asks you about a role that it does not know.
+
+The setting has no effect in a repository with `taskOwnerIds` or `targetBranches`. The machine keeps one more clone of the project beside its local copy, in `<runsFolder>/.repositories`. How it works: the maintainer.
+
 ## Wake a bot
 
-A private repository can tell a bot when an issue needs a person, and when a pull request of a run is merged. A GitHub workflow sends one HTTPS request. Your machines hold no address.
+In a private repository, each person's agent can hear about the work that waits for that person. It solves it, or asks its person. A GitHub workflow sends one HTTPS request for each wake. Your machines hold no address, and you need no GitHub App beyond the builder and the reviewer.
+
+**Who hears:** the owner of the issue, which is each person assigned to it, else the person who opened it. A pull request of Limen has the owner of its issue. If you open an issue and only others are assigned to it, you still hear about a question and the merge, and they answer. A person who is mentioned hears too. Nobody hears about their own words.
+
+| What happened | Who hears |
+|---|---|
+| Limen has a question | Owner, and the person who opened the issue |
+| A pull request is approved and a person must merge it (`merge: owner`) | Owner |
+| A pull request of Limen is merged | Owner, and the person who opened the issue |
+| Somebody comments or reviews | Owner |
+| Somebody mentions you, assigns you or asks for your review | You |
+| A question or an approved pull request still waits after about 4 hours, then once a day | Owner |
+
+Limen handles its own progress, a request for changes by its reviewer and a failed check, so these wake nobody.
 
 1. Copy [`limen-wake.mjs`](../templates/repository/limen-wake.mjs) to `.github/` and [`limen-wake.yml`](../templates/repository/limen-wake.yml) to `.github/workflows/` on the default branch. Use your own login: the Limen Apps cannot write workflows.
-2. In the repository settings, create the environment `limen-wake` and limit it to the default branch.
-3. Add the secrets `LIMEN_WAKE_URL` (an `https://` address) and `LIMEN_WAKE_AUTH` (`Bearer ` and the token). This is the default bot.
-
-The request holds the title of the issue, one line of the reason, the author and a link. Anyone who runs the bot can read them.
-
-### Work with friends
-
-**Each person can have their own bot. The person who opened the issue decides which bot hears about it.** Without a bot of their own, the default bot gets the wake, as before. A wake never goes to two bots.
-
-1. Give the person access to the repository. In a private repository without `taskOwnerIds`, anyone with write access can start runs on your machines and spend your model account.
-2. Find their numeric GitHub id. It stays the same when they rename the account:
+2. In the repository settings, create the environment `limen-wake` and limit it to the default branch. For a private repository this needs GitHub Pro, Team or Enterprise. Do not use repository secrets instead: a workflow on any branch can read them.
+3. For each person, find the numeric GitHub id. It stays the same when they rename the account:
 
    ```sh
    gh api users/THEIR_LOGIN --jq .id
    ```
 
-3. Add two secrets to the environment `limen-wake`, with that id at the end: `LIMEN_WAKE_URL_4711` and `LIMEN_WAKE_AUTH_4711`. `gh` asks for each value and does not show it:
+4. [Give each agent its prompt and test the receiver](wake.md) before storing secrets. Then add two secrets to the environment, with that id at the end. `gh` asks for each value and does not show it. The address starts with `https://`, and the other value is `Bearer ` and the token.
 
    ```sh
    gh secret set LIMEN_WAKE_URL_4711 --env limen-wake -R OWNER/REPO
    gh secret set LIMEN_WAKE_AUTH_4711 --env limen-wake -R OWNER/REPO
    ```
 
-- **An agent that writes with your login counts as you**, so your bot hears about its issues.
-- **Set both secrets or none.** With only one, nothing is sent and the workflow run is red.
-- **When a person leaves**, delete both secrets and their access. Later wakes of their issues go to the default bot.
-- **Keep only secrets of bots in this environment.** The job can read all of them.
-- **To check a route**, open the workflow run `limen-wake`. It says `goes to the bot of the author of the issue` or `goes to the default bot`, and the HTTP status. An accepted request does not prove that the bot acted.
+5. Optional: `LIMEN_WAKE_URL` and `LIMEN_WAKE_AUTH`, with no id, are a default bot. It receives the wakes of each person with no bot, with that person as the recipient, and of an issue that an App opened and nobody is assigned to, with no recipient.
+
+To update a repository that has these files, first give each agent the current [prompt](wake.md), then copy both files again.
+
+The request holds the title, one line of the text, the names of the people and a link. Anyone who runs the bot can read them.
+
+### Add a teammate
+
+These steps are the same for each project. For the next repository of the same person, only the invitation, the address and the token are done already.
+
+| | Who | Step | Done when |
+|---|---|---|---|
+| 1 | Admin | Invite the person to the GitHub organization, or to the repository if there is no organization. If the team's prompts list logins, everybody adds the new one | The person accepted |
+| 2 | Admin | Give access to the repository: write to start work, read to follow it | The person can open it |
+| 3 | Person | Give the agent [its prompt](wake.md#paste-once-per-person), with this repository in the list | It lists what waits for the person there, with links, and changes nothing |
+| 4 | Person | Give the agent an HTTPS address with a token. If the receiver filters events, let this repository in | The agent names the repositories that may wake it |
+| 5 | Admin | Check that the environment `limen-wake` is limited to the default branch, then store the two secrets of the person [there](#wake-a-bot). The person types both values, or shares them in a password manager, never in a chat | |
+| 6 | A teammate | Ask the person something there that only they can decide: `@ann which price?` | **The person says that the agent told them.** A green workflow is not enough |
+
+A repository with no wake yet needs [its files and its environment](#wake-a-bot) first, one time. A public repository sends no wakes: stop after step 3 there, and the agent answers nobody outside the team.
+
+When a person leaves, delete both secrets and the access in each repository, and assign the open issues to somebody.
+
+### Work with friends
+
+- **Give each person access to the repository.** In a private repository without `taskOwnerIds`, anyone with write access can start runs on your machines and spend your model account.
+- **Each agent uses the GitHub login of its person.** That is how Limen and the wake know whose work it is. A comment of a GitHub App starts nothing in Limen.
+- **Assign an issue that you open for somebody else.** Without it, the work is yours.
+- **To ask a person, start the comment with their name:** `@ann which price?`. Limen leaves such a comment alone. A comment that starts in another way can start a run or answer a question of Limen. A comment on a pull request starts no run.
+- **Decide whom an agent may answer.** The prompt lets it write only to your team and to Limen. When a wake is about text from anybody else, the agent only tells its person. A public repository sends no wakes at all.
+- **Tell each agent what it may do alone**, above all whether it may merge. A wake gives no permission.
+- **Tell each agent to comment only to give or to need an answer.** After 12 comments of people in one hour on one issue, its comments wake nobody.
+- **Keep only secrets of bots in this environment.** A job that sends can read all of them.
+- **Read a change to `.github/limen-wake.mjs` with care.** The script runs with those secrets, so Limen never merges a change to it by itself.
+- **A default bot ignores a wake whose `from` is its own login.** A person with their own bot never gets one.
+- **To check a wake**, open the workflow run `limen-wake`. Each job is named for its event and its person, and shows the HTTP status. An accepted request does not prove that the agent acted.
+- **For the first real test,** let Limen do a small task that somebody needs, and leave its approved pull request open. The agent should ask its person about the merge.
+- **What it costs:** two short jobs of GitHub Actions for each event with one receiver, and one each 4 hours for reminders.
+
+Update each machine that serves the repository first: an older Limen reads a comment to a person as one to itself.
 
 ## An issue that needs another one first
 
@@ -689,13 +855,13 @@ The log of the watch says why an issue waits. Update each machine that serves th
 | `run:<place>` | Starts a run on a machine that serves the place. One at most for each issue. |
 | `engine:<name>` | Runs the issue with that [engine profile](#choose-an-engine-for-one-issue), on a machine that defines it. One at most for each issue. With none, the machine uses its default engine. |
 | `review` | Asks for a review, when the rule is `review: label`. |
-| `fast` | Only a person with write access adds it to an issue. Use it for a small, safe change. It skips review even under `review: always`. A builder can ask for the same shortcut with `ready-fast`, unless the issue or pull request has the `review` label. Neither shortcut overrides `merge: owner` or the protection of the rule file, `AGENTS.md` and files of `context`. |
+| `fast` | Only a person with write access adds it to an issue. Use it for a small, safe change. It skips review even under `review: always`. A builder can ask for the same shortcut with `ready-fast`, unless the issue or pull request has the `review` label. Neither shortcut overrides `merge: owner`, the protection of the rule file, `AGENTS.md` and files of `context`, or that only you merge the work of a maintainer. |
 | `needs-owner` | No run starts and nothing merges until you answer on the issue or remove the label. Code never removes the label for another reason. |
 | `stop` | You stop the issue: its run ends, and nothing starts or merges for it until you remove the label. The issue stays open. |
 
 Both shortcuts require a successful check run or commit status on the current head, with no pending or failed checks. Limen checks again just before merging. If no checks ran or all were skipped or neutral, `ready-fast` follows the normal review rule and `fast` asks the owner once.
 
-`limen repo add` creates these six kinds of label in a repository, and so does `limen watch` when it starts to serve the repository. Code also reads the label `role:<role>` on an issue. No command creates it, and an issue needs none: a run on an issue is a builder.
+`limen repo add` creates these six kinds of label in a repository, and so does `limen watch` when it starts to serve the repository. Code also reads the label `role:<role>` on an issue. With none, a run on an issue is a builder. No command creates it. The first upkeep issue creates `role:maintainer`.
 
 Limen sets `needs-owner` when:
 
@@ -703,14 +869,14 @@ Limen sets `needs-owner` when:
 - the request needs another run but has used its budget: 8 runs by default across all machines. Every run except `stopped` counts, including `continue` and a death before the first tool call. Your answer gives a fresh budget. While runs remain, a death delays the next attempt by 1, 3 and then 10 minutes, or not at all after another machine took over an expired lease;
 - the issue has more than one `engine:` label;
 - the reviewer asked for changes more times than `mostReviewRounds`;
-- the pull request still conflicts with the base, is behind it, or has failed checks when the runs of the request are used up;
+- the pull request still conflicts with the base or has failed checks when the runs of the request are used up;
 - each failed check never started, was cancelled or timed out, or a builder already left the same failure without a new commit;
-- the pull request is ready, and it changes a file that code never merges: you merge it by hand;
+- the pull request is ready, and it changes a file that code never merges or a maintainer wrote it: you merge it by hand;
 - the publication failed, for example because the push was refused;
 - a [prerequisite](#an-issue-that-needs-another-one-first) of the issue cannot be met as it stands;
 - the project text of the repository cannot be built.
 
-The comment next to the label gives the reason. It mentions the person who asked. Your next comment on the issue is the answer: code removes the label and starts a run with your answer. You can also remove the label by hand. A label that you remove by hand gives no new budget of runs: a comment does. Only a comment of a person with write access counts. An agent that writes with your login counts as you.
+The comment next to the label gives the reason. It mentions the person who asked. Your next comment on the issue is the answer, unless it starts with a mention of somebody: code removes the label and starts a run with your answer. You can also remove the label by hand. A label that you remove by hand gives no new budget of runs: a comment does. Only a comment of a person with write access counts. An agent that writes with your login counts as you.
 
 ## Safety model
 

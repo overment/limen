@@ -8,7 +8,7 @@ import {
 } from "./loop-pull-world.ts";
 import { type Decision, describe, viewOf, type World } from "./loop-world.ts";
 
-const STATES_THAT_ASK_THE_OWNER = ["conflict", "checks-failed", "behind"];
+const STATES_THAT_ASK_THE_OWNER = ["conflict", "checks-failed"];
 const REASON_ABOUT_A_PULL_REQUEST = /, and the pull request #\d+ still has /;
 const OUTCOMES_OF_NO_HANDOFF = ["died", "stopped"];
 const INPUTS_THAT_ASK_FOR_A_RUN = ["request", "comment", "review", "answer"];
@@ -140,7 +140,7 @@ function whyTheFixRunIsWrong(issue: IssueView | undefined, action: Action): stri
 	const blockerOfTheView: Record<typeof fix.blocker, boolean> = {
 		conflict: pull.mergeState === "conflict",
 		"checks-failed": pull.mergeState === "checks-failed" || checks === "failed",
-		behind: pull.mergeState === "behind" && checks !== "failed" && checks !== "pending",
+		behind: false,
 		"run-died": died !== undefined && settled && checks !== "pending",
 	};
 	const atTheGate = died !== undefined || whyTheIssueIsNotAtTheGate(issue) === undefined;

@@ -55,7 +55,7 @@ test(
 			`<project_file path="spec/vision.md">\n${vision}</project_file>\n`,
 			`<project_file path=".agents/style guide.md">\n${style}\n</project_file>\n`,
 		].join("");
-		assert.deepEqual(built, { text: expected });
+		assert.deepEqual(built, { text: expected, guides: ["AGENTS.md", "spec/vision.md", ".agents/style guide.md"] });
 	},
 );
 
@@ -67,7 +67,7 @@ test(
 			`${promptOf("contract.md")}\n\n${promptOf("roles", `${role}.md`)}\n`;
 		for (const files of [{ "README.md": "# alpha\n" }, { [RULE]: ruleListing() }, { [RULE]: '{ "merge": "owner" }' }]) {
 			for (const role of ROLES) {
-				assert.deepEqual(builtFrom(files, role).built, { text: before(role) });
+				assert.deepEqual(builtFrom(files, role).built, { text: before(role), guides: ["AGENTS.md"] });
 				assert.equal(fixedPromptOf(role), before(role));
 			}
 		}

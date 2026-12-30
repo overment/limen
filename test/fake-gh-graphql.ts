@@ -1,4 +1,3 @@
-import { ISSUES_ON_ONE_PAGE, PULL_REQUESTS_ON_ONE_PAGE } from "../github/poll.ts";
 import type { Answer } from "../host/exec.ts";
 import {
 	type Api,
@@ -12,6 +11,7 @@ import {
 } from "./fake-gh.ts";
 import { blockedByOnGitHub, withTheErrorsOfHiddenLinks } from "./fake-gh-links.ts";
 import { headOf } from "./fake-gh-pulls.ts";
+import { rollupAnswer } from "./fake-gh-rollup.ts";
 
 const SUFFIX_THAT_GRAPHQL_LEAVES_OUT = /\[bot\]$/;
 const ISSUE_THAT_THE_QUERY_NAMES = /(issue\d+): issue\(number: (\d+)\)/g;
@@ -49,6 +49,10 @@ function pullNodeOf(github: FakeGitHub, pull: FakePullRequest, bare: string) {
 	};
 }
 
+const tipOf = (bare: string, reference: string) => ({
+	target: { oid: branchHead(bare, reference.replace("refs/heads/", "")) },
+});
+
 function pageOf<T>(all: readonly T[], after: string | undefined, size: number) {
 	const start = after === undefined ? 0 : Number(after);
 	const end = start + size;
@@ -64,6 +68,13 @@ export function graphqlApi({ path, call, github }: Api, bare: string): Answer | 
 	const named = `${field("owner")}/${field("name")}`;
 	if (named !== github.repository) {
 		return failed(`GraphQL: Could not resolve to a Repository with the name '${named}'.`);
+	}
+	const rollup = rollupAnswer(field("query") ?? "", (commit) => ({
+		runs: github.checks.get(commit) ?? [],
+		statuses: github.combinedStatuses.get(commit)?.statuses ?? [],
+	}));
+	if (rollup) {
+		return rollup;
 	}
 	const issues = [...github.issues.values()]
 		.filter((issue) => issue.state === "open")
@@ -91,12 +102,14 @@ export function graphqlApi({ path, call, github }: Api, bare: string): Answer | 
 		);
 		return ok({ data: { repository: { ...scope, ...repository } } });
 	}
+	const name = github.defaultBranch ?? "main";
 	const repository = {
 		...scope,
-		defaultBranchRef: { name: "main" },
-		...(field("issues") === "true" ? { issues: pageOf(issues, field("issuesAfter"), ISSUES_ON_ONE_PAGE) } : {}),
+		defaultBranchRef: { name, ...(github.pollNamesTheBases ? tipOf(bare, `refs/heads/${name}`) : {}) },
+		...(field("hasTarget") === "true" ? { targetRef: tipOf(bare, field("target") ?? "") } : {}),
+		...(field("issues") === "true" ? { issues: pageOf(issues, field("issuesAfter"), Number(field("issueSize"))) } : {}),
 		...(field("pullRequests") === "true"
-			? { pullRequests: pageOf(pullRequests, field("pullRequestsAfter"), PULL_REQUESTS_ON_ONE_PAGE) }
+			? { pullRequests: pageOf(pullRequests, field("pullRequestsAfter"), Number(field("pullSize"))) }
 			: {}),
 	};
 	return withTheErrorsOfHiddenLinks(github, { rateLimit: { cost: 1 }, repository });

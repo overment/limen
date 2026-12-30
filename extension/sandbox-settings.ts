@@ -23,10 +23,12 @@ export type SandboxSettings = {
 	readonly localSockets: readonly string[];
 	readonly commandVariables: CommandVariables;
 	readonly shared?: string;
+	readonly artifactCommit?: string;
 	readonly references?: readonly Reference[];
 	readonly knowledge?: readonly Reference[];
 	readonly builderRepository?: string;
 	readonly scoutRepository?: string;
+	readonly scoutIssue?: number;
 };
 
 const LISTS_OF_THE_SETTINGS = ["readOnly", "writable", "hidden", "machServices", "localSockets"] as const;
@@ -35,10 +37,12 @@ const FIELDS_OF_THE_SETTINGS = [
 	...LISTS_OF_THE_SETTINGS,
 	"commandVariables",
 	"shared",
+	"artifactCommit",
 	"references",
 	"knowledge",
 	"builderRepository",
 	"scoutRepository",
+	"scoutIssue",
 ] as const;
 
 export const VARIABLES_THAT_THE_COMMAND_ENVIRONMENT_SETS = [
@@ -180,6 +184,16 @@ function sharedFolderAt(fields: Readonly<Record<string, unknown>>): { readonly s
 	return { shared: fields.shared };
 }
 
+function artifactSettings(commit: unknown, name: SandboxName) {
+	if (commit === undefined) {
+		return {};
+	}
+	if (name === NO_SANDBOX || typeof commit !== "string" || !/^[a-f0-9]{40}$/.test(commit)) {
+		throw wrong("artifactCommit", "needs a sandbox and a full base commit");
+	}
+	return { artifactCommit: commit };
+}
+
 function settingsOf(content: unknown, platform: string): SandboxSettings {
 	const fields = fieldsOfTheSettings(content);
 	const name = nameOfTheSandboxAt(fields.name, platform);
@@ -196,8 +210,14 @@ function settingsOf(content: unknown, platform: string): SandboxSettings {
 	if (scout !== undefined && (name === NO_SANDBOX || !isTextThatIsNotEmpty(scout))) {
 		throw wrong("scoutRepository", "needs a sandbox and a repository name");
 	}
+	const issue = fields.scoutIssue;
+	if (issue !== undefined && (!scout || typeof issue !== "number" || !Number.isSafeInteger(issue) || issue < 1)) {
+		throw wrong("scoutIssue", "needs a scout repository and a positive issue number");
+	}
 	return {
 		name,
+		...artifactSettings(fields.artifactCommit, name),
+		...(issue ? { scoutIssue: issue } : {}),
 		...(builder ? { builderRepository: builder } : {}),
 		...(scout ? { scoutRepository: scout } : {}),
 		...("references" in fields ? { references: referenceList(fields.references) } : {}),

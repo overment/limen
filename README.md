@@ -20,6 +20,7 @@ I use [Home Lab](https://github.com/overment/homelab), Limen's companion project
 2. **On GitHub**, I write a self-contained issue describing the outcome, how to check it and what to leave alone. I add a label like `run:desk`. If two machines see it, only one can claim the issue.
 3. **On that machine**, [Pi](https://pi.dev/) works in a sandbox. The builder edits files, runs checks and commits locally. The host holds the GitHub credentials, pushes the branch and opens the PR.
 4. **When review is due**, a fresh session checks the exact PR commit. On a second pass it starts with the blockers and what changed. Even `review: always` allows [shortcuts](docs/reference.md#labels-and-stops). For my first task I choose [manual merge](docs/reference.md#rule-of-a-repository), add `review` and leave `fast` off.
+5. **Before an automatic merge**, one worker combines ready PRs with the current default branch. Two changes can pass on their own and break the build together. To catch that, set [the same `mergeCheck` command](docs/reference.md#rule-of-a-repository) on every worker for that project. Without it, Limen verifies the Git merge but doesn't run your tests on the combined code.
 
 My two laptops and two desktop Macs don't share a checkout. The issue, branch and PR are enough to follow the work from another device. I check open PRs and use [`limen doctor --inbox`](docs/reference.md#see-what-needs-a-decision) to find `needs-owner` questions. Reading the inbox changes nothing on GitHub. Posting a comment on a held issue can start another run.
 
@@ -98,6 +99,8 @@ The launcher holds the absolute Node path. If that path changes, [replace the la
 
 ## Update
 
+**Using automatic merges?** Check for Git 2.38 or newer on every worker. If you tried the preview `landing` setting, update all workers before removing it from `.github/limen.json`. [How automatic merges work](docs/reference.md#rule-of-a-repository).
+
 [Rescue any local work you need](docs/reference.md#what-can-actually-expire) before switching versions. The first scan can expire old runs. Read [version and update limits](docs/limitations.md#versions-and-updates) before using [the updater](docs/reference.md#update). Don't update the local exercise copy. Update each machine before enabling a new repository rule that older versions can't read.
 
 ## Explore
@@ -107,7 +110,9 @@ The launcher holds the absolute Node path. If that path changes, [replace the la
 | Tell whether a change helped | [Compare two builds](docs/working-with-limen.md#did-the-change-help) |
 | Plan in Linear and deliver through GitHub | [What reaches Limen](docs/how-it-works.md#what-if-my-team-plans-in-linear) · [One outcome, two repositories](docs/working-with-limen.md#one-outcome-two-repositories) |
 | Leave work running away from my laptop | [Linux VPS](docs/deployment/vps.md) · [Multiple machines](docs/deployment/fleet.md) |
-| Hear from a bot when work needs me, or give each friend their own | [Wake a bot](docs/reference.md#wake-a-bot) · [Work with friends](docs/reference.md#work-with-friends) |
+| Hear from a bot when work needs me, or give each friend their own | [Wake a bot](docs/reference.md#wake-a-bot) · [Prompt for your agent](docs/wake.md) · [Add a teammate](docs/reference.md#add-a-teammate) · [Work with friends](docs/reference.md#work-with-friends) |
+| Investigate in parallel or see where time went | [Local scouts](docs/reference.md#optional-local-scouts) · [Run diagnostics](docs/reference.md#see-where-the-time-of-the-runs-went) |
+| Turn lessons from past runs into proposed guide changes | [Set up a maintainer](docs/reference.md#keep-the-guides-true) |
 | Keep many runs from filling the disk | [Shared Git history](docs/reference.md#share-git-history-between-runs) · [What expires](docs/reference.md#what-can-actually-expire) |
 | Set up a machine or troubleshoot a run | [Daily commands](docs/reference.md#daily-commands) · [Labels and stops](docs/reference.md#labels-and-stops) · [Operator reference](docs/reference.md) |
 | Understand what I'm trusting | [Limitations](docs/limitations.md) · [Design principles](spec/vision.md) |

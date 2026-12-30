@@ -7,7 +7,14 @@ import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import type { Worker } from "node:worker_threads";
 import { isRecord } from "../apps/api.ts";
-import { ENGINE_OUTPUT_FILE, LOCAL_RUN_FILE, SANDBOX_SETTINGS_FILE, TASK_FILE } from "../extension/record.ts";
+import {
+	ENGINE_OUTPUT_FILE,
+	LOCAL_RUN_FILE,
+	LOCAL_SCOUT_USAGE_FILE,
+	SANDBOX_SETTINGS_FILE,
+	SCOUT_OFFER_FILE,
+	TASK_FILE,
+} from "../extension/record.ts";
 import { commandEnvironment } from "../extension/sandbox-plan.ts";
 import { readIssue } from "../github/read.ts";
 import { savedFacts, startFacts } from "../host/attempt-facts.ts";
@@ -174,6 +181,82 @@ test("only a complete host configuration enables export and none of it enters a 
 	assert.doesNotMatch(JSON.stringify(command), /LANGFUSE|private-/);
 	assert.deepEqual(posts, []);
 	assert.equal(started.mock.callCount(), 1);
+});
+
+test("the receiver distinguishes direct work from an unused offer without inventing calls", async (t) => {
+	const { exporter, posts } = await receiver(t);
+	const record = tempFolderOfATest("private-scout-");
+	for (const value of ["direct", "optional", "baseline", "guided", SECRET, "direct\noptional"]) {
+		writeFileSync(join(record, SCOUT_OFFER_FILE), value);
+		await delivered(exporter.send, record);
+		const fields = fieldsOf(spanOf(posts.at(-1)?.body));
+		assert.equal(fields[`${PREFIX}scoutOffer`], [SECRET, "direct\noptional"].includes(value) ? undefined : value);
+		assert.equal(fields[`${PREFIX}localScouts`], undefined);
+	}
+});
+
+test("a local receiver gets a guided scout, not a second generation for its request", async (t) => {
+	const { exporter, posts } = await receiver(t);
+	const record = tempFolderOfATest("private-scout-");
+	const start = 1710000000100;
+	const row = {
+		start,
+		end: start + 40,
+		model: "local/model",
+		reasoningEffort: "high",
+		trial: "brief",
+		variant: "guided",
+		status: "complete",
+		toolCalls: 0,
+		input: 5,
+		output: 3,
+		cacheRead: 2,
+		question: "Where?",
+		report: "Here",
+		metrics: {
+			batch: 2,
+			afterBatch: 1,
+			repeatOf: 1,
+			reason: "answer",
+			sourceBytes: 4,
+			reportBytes: 4,
+			searchLimit: "none",
+			tools: [],
+			requests: [
+				{
+					start,
+					end: start + 35,
+					finish: "stop",
+					queueMs: 1.5,
+					tokens: { input: 5, output: 3, cacheRead: 2 },
+					raw: SECRET,
+				},
+			],
+		},
+	};
+	const outside = { ...row, start: 1, end: 2, output: 100 };
+	writeFileSync(join(record, LOCAL_SCOUT_USAGE_FILE), `${JSON.stringify(outside)}\n${JSON.stringify(row)}\n`);
+	await delivered(exporter.send, record);
+	assert.equal(posts.length, 1);
+	const body = posts[0]?.body;
+	assert.ok(body);
+	assert.doesNotMatch(body, NO_SECRETS);
+	const { spans } = JSON.parse(body).resourceSpans[0].scopeSpans[0];
+	assert.equal(spans.length, 3);
+	const [lead, scout, turn] = spans;
+	assert.equal(fieldsOf(lead)[`${PREFIX}localScouts`], 1);
+	assert.equal(fieldsOf(lead)[`${PREFIX}localOutputTokens`], 3);
+	assert.equal(scout.parentSpanId, lead.spanId);
+	assert.equal(turn.parentSpanId, scout.spanId);
+	const meta = "langfuse.observation.metadata.";
+	const fields = fieldsOf(scout);
+	assert.equal(fields[`${meta}trial`], "brief");
+	assert.equal(fields[`${meta}leadModel`], "fake-model");
+	assert.equal(fields[`${meta}exactRepeat`], "true");
+	assert.equal(fields[`${meta}modelWaitMs`], "35");
+	assert.equal(fields[`${meta}serverQueueMs`], "1.5");
+	assert.equal(fieldsOf(turn)[`${meta}clientWaitMs`], "35");
+	assert.equal(fieldsOf(turn)["langfuse.observation.usage_details"], undefined);
 });
 
 function piOutput() {

@@ -47,7 +47,7 @@ test(
 		const question = command.world.github.comments.at(-1)?.body ?? "";
 		assert.deepEqual(question.split("\n\n").slice(-6), [
 			"- Reason: the newest request had 8 runs",
-			"@octo: your next comment here is the answer. It removes `needs-owner` and starts a new run.",
+			"@octo: the next comment here of a person who may start work is the answer, unless it starts with a mention of somebody. It removes `needs-owner` and starts a new run.",
 			"<!-- limen-owner-needed -->",
 			'<!-- limen-budget {"run":"alpha-7-builder-8"} -->',
 			'<!-- limen-limit {"kind":"total-runs","count":8,"limit":8} -->',

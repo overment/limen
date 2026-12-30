@@ -69,6 +69,45 @@ function message(
 	return previousHandoffBlock(host, read, 10, checkout, role, () => pull).join("\n");
 }
 
+function checkOrdinaryReports(steps: readonly [commit: string, text: string][]) {
+	const comments: CommentOnGitHub[] = [];
+	let reports: CommentOnGitHub[] = [];
+	for (const [index, [commit, text]] of steps.entries()) {
+		const latest = publish(index + 1, text, "ready", commit);
+		comments.push(latest.end);
+		const all = [...latest.reports, ...reports];
+		for (const role of ["builder", "reviewer"] as const) {
+			const gap = message(comments, reports, commit, role);
+			assert.ok(gap.endsWith("No unique published builder handoff could be verified."));
+			const view = message(comments, all, commit, role);
+			assert.equal(view, message([latest.end], latest.reports, commit, role));
+			assert.ok(view.includes(`Builder end commit: ${commit} (exact checkout match).`));
+			assert.ok(view.includes(`Source: PR #52, comment-${101 + index}.`));
+			assert.ok(view.includes(`\n> ${text}\n> \n> Commit: `));
+		}
+		reports = all;
+	}
+}
+
+test("after two repairs both roles get only what the latest ordinary report carries forward", () => {
+	const link = `https://github.com/octo/alpha/blob/${head}/draft.ts#L8`;
+	const reason = `[Skip locked drafts](${link}) only when picking a warning. Filtering earlier lost the unlock check.`;
+	const start: [string, string] = [head, `${reason} Selection passed; unlock untested.`];
+	const history = `${reason} Selection passed then; unlock untested.`;
+	const guide = "c".repeat(40);
+	const glossary = "d".repeat(40);
+	const first = "Merged guide; links passed.";
+	const second = "Merged glossary; spelling passed.";
+	checkOrdinaryReports([start, [guide, first], [glossary, second]]);
+	checkOrdinaryReports([
+		start,
+		[guide, `${history} ${first} Drafts await review.`],
+		[glossary, `${history} ${second} Drafts await review.`],
+		["e".repeat(40), "Retained drafts went stale, so unlock now rescans disk. Unlock passed; offline untested."],
+	]);
+	checkOrdinaryReports([[head, "Fixed the spelling of Draft. Spelling passed."]]);
+});
+
 test("one public checkpoint, not a second copy in the handoff, reaches each role from the issue end", () => {
 	const { end, reports } = publish(1, summary, "ready");
 	assert.ok(end.body.includes(footer()));

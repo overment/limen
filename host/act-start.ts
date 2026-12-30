@@ -1,14 +1,19 @@
 import { isDeepStrictEqual } from "node:util";
+import type { GuideBoundary } from "../extension/guide-boundary.ts";
 import { missingPin } from "../extension/knowledge.ts";
-import { TASK_FILE } from "../extension/record.ts";
+import { BOUNDARY_FILE, type RunRecord, TASK_FILE } from "../extension/record.ts";
+import type { Reference } from "../extension/references.ts";
+import { ROLE_THAT_CHANGES_THE_GUIDES, type Role } from "../extension/roles.ts";
 import { createLock, deleteLock, type Lock, shaOfLock } from "../github/claim.ts";
 import { ensureLabels } from "../github/gh.ts";
 import { branchName, isKnowledgeMaintenance, NEEDS_OWNER_LABEL, runId } from "../github/names.ts";
+import { RULE_FILE } from "../github/repository-rule.ts";
 import { runsAtTheLimit } from "../loop/budget.ts";
 import type { FixOfAPullRequest, IssueView, ReviewOfAPullRequest, RunMark } from "../loop/world.ts";
 import { commentOnADeadRun, endRun } from "./act-end.ts";
 import { askOwner } from "./act-owner.ts";
 import { startFacts } from "./attempt-facts.ts";
+import { artifactBaseOf, withBaseArtifacts } from "./base-artifacts.ts";
 import { seedFor } from "./dependency-seed.ts";
 import { type EngineChoice, packagesOfTheEngine, startEngine } from "./engine.ts";
 import { messageOf } from "./error-facts.ts";
@@ -22,6 +27,7 @@ import {
 	reviewBlock,
 } from "./first-message.ts";
 import { readIssueForTick } from "./issue-read.ts";
+import { landingFailure } from "./landing-diagnosis.ts";
 import { nearbyWorkBlock } from "./nearby-work.ts";
 import { writeTheIssueTextOfTheRun } from "./notes.ts";
 import { refuseANewEngineWithItsOwnTools } from "./own-tools.ts";
@@ -36,6 +42,7 @@ import {
 	writeLocalRun,
 } from "./run-folder.ts";
 import { commandVariablesLine, type SandboxChoice, sandboxLine, writeSandboxSettings } from "./sandbox-choice.ts";
+import { stateOfTheBase } from "./state-of-the-base.ts";
 import { confirmTarget } from "./target-guard.ts";
 import {
 	type ActionOf,
@@ -77,8 +84,9 @@ function blockAfterTheTask(
 		return { details: { blockAfterTheTask: block }, repair: {} };
 	}
 	const previous = builderHandoffBlock(host, read, claimed.mark.attempt, workspace.head);
+	const failure = claimed.fix && landingFailure(host, read, workspace.head);
 	const failed = claimed.fix && failedChecksAtTheStart(host, workspace.head);
-	const blockers = claimed.fix && failed ? blockersBlock(host, claimed.fix, workspace, failed) : [];
+	const blockers = claimed.fix && failed ? blockersBlock(host, claimed.fix, workspace, failed, failure?.words) : [];
 	const blocks = [blockers, previous].filter((block) => block.length > 0);
 	const combined = blocks.flatMap((block, index) => (index === 0 ? block : ["", ...block]));
 	return {
@@ -96,11 +104,13 @@ function blocksOfTheEnvironment(
 	{ host, read, nearby }: TickState,
 	{ mark, fix, now }: Claimed,
 	workspace: WorkspaceWithRefs,
+	code: string,
 ) {
 	const attemptHistory = attemptHistoryBlock(read.view, mark, host, fix);
 	const prerequisites = prerequisitesBlock(read.view);
 	const nearbyWork = host.taskOwnerId ? [] : nearbyWorkBlock(nearby, host, workspace, read.issue.number, now);
-	return { attemptHistory, prerequisites, ...(nearbyWork.length > 0 ? { nearbyWork } : {}) };
+	const base = stateOfTheBase(host, workspace, code);
+	return { stateOfTheBase: base, attemptHistory, prerequisites, ...(nearbyWork.length > 0 ? { nearbyWork } : {}) };
 }
 
 function confirmedBase({ host, read }: TickState, claimed: Claimed, workspace: Workspace) {
@@ -112,6 +122,42 @@ function confirmedBase({ host, read }: TickState, claimed: Claimed, workspace: W
 		defaultBranch: workspace.defaultBranch,
 		targetBranch: host.targetBranch,
 		commit: workspace.base,
+	};
+}
+
+const NO_GRANT_FOR_A_REQUIRED_SOURCE =
+	"A required knowledge source is not approved on this machine. Check the project pins and machine grants.";
+
+function sandboxWithTheKnowledge(host: Host, knowledge?: readonly Reference[]): SandboxChoice | undefined {
+	const current = host.sandboxAtStart?.() ?? host.sandbox;
+	if (!knowledge) {
+		return current;
+	}
+	const notGranted = current.name === "none" || missingPin(knowledge, current.knowledgeGrants);
+	return notGranted ? undefined : { ...current, knowledge };
+}
+
+type GuidesOfTheProject = { readonly guides: readonly string[]; readonly maintainer?: string };
+
+function guidesThatLimitTheRun(host: Host, role: Role, { guides, maintainer }: GuidesOfTheProject): readonly string[] {
+	const theSettingHasEffect = maintainer !== undefined && !host.taskOwnerId && !host.targetBranch;
+	const isLimited = role === ROLE_THAT_CHANGES_THE_GUIDES || (role === "builder" && theSettingHasEffect);
+	return isLimited ? guides : [];
+}
+
+function writeTheBoundaryOfTheRun(record: RunRecord, workspace: Workspace, guidesOfEveryRun: readonly string[]) {
+	if (guidesOfEveryRun.length === 0) {
+		return;
+	}
+	const { branch, base, head: start } = workspace;
+	const boundary: GuideBoundary = { branch, base, start, ruleFile: RULE_FILE, guidesOfEveryRun };
+	record.replaceWhole(BOUNDARY_FILE, `${JSON.stringify(boundary)}\n`);
+}
+
+function engineExit(host: Host, run: string) {
+	return (exit: number | null) => {
+		host.outage.engineExited({ repository: host.repository, run }, exit);
+		host.wake();
 	};
 }
 
@@ -128,25 +174,25 @@ function startLocally(tick: TickState, claimed: Claimed): Started {
 	writeFixedPrompt(folder, fixedPrompt.text);
 	const review = claimed.review && { pullRequest: claimed.review.pullRequest, commit: workspace.head };
 	const { details, repair } = blockAfterTheTask(tick, claimed, workspace);
-	const current = host.sandboxAtStart?.() ?? host.sandbox;
-	const { knowledge } = fixedPrompt;
-	if (knowledge && (current.name === "none" || missingPin(knowledge, current.knowledgeGrants))) {
-		return {
-			fault: "A required knowledge source is not approved on this machine. Check the project pins and machine grants.",
-		};
+	const sandbox = sandboxWithTheKnowledge(host, fixedPrompt.knowledge);
+	if (!sandbox) {
+		return { fault: NO_GRANT_FOR_A_REQUIRED_SOURCE };
 	}
-	const sandbox = knowledge ? { ...current, knowledge } : current;
+	const artifacts = artifactBaseOf(tick.nearby?.poll, workspace);
+	const granted = withBaseArtifacts(host, sandbox, artifacts, folder.work);
+	const guidesThatLimit = guidesThatLimitTheRun(host, mark.role, fixedPrompt);
 	const message = firstMessage({
 		run: mark.run,
 		role: mark.role,
 		machine: host.machine,
-		sandboxLine: sandboxLine(sandbox, folder.code),
+		sandboxLine: sandboxLine(granted, folder.code),
 		...variablesLineOf(sandbox),
 		folders: [folder.code],
 		...workspace,
 		startedAt: now,
 		timeLimits: host.limits,
-		...blocksOfTheEnvironment(tick, claimed, workspace),
+		...blocksOfTheEnvironment(tick, claimed, workspace, folder.code),
+		guidesThatLimitTheRun: guidesThatLimit,
 		issue: read.issue,
 		comments: inputComments(read, review === undefined),
 		...details,
@@ -155,12 +201,11 @@ function startLocally(tick: TickState, claimed: Claimed): Started {
 	if (review === undefined) {
 		writeTheIssueTextOfTheRun(record, read.issue);
 	}
+	writeTheBoundaryOfTheRun(record, workspace, guidesThatLimit);
 	const name = `${host.repository}#${read.issue.number} ${mark.role}`;
-	writeSandboxSettings(record, sandbox, mark.role === "builder" ? host.repository : undefined, host.repository);
-	const onExit = (exit: number | null) => {
-		host.outage.engineExited({ repository: host.repository, run: mark.run }, exit);
-		host.wake();
-	};
+	const builder = mark.role === "builder" ? host.repository : undefined;
+	writeSandboxSettings(record, granted, builder, host.repository, read.issue.number);
+	const onExit = engineExit(host, mark.run);
 	const telemetry = host.trace ? { startFacts: startFacts(tick, mark, claimed, fixedPrompt.text, workspace.head) } : {};
 	const seed = host.dependencyHome ? seedFor(host.dependencyHome, host.repository, sandbox) : undefined;
 	const scope = indexScopeAtStart(tick, workspace.defaultBranch);

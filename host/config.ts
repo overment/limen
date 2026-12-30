@@ -16,6 +16,7 @@ import {
 } from "../extension/sandbox-settings.ts";
 import { sameName } from "../github/names.ts";
 import type { Limits } from "../loop/world.ts";
+import { type ArtifactRecipes, artifactRecipes, type MergeChecks, mergeChecks } from "./artifact-config.ts";
 import {
 	ABSOLUTE_PATH_WITH_ANY_SIGN,
 	type Fields,
@@ -68,6 +69,8 @@ export type MachineConfig = SandboxConfig & {
 	readonly pushOnEvents?: readonly string[];
 	readonly taskOwnerIds?: Readonly<Record<string, number>>;
 	readonly targetBranches?: Readonly<Record<string, string>>;
+	readonly baseArtifacts?: ArtifactRecipes;
+	readonly mergeCheck?: MergeChecks;
 	readonly references?: Grants;
 	readonly knowledge?: Grants;
 	readonly traceProjects?: TraceProjects;
@@ -109,6 +112,7 @@ const TOP_FIELDS = [
 	"pushOnEvents",
 	"taskOwnerIds",
 	"targetBranches",
+	"baseArtifacts",
 	"machine",
 	"places",
 	"limits",
@@ -117,6 +121,7 @@ const TOP_FIELDS = [
 	"references",
 	"knowledge",
 	"traceProjects",
+	"mergeCheck",
 	...SANDBOX_FIELDS,
 ] as const;
 export const REPOSITORY_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -312,6 +317,7 @@ function configFrom(file: string, content: unknown, machine: MachineOfTheSandbox
 	const limits = objectAt(top.limits ?? {}, "limits", LIMIT_FIELDS);
 	const repositories = listAt(top.repositories, "repositories", REPOSITORY_NAME);
 	const sandbox = sandboxFieldsOf(top, machine);
+	const chosen = sandbox.sandbox ?? sandboxOfThePlatform(machine.platform);
 	if ("references" in top || "knowledge" in top) {
 		checkReferenceBoundary(sandboxChoiceOf(sandbox, machine), file);
 	}
@@ -328,6 +334,8 @@ function configFrom(file: string, content: unknown, machine: MachineOfTheSandbox
 		...("pushOnEvents" in top ? { pushOnEvents: onEvents() } : {}),
 		...("taskOwnerIds" in top ? { taskOwnerIds: taskOwners(top.taskOwnerIds, repositories) } : {}),
 		...("targetBranches" in top ? { targetBranches: targetBranchesOf(top.targetBranches, repositories) } : {}),
+		...("mergeCheck" in top ? { mergeCheck: mergeChecks(top.mergeCheck, repositories, chosen) } : {}),
+		...("baseArtifacts" in top ? { baseArtifacts: artifactRecipes(top.baseArtifacts, repositories, chosen) } : {}),
 		...("machine" in top ? { machine: textAt(top.machine, "machine", NAME_IN_A_LABEL) } : {}),
 		...("places" in top ? { places: listAt(top.places, "places", NAME_IN_A_LABEL) } : {}),
 		limits: partOf(limits, LIMIT_FIELDS, (value, name) => wholeNumberAbove0(value, `limits.${name}`)),
@@ -344,7 +352,16 @@ export const configPathOf = (flag: string | undefined, places: LimenPlaces): Con
 	path: flag || places.configFile,
 });
 
-const FIELDS_THAT_MAP_NAMES = ["knowledge", "traceProjects", "references", "taskOwnerIds", "targetBranches", "engines"];
+const FIELDS_THAT_MAP_NAMES = [
+	"knowledge",
+	"traceProjects",
+	"references",
+	"taskOwnerIds",
+	"targetBranches",
+	"engines",
+	"baseArtifacts",
+	"mergeCheck",
+];
 
 export function parseMachineConfig(text: string): unknown {
 	const content: unknown = JSON.parse(text);

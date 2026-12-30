@@ -20,26 +20,25 @@ A machine of the owner reads GitHub every 15 seconds by default, less often when
 
 ## Talk to a run
 
-- No `role:` label is needed. A comment by a person with write access on the issue starts a run with that comment in its first message. A pull request comment does not.
+- No `role:` label is needed for a builder. The label `role:maintainer` gives the issue to a maintainer, which changes guides and no code. A comment by a person with write access on the issue starts a run with that comment in its first message. A pull request comment does not.
 - A builder run that works on the issue gets such a comment as a note after its next tool call, and it decides what the note means. It gets a new title or a new body of the issue as a note too; an edit alone starts no run. A comment that the run got starts no second run when the run ends with its handoff. A comment that the run did not get starts the next run when that run ended, and so does a comment that a run got before it died or was stopped. A reviewer run gets no note: a comment starts the next run when the reviewer run ended.
 - A review that requests changes on the pull request of a run, by a person with write access who did not write it, starts a new run on the same branch. One that arrives while a run works starts the next run when that run ended.
 - The label `stop` on the issue, or closing the issue, stops the run that works on it.
-- The label `needs-owner` means that no new run starts until the owner acts. The comment before it says why. The next comment on the issue of a person with write access is the answer: code removes the label and starts a run with that answer.
-- Only a comment of a person with write access starts a run. A comment of a GitHub App never does. An agent that writes with the owner's GitHub login counts as the owner, so it writes an answer only with the owner's words.
+- The label `needs-owner` means that no new run starts until the owner acts. The comment before it says why. The next comment on the issue of a person with write access is the answer, unless it starts with a mention of a person: code removes the label and starts a run with that answer. An issue belongs to each person assigned to it, else to the person who opened it, and so does its pull request. Their agents move it on: they answer, review and, only if their person lets them, merge. Assign an issue that you open for somebody else.
+- Only a comment of a person with write access starts a run. A comment of a GitHub App never does. An agent that writes with a person's GitHub login counts as that person, so it answers a question that belongs to the person only with the person's words. A comment that starts with a mention of a person is for that person and their agent, who share one login: it starts no run and answers no question. To answer a run, start with your answer. Comment only to give or to need an answer, because a comment can wake other agents.
 
 ## Merge with no review
 
 - The label `fast` on an issue lets code merge the pull request of its run after the checks of its head passed, with no review, also under `review: always`. Only a person with write access adds it, to one issue with a small and safe change. The label counts for nothing on a pull request, or when a GitHub App added it.
 - A builder run gives the same merge with no label when it ends with the outcome `ready-fast`: it judges that its change is small, safe and fully shown by its tests. The label `review` on the issue or on the pull request gives the review back.
-- Neither merges when the rule file says `merge: owner`. Neither merges a pull request that changes the rule file, the `AGENTS.md` at the root or a file that the field `context` lists. Both need at least one check on the head: with none, the label asks the owner, and the outcome gets the review of the rule. A review that asks for changes ends both.
+- Neither merges when the rule file says `merge: owner`. Neither merges a pull request that changes the rule file, `.github/limen-wake.mjs`, the `AGENTS.md` at the root or a file that the field `context` lists. Neither merges the pull request of a maintainer. Both need at least one check on the head: with none, the label asks the owner, and the outcome gets the review of the rule. A review that asks for changes ends both.
 
 ## Do not
 
 - Add the label `fast` without the owner's word: the review that it skips can find a real defect.
-- Push to a branch `run/<n>`: it belongs to the runs of issue `<n>`.
-- Change `.github/limen.json`, the `AGENTS.md` at the root, a file that the field `context` lists, or this file, in a pull request of a run. Code never merges a pull request that changes the rule file, the `AGENTS.md` at the root or a listed file: it waits for a person, and code asks the owner one time to merge it by hand.
+- Change `.github/limen.json`, the `AGENTS.md` at the root, a file that the field `context` lists, or this file, in a pull request of a run, unless that is its task. Code never merges a pull request that changes the rule file, the `AGENTS.md` at the root or a listed file: it waits for a person, and code asks the owner one time to merge it by hand.
 - Edit a comment that Limen wrote: its hidden lines hold the state of the run.
-- Create, move or delete a Git reference under `refs/limen/`. The reference `refs/limen/lock/<n>` holds the run that works on issue `<n>`.
+- Push to a branch `run/<n>`, which belongs to the runs of issue `<n>`, or create, move or delete a Git reference under `refs/limen/`. The reference `refs/limen/lock/<n>` holds the run that works on issue `<n>`.
 - Close an issue while a run works on it, unless the owner wants that run stopped.
 
 ## See the state
@@ -48,12 +47,12 @@ A machine of the owner reads GitHub every 15 seconds by default, less often when
 - The comment that ends a run on the issue: the handoff of the run or the reason of its end, and in its last line the run, its machine, its sandbox, its role, and the provider and model of its engine. A hidden line of that comment holds the ended mark of the run. A run that works has no comment.
 
 ## The rule file
-
 `.github/limen.json` on the default branch is the rule that code reads. This file only explains it. With no rule file, each field has its default.
 
 - `review`: `label` (the default: a review only with the label `review`), `always` or `never`.
-- `merge`: `owner` (code never merges), `approved` (the default: code merges after an approval of the newest commit) or `ready` (as `approved`, and code also merges a pull request that needs no review when its run ends ready).
-- `method`: `squash` (the default), `merge` or `rebase`: how code merges.
+- `merge`: `owner` (code never merges), `approved` (the default: code merges after approval) or `ready` (as `approved`, and code also merges a pull request that needs no review when its run ends ready). Limen updates a branch that is only behind without a builder run. An approval survives only clean merges of the default branch that Git proves left the patch unchanged. Checks apply to the new head.
+- `method`: `squash` (the default), `merge` or `rebase`: how code merges. A multi-commit rebase waits for a person. For every automatic merge, one watch combines ready pull requests across places on the default branch and compares each tree with the GitHub preview. It also runs `mergeCheck` if configured on that machine. A conflict or failed check can spend one model call per set of heads. Limen can combine additions to a `.md` file on the run branch for fresh checks, or leave one pull request for repair with a diagnosis on its issue and check the rest together.
 - `context`: a list of paths of files of this repository, from its root (the default: no file). Each run gets the `AGENTS.md` at the root and each listed file, as code reads them from the default branch when the run starts. List the few files that set the standard of this repository and seldom change.
+- `maintainer`: the name of a place, as in the label `run:<place>` (the default: none). A machine that serves it then reads what finished runs learned and opens an issue when a guide may need a change. A maintainer picks it up by itself. While any `knowledge-maintenance` issue is open in this repository, the machine opens no more. Then give a change to the `AGENTS.md` at the root or a listed file its own issue with the label `role:maintainer`: a builder may only correct a place there that its own change makes wrong. With no such field a builder may change them. Update each machine that serves this repository before you add the field: an older Limen reads the whole file as wrong.
 
-Version 19 of this file. `{{limen.command}} repo add <owner/name>` offers a newer version when Limen changes.
+Version 25 of this file. `{{limen.command}} repo add <owner/name>` offers a newer version when Limen changes.

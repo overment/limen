@@ -1,6 +1,6 @@
 import { whatTheOutcomeDoes } from "../extension/roles.ts";
 import type { ReviewPreview } from "./cloudflare-preview.ts";
-import type { BuilderHandoff, Handoff, ReviewerHandoff } from "./handoff.ts";
+import type { Handoff, ReviewerHandoff, TaskHandoff } from "./handoff.ts";
 import { inertAfterALabel, inertText } from "./inert-text.ts";
 import { type Origin, originLine, originOfDocument } from "./origin.ts";
 import { FACT_OF_THE_ENGINE_ERROR, render, type TemplateFiles, type Values } from "./templates.ts";
@@ -126,7 +126,6 @@ export type Issue = { readonly number: number; readonly title: string };
 export const NOTHING_REPORTED = "Nothing reported.";
 export const LONGEST_PUBLISHED_TEXT = 12_000;
 export const CUT_NOTE = "(Cut here. The whole text is in the record of the run.)";
-const COMMENT_WHEN_THE_PULL_REQUEST_NUMBER_IS_UNKNOWN = "comment.builder.ready.unlinked";
 const RULE_ABOVE_THE_ORIGIN = "---";
 
 function publishedSummary(handoff: Handoff): string {
@@ -176,7 +175,7 @@ const commitFacts = (at: CommitTarget) => ({ "run.commit": commitNamed(at.reposi
 export function pullRequestCommentFor(
 	files: TemplateFiles,
 	issue: Issue,
-	handoff: BuilderHandoff,
+	handoff: TaskHandoff,
 	origin: Origin,
 	at: CommitTarget,
 ): string {
@@ -186,7 +185,7 @@ export function pullRequestCommentFor(
 
 export function commentFor(
 	files: TemplateFiles,
-	handoff: BuilderHandoff,
+	handoff: TaskHandoff,
 	issue: Issue,
 	origin: Origin,
 	pullRequest?: PullRequestOfTheComment,
@@ -199,8 +198,7 @@ export function commentFor(
 		REPOSITORY.test(pullRequest.repository) &&
 		Number.isSafeInteger(pullRequest.number) &&
 		pullRequest.number > 0;
-	const document =
-		opensAPullRequest && !linked ? COMMENT_WHEN_THE_PULL_REQUEST_NUMBER_IS_UNKNOWN : `comment.${role}.${outcome}`;
+	const document = opensAPullRequest && !linked ? `comment.${role}.ready.unlinked` : `comment.${role}.${outcome}`;
 	const facts = { ...issueFacts(issue), "run.outcome": outcome, ...(linked ? pullRequestLinkFacts(pullRequest) : {}) };
 	const body = opensAPullRequest
 		? renderDocument(files, document, { facts })
@@ -212,14 +210,17 @@ type Wait = { readonly repository: string; readonly base: string; readonly issue
 
 export function waitingCommentFor(
 	files: TemplateFiles,
-	handoff: BuilderHandoff,
+	handoff: TaskHandoff,
 	origin: Origin,
 	{ repository, base, issues }: Wait,
 	partsThatCodeAdds: readonly string[],
 ): string {
 	const links = issues.map((issue) => issueLinked(repository, `#${issue}`)).join(", ");
 	const facts = { "run.prerequisites": links, "run.base": base };
-	return withOrigin([handoffBody(files, "comment.builder.waits", facts, handoff), ...partsThatCodeAdds], origin);
+	return withOrigin(
+		[handoffBody(files, `comment.${handoff.role}.waits`, facts, handoff), ...partsThatCodeAdds],
+		origin,
+	);
 }
 
 export function reviewFor(files: TemplateFiles, handoff: ReviewerHandoff, origin: Origin, at: CommitTarget) {

@@ -32,6 +32,7 @@ test("one poll of a repository with 100 open issues and 40 open pull requests is
 		number: 1,
 		labels: ["run:mac"],
 		change: JSON.stringify([AT, 2, ["run:mac"]]),
+		comments: 2,
 		updatedAt: AT,
 		blockedBy: [],
 	});
@@ -188,4 +189,20 @@ test("a pull request of the poll keeps what the run of an issue needs: the login
 	assert.deepEqual([third?.toTheDefaultBranch, third?.labels], [false, ["review"]]);
 	assert.equal(fourth?.author, "octo");
 	assert.deepEqual([fifth?.author, fifth?.change], ["ghost", JSON.stringify([HEAD, AT, [], 3])]);
+});
+
+test("the poll names the newest commit of the default branch, or of the target branch when the machine has one, and names none that GitHub did not give", () => {
+	const branch = (oid: string) => ({ target: { oid } });
+	const fields = () => ({ defaultBranchRef: { name: "main", ...branch("a1") }, targetRef: branch("b2") });
+	const github = gitHubWith([], [], undefined, fields);
+	assert.deepEqual(pollRepository(github.gh, R).newestBase, { branch: "main", commit: "a1" });
+	assert.deepEqual(pollRepository(github.gh, R, undefined, "next").newestBase, { branch: "next", commit: "b2" });
+	const [ofTheDefault, ofTheTarget] = github.calls.map(({ argv }) =>
+		argv.filter((word) => /^(hasT|t)arget=/.test(word)),
+	);
+	assert.deepEqual(ofTheDefault, ["target=refs/heads/", "hasTarget=false"]);
+	assert.deepEqual(ofTheTarget, ["target=refs/heads/next", "hasTarget=true"]);
+	assert.equal(pollRepository(gitHubWith([], []).gh, R).newestBase, undefined);
+	const gone = gitHubWith([], [], undefined, () => ({ targetRef: null }));
+	assert.equal(pollRepository(gone.gh, R, undefined, "next").newestBase, undefined);
 });

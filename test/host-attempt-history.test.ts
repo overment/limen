@@ -112,6 +112,7 @@ test("overlapping pages count each change request once, not approvals, dismissal
 		issue: { number: 7, title: "Issue", body: "", labels: [], at: 1 },
 		marks: [],
 		comments: [],
+		commentsInTheList: 0,
 	};
 	assert.deepEqual(
 		inputComments(read).map(({ id }) => id),

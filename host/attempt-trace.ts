@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { outcomesOf, ROLES, type Role } from "../extension/roles.ts";
+import type { ScoutOffer } from "../extension/scout-trial.ts";
 import { withoutSecrets } from "../github/without-secrets.ts";
 import { OUTCOMES_THAT_THE_LOOP_WRITES } from "../loop/world.ts";
 import { scoutSpans, scoutTotals } from "./local-scout-trace.ts";
@@ -250,6 +251,7 @@ export function traceOf(
 	usage: PiUsage = {},
 	secrets: readonly string[] = [],
 	scouts: readonly LocalScoutUsage[] = [],
+	offer?: ScoutOffer,
 ): string | undefined {
 	const { issue, issueTitle, attempt, role, started, endedAt } = run;
 	if (
@@ -271,7 +273,8 @@ export function traceOf(
 	};
 	const responses = generations(parent, session, run, usage, secrets);
 	const tools = toolSpans(parent, session, run, usage, secrets);
-	const localScouts = scoutSpans(parent, session, run, scouts, secrets);
+	const inside = scouts.filter(({ start, end }) => started && endedAt && start >= started && end <= endedAt);
+	const localScouts = scoutSpans(parent, session, model, inside, secrets);
 	const dimensions = traceDimensions(run, usage, responses.length, tools.length, secrets);
 	const span = {
 		...parent,
@@ -288,7 +291,8 @@ export function traceOf(
 			...summaryOf(run, dimensions.identity, outcome, usage, secrets),
 			metadata("outcome", outcome),
 			...countsOf(usage),
-			...scoutTotals(scouts),
+			...(offer ? [metadata("scoutOffer", offer)] : []),
+			...scoutTotals(inside),
 		],
 	};
 	const resource = { attributes: [attribute("service.name", "limen")] };

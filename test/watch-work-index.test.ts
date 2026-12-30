@@ -16,7 +16,15 @@ import { fakeGitHubOfThisFile } from "./fake-github-of-this-file.ts";
 import { asTheApps, mergeWorld } from "./merge-world.ts";
 import { TEST_THAT_STARTS_PROCESSES } from "./session.ts";
 import { tempFolderOfATest } from "./temp-folder.ts";
-import { ALPHA, BETA, FAKE_MODEL, stopTheLiveEnginesIn, TIMES_LONGER_THAN_A_TEST, watchWorld } from "./watch-world.ts";
+import {
+	ALPHA,
+	BETA,
+	FAKE_MODEL,
+	LIMITS_WITH_A_RETRY_AT_ONCE,
+	stopTheLiveEnginesIn,
+	TIMES_LONGER_THAN_A_TEST,
+	watchWorld,
+} from "./watch-world.ts";
 
 const api = await fakeGitHubOfThisFile();
 const WAIT = "Fake engine: wait-for-the-test";
@@ -372,15 +380,15 @@ for (const [failure, malformed] of [
 			const sleep = async () => {
 				const sibling = reader(world, "alpha-8-builder-1");
 				tick++;
-				if (tick === 1) {
+				if (tick <= 2) {
 					assert.ok((await sibling.read()).includes(`PR #1, run/7 ${head}`));
 					if (!malformed) {
 						github.failWhen = (argv) => (argv.includes(`repos/${ALPHA}/issues/7`) ? "403 forbidden" : undefined);
 					}
-				} else if (tick === 2) {
+				} else if (tick === 3) {
 					assert.match(
 						world.lines.join("\n"),
-						malformed ? /#7: merge failed:/ : /#7: merge failed: the read of the issue #7 failed .*403 forbidden/,
+						malformed ? /landing deferred:/ : /landing deferred: the read of the issue #7 failed .*403 forbidden/,
 					);
 					assert.equal(pull.mergedHead, undefined);
 					await assert.rejects(sibling.read(), unavailable);
@@ -388,19 +396,22 @@ for (const [failure, malformed] of [
 					github.addIssue({ number: 9 });
 				} else {
 					assert.match(await sibling.read(), /#9 open,/);
-					assert.equal(pull.mergedHead, head);
-					world.controller.abort();
+					if (tick === 5) {
+						assert.equal(pull.mergedHead, head, world.lines.join("\n"));
+						world.controller.abort();
+					}
 				}
 			};
 			const gh: typeof world.parts.gh = (call) => {
 				const answer = world.parts.gh(call);
-				return tick === 1 && malformed && call.argv.includes(`repos/${ALPHA}/issues/7`)
+				return tick === 2 && malformed && call.argv.includes(`repos/${ALPHA}/issues/7`)
 					? { ...answer, stdout: JSON.stringify(malformed) }
 					: answer;
 			};
 			try {
-				assert.equal(await watchCommand([], { ...world.parts, gh, sleep }, world.controller.signal), 0);
-				assert.equal(tick, 3);
+				const parts = { ...world.parts, gh, sleep, limits: LIMITS_WITH_A_RETRY_AT_ONCE };
+				assert.equal(await watchCommand([], parts, world.controller.signal), 0);
+				assert.equal(tick, 5);
 			} finally {
 				stopTheLiveEnginesIn(world.runsRoot);
 			}

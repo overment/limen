@@ -11,7 +11,14 @@ import { OUTCOMES_THAT_THE_LOOP_WRITES, type RunMark } from "../loop/world.ts";
 import { REPOSITORY_NAME } from "./config.ts";
 import { secretsOfTheMachine } from "./engine.ts";
 import type { RunInTheFolder } from "./machine.ts";
-import { type LocalRunFacts, localRunFrom, MOST_LOCAL_BYTES, matchesRunFolder, runFolderOf } from "./run-folder.ts";
+import {
+	type LocalRunFacts,
+	localRunFrom,
+	MOST_LOCAL_BYTES,
+	matchesRunFolder,
+	roleOfALocalRun,
+	runFolderOf,
+} from "./run-folder.ts";
 import { type Host, repositoryName } from "./tick-state.ts";
 
 export const FRICTION_FILE = "friction.json";
@@ -25,7 +32,7 @@ export const feedbackRepository = (name: unknown): name is string =>
 
 export function frictionIdentity(name: string, facts: LocalRunFacts) {
 	const { repository, issue, attempt, sandbox, started } = facts;
-	const role = facts.review ? "reviewer" : "builder";
+	const role = roleOfALocalRun(facts);
 	if (
 		!matchesRunFolder(name, facts) ||
 		facts.run !== runId({ repository: repositoryName(repository), issue, role, attempt }) ||

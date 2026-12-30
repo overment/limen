@@ -95,8 +95,8 @@ function historicalRun(root: string, role: string, { repository = REPOSITORY, is
 	return { local, over, facts };
 }
 
-function reviewer(root: string) {
-	const run = "hidden-9-reviewer-2";
+function liveRunOf(root: string, role: "reviewer" | "maintainer") {
+	const run = `hidden-9-${role}-2`;
 	const { record } = createRunFolder(root, run);
 	writeLocalRun(record, {
 		...RUN,
@@ -111,16 +111,27 @@ function reviewer(root: string) {
 		branchOnRemote: true,
 		model: "secret",
 		sandbox: "none",
-		review: { pullRequest: 11, commit: "b" },
+		...(role === "reviewer" ? { review: { pullRequest: 11, commit: "b" } } : {}),
 	});
 }
+
+test("a live maintainer takes a place of the machine and has its own count, which is absent when there is none", async () => {
+	const { root, call, report } = fixture();
+	const before = await report();
+	assert.equal("liveMaintainers" in before, false);
+	liveRunOf(root, "maintainer");
+	const after = await report();
+	assert.deepEqual([after.liveBuilders, after.liveMaintainers], [0, 1]);
+	assert.equal(after.physicalHeadroom, before.physicalHeadroom - 1);
+	assert.match(await call(["--capacity"]), /Live by PID: builders 0, reviewers 0, maintainers 1\./);
+});
 
 test("the text and JSON count unfinished records across owners and layouts, not handoffs or retained ends", async () => {
 	const { root, call, report, config } = fixture();
 	for (const repository of [REPOSITORY, "other/hidden"]) {
 		putRun(root, { ...RUN, repository, pid: process.pid }, "scoped");
 	}
-	reviewer(root);
+	liveRunOf(root, "reviewer");
 	putRun(root, { ...RUN, issue: 10, pid: process.pid, over: NOW - 29 * DAY_MS });
 	const pending = runFolderOf(root, putRun(root, { ...RUN, issue: 12 }));
 	writeFileSync(join(pending.record, RESULT_FILE), JSON.stringify({ outcome: "ready", summary: "secret" }));

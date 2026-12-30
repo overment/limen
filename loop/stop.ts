@@ -26,8 +26,10 @@ export function forLocalRun(issue: IssueView, local: LocalRun, clock: Clock): Ac
 		return [stopOrClean(local)];
 	}
 	const onRun = { issue: issue.number, run: local.run };
+	const renewNow = clock.now - current.lastSeen >= clock.limits.renewMs;
+	const renew: Action[] = renewNow ? [{ kind: "renew", ...onRun }] : [];
 	if (local.hasResult) {
-		return [{ kind: "publish", ...onRun }];
+		return issue.missesACountedComment ? renew : [{ kind: "publish", ...onRun }];
 	}
 	if (!local.processAlive) {
 		return [{ kind: "end-run", ...onRun, outcome: OUTCOME_OF_A_DEAD_RUN }];
@@ -36,8 +38,6 @@ export function forLocalRun(issue: IssueView, local: LocalRun, clock: Clock): Ac
 	if (overLimit) {
 		return [{ kind: "end-run", ...onRun, outcome: OUTCOME_OF_A_DEAD_RUN, overLimit }];
 	}
-	const renewNow = clock.now - current.lastSeen >= clock.limits.renewMs;
-	const renew: Action[] = renewNow ? [{ kind: "renew", ...onRun }] : [];
 	const push: Action[] = local.branchMoved ? [{ kind: "push", ...onRun }] : [];
 	return [...renew, ...push];
 }
@@ -72,6 +72,7 @@ export function forIssueThatMayHaveNoRun(
 }
 
 export function sayTheStopOnce(issue: IssueView, machine: MachineView): Action[] {
-	const toSay = issue.stop?.said === false && currentRunOf(issue) === undefined && servesThePlace(issue, machine);
+	const notSaid = issue.stop?.said === false && !issue.missesACountedComment;
+	const toSay = notSaid && currentRunOf(issue) === undefined && servesThePlace(issue, machine);
 	return toSay ? [{ kind: "say-stop", issue: issue.number }] : [];
 }

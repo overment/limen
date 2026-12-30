@@ -5,6 +5,9 @@ import { localChatFileIn } from "./local-chat-grant.ts";
 import { openWithNoLinkOn } from "./open-no-link.ts";
 import { ROLES, type Role } from "./roles.ts";
 
+export const MOST_SCOUT_MS = 10 * 60_000;
+export const MOST_SCOUT_TOOL_CALLS = 250;
+
 export type ReasoningEffort = "none" | "low" | "high" | "xhigh";
 
 export type LocalScoutGrant = {
@@ -22,7 +25,16 @@ export type LocalScoutGrant = {
 };
 
 export const localScoutFileIn = (config: string) => join(config, "local-scout.json");
-export const grantFilesIn = (config: string) => [localChatFileIn(config), localScoutFileIn(config)];
+export const scoutTrialFileIn = (config: string) => join(config, "scout-experiment.json");
+export const scoutControlFileIn = (config: string) => join(config, "scout-control.json");
+export const scoutSearchFileIn = (config: string) => join(config, "scout-ripgrep.json");
+export const grantFilesIn = (config: string) => [
+	localChatFileIn(config),
+	localScoutFileIn(config),
+	scoutTrialFileIn(config),
+	scoutControlFileIn(config),
+	scoutSearchFileIn(config),
+];
 const OPEN = openWithNoLinkOn(process.platform);
 const MOST_BYTES = 8192;
 const REPOSITORY = /^[a-z0-9-]+\/[a-z0-9_.-]+$/i;
@@ -87,8 +99,8 @@ function effortOf(value: unknown): ReasoningEffort | undefined {
 function grantLimits(fields: Record<string, unknown>) {
 	const maxCalls = boundedInt(fields.maxCalls, 6, 1, 12);
 	const maxParallel = boundedInt(fields.maxParallel, 3, 1, 3);
-	const maxToolCalls = boundedInt(fields.maxToolCalls, 20, 1, 25);
-	const timeoutMs = boundedInt(fields.timeoutMs, 60000, 5000, 120000);
+	const maxToolCalls = boundedInt(fields.maxToolCalls, MOST_SCOUT_TOOL_CALLS, 1, MOST_SCOUT_TOOL_CALLS);
+	const timeoutMs = boundedInt(fields.timeoutMs, MOST_SCOUT_MS, 5000, MOST_SCOUT_MS);
 	const sharedConcurrency = boundedInt(fields.sharedConcurrency, 6, 1, 32);
 	if (
 		maxCalls === undefined ||
@@ -133,7 +145,7 @@ function grantFor(value: unknown, repository: string, role: Role): LocalScoutGra
 	return { address, serverName, model, key, roles, reasoningEffort, ...limits };
 }
 
-async function ownerFile(path: string): Promise<unknown> {
+export async function privateScoutSettings(path: string): Promise<unknown> {
 	const file = await OPEN(path, constants.O_RDONLY | constants.O_NONBLOCK);
 	try {
 		const before = await file.stat();
@@ -163,7 +175,7 @@ export async function localScoutFor(
 		return undefined;
 	}
 	try {
-		return grantFor(await ownerFile(localScoutFileIn(config)), repository, role);
+		return grantFor(await privateScoutSettings(localScoutFileIn(config)), repository, role);
 	} catch {
 		return undefined;
 	}

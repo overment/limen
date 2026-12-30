@@ -122,7 +122,7 @@ function kindOf(mark: RunMark | undefined, writer: string, read: HeldIssue, budg
 }
 
 function readyBuilderHandoff(kind: Kind, mark: RunMark | undefined): Item["readyBuilderHandoff"] {
-	if (kind !== "publication-failed" || mark?.role !== "builder") {
+	if (kind !== "publication-failed" || !mark || mark.role === "reviewer") {
 		return null;
 	}
 	const { outcome, attempt } = mark;
@@ -197,7 +197,7 @@ function itemOf(repository: string, writer: string, read: HeldIssue, now: number
 		attemptsOnRecord: runs.length || null,
 		reviewerAttemptsOnRecord: runs.length ? runs.filter(isAReview).length : null,
 		readyBuilderHandoff: readyBuilderHandoff(kind, mark),
-		questionCommit: mark?.role === "builder" ? (mark.commit ?? null) : null,
+		questionCommit: mark && mark.role !== "reviewer" ? (mark.commit ?? null) : null,
 	};
 }
 

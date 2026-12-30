@@ -84,7 +84,7 @@ export type LockPlace = LockPlaceParts & { readonly emptyTree: string };
 const NO_HOOK_OF_THE_MACHINE = ["-c", "core.hooksPath=/dev/null"];
 const NO_ENTRY_OF_A_TREE = "";
 
-function gitOfLocks(place: LockPlaceParts, argv: readonly string[], stdin?: string): Answer {
+export function gitOfLocks(place: LockPlaceParts, argv: readonly string[], stdin?: string): Answer {
 	const { name, email } = place.identity;
 	return place.git({
 		argv: [...NO_HOOK_OF_THE_MACHINE, ...argv],
@@ -145,7 +145,7 @@ export const NO_LOCK = "";
 const EXIT_OF_GIT_FOR_A_REFUSED_PUSH = 1;
 const A_COMMIT = /^[0-9a-f]{40}$/;
 
-function remoteReferences(place: LockPlace, ...references: string[]) {
+export function remoteReferences(place: LockPlace, ...references: string[]) {
 	const listed = succeeded(
 		gitOfLocks(place, ["ls-remote", place.remote, ...references]),
 		`git ls-remote of ${references.join(" and ")}`,
@@ -154,10 +154,7 @@ function remoteReferences(place: LockPlace, ...references: string[]) {
 	return (reference: string) => pairs.find(([, name]) => name === reference)?.[0] ?? NO_LOCK;
 }
 
-export function shaOfLock(place: LockPlace, issue: number): string {
-	const reference = lockReference(issue);
-	return remoteReferences(place, reference)(reference);
-}
+export const shaOfLock = (place: LockPlace, issue: number) => shaOfReference(place, lockReference(issue));
 
 export function lockAndBranch(place: LockPlace, issue: number) {
 	const lock = lockReference(issue);
@@ -166,14 +163,15 @@ export function lockAndBranch(place: LockPlace, issue: number) {
 	return { lock: sha(lock), head: sha(branch) };
 }
 
-function writeWithALease(place: LockPlace, issue: number, expected: string, next: string): LockWrite {
-	const reference = lockReference(issue);
+export const shaOfReference = (place: LockPlace, reference: string) => remoteReferences(place, reference)(reference);
+
+export function writeWithALease(place: LockPlace, reference: string, expected: string, next: string): LockWrite {
 	const lease = `--force-with-lease=${reference}:${expected}`;
 	const answer = gitOfLocks(place, ["push", "--quiet", lease, place.remote, `${next}:${reference}`]);
 	if (answer.status === 0) {
 		return { lock: "written", sha: next };
 	}
-	const held = answer.status === EXIT_OF_GIT_FOR_A_REFUSED_PUSH ? shaOfLock(place, issue) : expected;
+	const held = answer.status === EXIT_OF_GIT_FOR_A_REFUSED_PUSH ? shaOfReference(place, reference) : expected;
 	if (held !== expected) {
 		return { lock: "refused", held };
 	}
@@ -181,8 +179,15 @@ function writeWithALease(place: LockPlace, issue: number, expected: string, next
 	throw new Error(`The push of ${reference} failed (exit ${answer.status}) and no other write explains it: ${said}`);
 }
 
-function commitThatHolds(place: LockPlace, data: LockData): string {
-	const made = gitOfLocks(place, ["commit-tree", place.emptyTree], lockMessage(data));
+export function messageOfLease(place: LockPlace, reference: string, sha: string): string {
+	const fetch = ["fetch", "--quiet", "--no-tags", place.remote, `+${reference}:${reference}`];
+	succeeded(gitOfLocks(place, fetch), `git fetch of ${reference}`);
+	const message = gitOfLocks(place, ["log", "-1", "--format=%B", theCommitThatTheLockHolds(sha)]);
+	return succeeded(message, `the read of ${reference}`);
+}
+
+export function commitThatHolds(place: LockPlace, message: string): string {
+	const made = gitOfLocks(place, ["commit-tree", place.emptyTree], message);
 	return succeeded(made, "git commit-tree of a lock").trim();
 }
 
@@ -194,13 +199,18 @@ function theCommitThatTheLockHolds(sha: string): string {
 }
 
 export const createLock = (place: LockPlace, issue: number, data: LockData) =>
-	writeWithALease(place, issue, NO_LOCK, commitThatHolds(place, data));
+	writeWithALease(place, lockReference(issue), NO_LOCK, commitThatHolds(place, lockMessage(data)));
 
 export const moveLock = (place: LockPlace, issue: number, expected: string, data: LockData) =>
-	writeWithALease(place, issue, theCommitThatTheLockHolds(expected), commitThatHolds(place, data));
+	writeWithALease(
+		place,
+		lockReference(issue),
+		theCommitThatTheLockHolds(expected),
+		commitThatHolds(place, lockMessage(data)),
+	);
 
 export const deleteLock = (place: LockPlace, issue: number, expected: string) =>
-	writeWithALease(place, issue, theCommitThatTheLockHolds(expected), NO_LOCK);
+	writeWithALease(place, lockReference(issue), theCommitThatTheLockHolds(expected), NO_LOCK);
 
 export function withTheRunOfTheLock(
 	ended: readonly RunMark[],

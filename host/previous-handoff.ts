@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { outcomesOf, type Role, whatTheOutcomeDoes } from "../extension/roles.ts";
+import { isARoleOfAnIssue, outcomesOf, type Role, whatTheOutcomeDoes } from "../extension/roles.ts";
 import { asksTheOwner } from "../github/answers.ts";
 import { type CommentOnGitHub, originByTheWriter } from "../github/comments.ts";
 import { textAboveTheOrigin } from "../github/documents.ts";
@@ -23,7 +23,8 @@ function canonicalRun(host: Writer, issue: number, mark: RunMark, attempt: numbe
 		named !== undefined &&
 		sameName(named.repository, repositoryName(host.repository)) &&
 		named.issue === issue &&
-		named.role === "builder" &&
+		named.role === mark.role &&
+		isARoleOfAnIssue(named.role) &&
 		named.attempt === mark.attempt &&
 		Number.isSafeInteger(mark.attempt) &&
 		mark.attempt > 0 &&
@@ -54,7 +55,7 @@ function uniqueEndComment(host: Writer, read: Issue, { mark, commentId }: MarkOn
 		const attempt = end && parseRunId(end.run)?.attempt;
 		if (end && attempt !== undefined && attempt > mark.attempt) {
 			const other = later.get(attempt);
-			if (other && (other === "builder" || end.role === "builder")) {
+			if (other && (isARoleOfAnIssue(other) || isARoleOfAnIssue(end.role))) {
 				return undefined;
 			}
 			later.set(attempt, end.role);
@@ -78,7 +79,7 @@ function uniqueEnd(host: Writer, read: Issue, previous: MarkOnGitHub) {
 		return undefined;
 	}
 	const origin = originByTheWriter(comment, host.markAuthor);
-	if (origin?.run !== mark.run || origin.role !== "builder" || origin.machine !== mark.machine) {
+	if (origin?.run !== mark.run || origin.role !== mark.role || origin.machine !== mark.machine) {
 		return undefined;
 	}
 	const written = { ...runMarkOf(comment.body), attempt: mark.attempt };
@@ -86,14 +87,14 @@ function uniqueEnd(host: Writer, read: Issue, previous: MarkOnGitHub) {
 	if (!line || !isDeepStrictEqual(written, mark)) {
 		return undefined;
 	}
-	if (asksTheOwner(comment.body) && !whatTheOutcomeDoes("builder", mark.outcome).asksTheOwner) {
+	if (asksTheOwner(comment.body) && !whatTheOutcomeDoes(mark.role, mark.outcome).asksTheOwner) {
 		return undefined;
 	}
 	return { mark, comment, origin, line };
 }
 
 export function latestPublishedBuilderEnd(host: Writer, read: Issue) {
-	const latest = read.marks.findLast(({ mark }) => mark.role === "builder");
+	const latest = read.marks.findLast(({ mark }) => isARoleOfAnIssue(mark.role));
 	if (!latest || !publishedBuilder(latest)) {
 		return undefined;
 	}
@@ -108,7 +109,7 @@ export function latestPublishedBuilderEnd(host: Writer, read: Issue) {
 	for (const comment of read.comments) {
 		const origin = comment.isBot && originByTheWriter(comment, host.markAuthor);
 		const named = origin && parseRunId(origin.run);
-		if (named && named.role === "builder" && named.attempt > mark.attempt) {
+		if (named && isARoleOfAnIssue(named.role) && named.attempt > mark.attempt) {
 			return undefined;
 		}
 	}
@@ -146,24 +147,27 @@ export function verifiedReport(host: Writer, read: Issue, pull: PullRequest) {
 }
 
 function commitLine(mark: RunMark, head: string, interrupted: boolean) {
-	const history = interrupted ? "Historical report only: a later builder left no published handoff. " : "";
-	const historicalCommit = history ? `${history}Builder end commit` : "Historical report only: builder end commit";
+	const history = interrupted ? `Historical report only: a later ${mark.role} left no published handoff. ` : "";
+	const author = `${mark.role.charAt(0).toUpperCase()}${mark.role.slice(1)}`;
+	const historicalCommit = history
+		? `${history}${author} end commit`
+		: `Historical report only: ${mark.role} end commit`;
 	if (!mark.commit) {
 		return `${historicalCommit} unknown.`;
 	}
 	if (mark.commit !== head) {
 		return `${historicalCommit} ${mark.commit} differs from checkout ${head}.`;
 	}
-	return `${history}Builder end commit: ${mark.commit} (exact checkout match). This does not verify the report or its checks.`;
+	return `${history}${author} end commit: ${mark.commit} (exact checkout match). This does not verify the report or its checks.`;
 }
 
 const MOST_RECENT_MARKS = 8;
 const MOST_MEMORY_BYTES = 3072;
 const publishedBuilder = ({ mark }: MarkOnGitHub) =>
-	mark.role === "builder" &&
+	isARoleOfAnIssue(mark.role) &&
 	mark.state === "ended" &&
 	!mark.publicationFailed &&
-	outcomesOf("builder").includes(mark.outcome);
+	outcomesOf(mark.role).includes(mark.outcome);
 
 function taskMemoryBlock(host: Writer, read: Issue, end: BuilderEnd, head: string, report: string) {
 	for (const candidate of read.marks.slice(-MOST_RECENT_MARKS).reverse()) {
@@ -208,7 +212,7 @@ export function previousHandoffBlock(
 	role: Role,
 	readPull: () => PullRequest | { readonly problem: string } | undefined,
 ): string[] {
-	const builders = read.marks.filter(({ mark }) => mark.role === "builder" && mark.state === "ended");
+	const builders = read.marks.filter(({ mark }) => isARoleOfAnIssue(mark.role) && mark.state === "ended");
 	const latest = builders.at(-1);
 	const previous = builders.findLast(publishedBuilder);
 	const review = role === "reviewer";
@@ -217,7 +221,7 @@ export function previousHandoffBlock(
 	}
 	const { mark } = previous;
 	const heading = review ? [] : ["# Previous run", ""];
-	const publishes = whatTheOutcomeDoes("builder", mark.outcome).publishesAPullRequest;
+	const publishes = whatTheOutcomeDoes(mark.role, mark.outcome).publishesAPullRequest;
 	if (!canonicalRun(host, read.issue.number, mark, attempt) || (review && (latest !== previous || !publishes))) {
 		return [...heading, UNAVAILABLE];
 	}
@@ -236,7 +240,7 @@ export function previousHandoffBlock(
 	}
 	const where = pull ? `PR #${pull.number}` : `issue #${read.issue.number}`;
 	const interrupted = latest !== previous;
-	const title = interrupted ? "Previous builder handoff" : "Facts from the last finished builder run";
+	const title = interrupted ? `Previous ${mark.role} handoff` : `Facts from the last finished ${mark.role} run`;
 	return [
 		...heading,
 		`${title} on this issue (${mark.run}, outcome: ${mark.outcome}).`,

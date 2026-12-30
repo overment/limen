@@ -15,6 +15,28 @@ const rejected: Review = {
 	body: "Do not repeat this text.",
 };
 
+test("only still-valid approvals can follow a clean base merge, without claiming a review on the new commit", () => {
+	const commit = "b".repeat(40);
+	const app = { ...rejected, id: 11, state: APPROVED, commit, at: 100 };
+	const human = { ...app, id: 10, isBot: false, login: "maya" };
+	const other = { ...app, id: 9, login: "other[bot]" };
+	const author = { ...human, id: 8, login: who.author };
+	const facts = reviewFactsOf([app, human, other, author], head, who);
+	assert.equal(facts.approvedOnHead, false);
+	assert.equal(facts.reviewOnHead, undefined);
+	assert.deepEqual(facts.earlierApprovals, [
+		{ commit, byReviewer: true },
+		{ commit, byReviewer: false },
+	]);
+	for (const reviews of [
+		[app, rejected],
+		[rejected, { ...app, at: rejected.at }],
+		[{ ...app, conflictingState: true }],
+	] as const) {
+		assert.deepEqual(reviewFactsOf(reviews, head, who).earlierApprovals, []);
+	}
+});
+
 test("only the newest reviewer App verdict on this head identifies the blocking review, in either page order", () => {
 	const earlier = { ...rejected, id: 14, at: 100 };
 	const elsewhere = { ...rejected, id: 15, at: 300, commit: "b".repeat(40) };

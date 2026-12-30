@@ -15,7 +15,7 @@ import {
 } from "./friction-summary.ts";
 import { type Folder, inFolder, inRunsRoot, namesIn, smallText } from "./preview-tree.ts";
 
-function optionalFile(record: Folder, name: string, limit: number) {
+export function optionalFile(record: Folder, name: string, limit: number) {
 	try {
 		const file = smallText(record, name, limit);
 		if (file.text.includes("\uFFFD")) {

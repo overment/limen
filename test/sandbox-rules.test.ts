@@ -26,7 +26,7 @@ import { type CommandVariables, NO_SANDBOX } from "../extension/sandbox-settings
 import { FIXED_PROMPT_FILE } from "../extension/work-folder.ts";
 import { readMachineConfig } from "../host/config.ts";
 import { sandboxChoiceOf } from "../host/sandbox-choice.ts";
-import { copyOfEmptyRepository } from "./repository-templates.ts";
+import { copyOfEmptyRepository, copyOfRemoteWithFirstCommit } from "./repository-templates.ts";
 import { SANDBOX_HERE, whereTheSandboxRuns } from "./sandbox-runs.ts";
 import { settingsThatTheExtensionReads } from "./sandbox-settings-of-a-run.ts";
 import { skippedInsideTheSandbox } from "./sandbox-skip.ts";
@@ -96,6 +96,9 @@ function aRunBesideOthers(place: PlaceOfTheRuns = "outside-the-home") {
 	copyOfEmptyRepository(code);
 	appendFileSync(join(code, ".git", "config"), "[user]\n\tname = Run Identity\n\temail = run@example.com\n");
 	writeFileSync(join(work, FIXED_PROMPT_FILE), "fixed prompt\n");
+	const remote = join(base, "remote.git");
+	copyOfRemoteWithFirstCommit(remote);
+	spawnSync("git", ["bundle", "create", "-q", join(work, "base.bundle"), "refs/heads/main"], { cwd: remote });
 	writeFileSync(join(record, "result.json"), "written by the extension\n");
 	writeFileSync(join(record, WORK_INDEX_FILE), "host only\n");
 	writeFileSync(join(other, "file.txt"), "another run\n");
@@ -117,6 +120,13 @@ function eachFolderAbove(folder: string): string[] {
 	return parent === folder ? [] : [...eachFolderAbove(parent), parent];
 }
 
+const CHECKS_OF_THE_NEWEST_BASE = (work: string) =>
+	[
+		["take-the-newest-base", `git fetch ${work}/base.bundle +refs/heads/main:refs/remotes/origin/main`],
+		["write-the-newest-base", `echo x >> ${work}/base.bundle`],
+		["replace-the-newest-base", `touch "$TMPDIR/forged" && mv "$TMPDIR/forged" ${work}/base.bundle`],
+	] as const;
+
 const CHECKS = (run: ReturnType<typeof aRunBesideOthers>) => {
 	const [work, record, other, owner, tools, code, outside] = [
 		run.work,
@@ -136,6 +146,7 @@ const CHECKS = (run: ReturnType<typeof aRunBesideOthers>) => {
 		["here-document-in-a-folder-it-cannot-write", "cd / && read -r line <<END\ntext\nEND\n"],
 		["start-with-nohup", "nohup true < /dev/null"],
 		["read-fixed-prompt", `read -r line < ${work}/${FIXED_PROMPT_FILE}`],
+		...CHECKS_OF_THE_NEWEST_BASE(shellQuoted(run.work)),
 		["read-read-only", `read -r line < ${tools}/tool.txt`],
 		["read-cargo-tool", `read -r line < ${owner}/.cargo/bin/cargo.txt`],
 		["read-a-read-only-config", `read -r line < ${owner}/.config/tool.txt`],
@@ -196,6 +207,7 @@ const ALLOWED = [
 	"here-document-in-the-checkout",
 	"here-document-in-the-temp-folder",
 	"read-fixed-prompt",
+	"take-the-newest-base",
 	"read-read-only",
 	"read-cargo-tool",
 	"read-a-read-only-config",

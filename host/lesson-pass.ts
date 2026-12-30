@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isAGuide } from "../extension/guide-boundary.ts";
 import type { KnowledgeProposal } from "../extension/knowledge-proposal.ts";
 import { isFreeText } from "../extension/knowledge-proposal.ts";
 import type { GuideTask } from "../github/guide-tasks.ts";
@@ -7,7 +8,6 @@ import type { Exec } from "./exec.ts";
 import {
 	type FileOfAReport,
 	filesOfAReport,
-	isAGuide,
 	type LandedFiles,
 	type MergedCommit,
 	readerOfAClone,

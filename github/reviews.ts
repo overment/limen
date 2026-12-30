@@ -64,14 +64,20 @@ function counts(review: Review, who: WhoseReviewCounts): boolean {
 	return !sameName(review.login, who.author) && aPersonWhoMayWrite;
 }
 
-export function approvedOnHead(reviews: readonly Review[], head: string, who: WhoseReviewCounts): boolean {
+function decisionsOf(reviews: readonly Review[], head: string, who: WhoseReviewCounts) {
 	const counted = reviews.filter((review) => counts(review, who));
-	const approvals = counted.filter((review) => review.state === APPROVED && review.commit === head);
-	if (approvals.length === 0) {
-		return false;
-	}
-	const newestApproval = Math.max(...approvals.map((review) => review.at));
-	return !counted.some((review) => review.state === CHANGES_REQUESTED && review.at > newestApproval);
+	const changesRequested = counted.filter((review) => review.state === CHANGES_REQUESTED);
+	const latestRequest = Math.max(...changesRequested.map((review) => review.at));
+	const approvals = counted.filter((review) => review.state === APPROVED);
+	const approvedOnHead = approvals.some((review) => review.commit === head && review.at >= latestRequest);
+	const earlierApprovals = approvals
+		.filter((review) => review.commit !== head && !review.conflictingState && review.at > latestRequest)
+		.map((review) => ({ commit: review.commit, byReviewer: byTheReviewer(review, who) }));
+	return { approvedOnHead, earlierApprovals, changesRequested };
+}
+
+export function approvedOnHead(reviews: readonly Review[], head: string, who: WhoseReviewCounts): boolean {
+	return decisionsOf(reviews, head, who).approvedOnHead;
 }
 
 export type BlockingReview = Pick<Review, "id" | "at" | "commit">;
@@ -79,6 +85,7 @@ export type BlockingReview = Pick<Review, "id" | "at" | "commit">;
 export type ReviewFacts = {
 	readonly blockingReview?: BlockingReview;
 	readonly approvedOnHead: boolean;
+	readonly earlierApprovals: readonly { readonly commit: string; readonly byReviewer: boolean }[];
 	readonly reviewOnHead: ReviewOnHead | undefined;
 	readonly inputs: readonly Input[];
 	readonly texts: readonly InputText[];
@@ -109,7 +116,7 @@ function reviewOnHeadOf(reviews: readonly Review[], head: string, who: WhoseRevi
 }
 
 export function reviewFactsOf(reviews: readonly Review[], head: string, who: WhoseReviewCounts): ReviewFacts {
-	const changesRequested = reviews.filter((review) => review.state === CHANGES_REQUESTED && counts(review, who));
+	const { changesRequested, ...approvals } = decisionsOf(reviews, head, who);
 	const inputs = changesRequested.map(
 		(review): Input => ({
 			id: `review-${review.id}`,
@@ -128,7 +135,7 @@ export function reviewFactsOf(reviews: readonly Review[], head: string, who: Who
 		}),
 	);
 	return {
-		approvedOnHead: approvedOnHead(reviews, head, who),
+		...approvals,
 		...reviewOnHeadOf(reviews, head, who),
 		inputs,
 		texts,

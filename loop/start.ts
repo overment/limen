@@ -9,9 +9,10 @@ export type WantsAStart = {
 	readonly oldestUnseen: number;
 	readonly review?: ReviewOfAPullRequest;
 	readonly fix?: FixOfAPullRequest;
+	readonly afterOtherWork?: true;
 };
 type Waits = { readonly kind: "waits"; readonly issue: number; readonly reason: string };
-type NoStart = { readonly kind: "nothing" } | Waits | Extract<Action, { kind: "ask-owner" }>;
+type NoStart = { readonly kind: "nothing" } | Waits | Extract<Action, { kind: "ask-owner" | "update-branch" }>;
 export type StartDecision = NoStart | WantsAStart;
 
 export const NOTHING: StartDecision = { kind: "nothing" };
@@ -63,7 +64,9 @@ export function startOrAsk(issue: IssueView, machine: MachineView, limits: Limit
 	return { kind: "wants-a-start", issue: issue.number, attempt, oldestUnseen };
 }
 
-const oldestInputFirst = (a: WantsAStart, b: WantsAStart) => a.oldestUnseen - b.oldestUnseen || a.issue - b.issue;
+const place = ({ afterOtherWork }: WantsAStart) => (afterOtherWork ? 1 : 0);
+const oldestInputFirst = (a: WantsAStart, b: WantsAStart) =>
+	place(a) - place(b) || a.oldestUnseen - b.oldestUnseen || a.issue - b.issue;
 
 export function claimsWithinRoom(starts: readonly WantsAStart[], room: number): Action[] {
 	return [...starts]

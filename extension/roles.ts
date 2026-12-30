@@ -1,7 +1,7 @@
 import { optionalProposal } from "./knowledge-proposal.ts";
 import { optionalPrerequisites } from "./prerequisites.ts";
 
-export const ROLES = ["builder", "reviewer"] as const;
+export const ROLES = ["builder", "reviewer", "maintainer"] as const;
 export type Role = (typeof ROLES)[number];
 export const ROLE_WHEN_NONE_IS_NAMED: Role = "builder";
 
@@ -10,6 +10,7 @@ type WhatAnOutcomeDoes = {
 	readonly asksTheOwner?: true;
 	readonly continuesTheTask?: true;
 	readonly canWaitForIssues?: true;
+	readonly closesTheTask?: true;
 };
 type RoleRow = {
 	readonly anIssueAsksForIt: boolean;
@@ -39,6 +40,18 @@ const TABLE = {
 		summaryHolds:
 			"Plain Markdown review verdict and evidence for a reader who was not in this session. Code publishes this verbatim on the pull request review.",
 	},
+	maintainer: {
+		anIssueAsksForIt: true,
+		outcomeField: "outcome",
+		outcomes: {
+			ready: { publishesAPullRequest: true },
+			continue: { continuesTheTask: true },
+			blocked: { asksTheOwner: true, canWaitForIssues: true },
+			"nothing-to-do": { closesTheTask: true },
+		},
+		summaryHolds:
+			"Plain Markdown handoff for the owner, who decides on the guides and was not in this session. Code publishes this verbatim inside a safe envelope.",
+	},
 } as const satisfies { readonly [R in Role]: RoleRow };
 
 type Table = typeof TABLE;
@@ -46,8 +59,10 @@ export type Outcome<R extends Role> = keyof Table[R]["outcomes"] & string;
 export type OutcomeThat<R extends Role, F extends keyof WhatAnOutcomeDoes> = {
 	[O in Outcome<R>]: Table[R]["outcomes"][O] extends Readonly<Record<F, true>> ? O : never;
 }[Outcome<R>];
-type RoleOfAnIssue = { [R in Role]: Table[R]["anIssueAsksForIt"] extends true ? R : never }[Role];
-const ROLES_THAT_AN_ISSUE_ASKS_FOR = ROLES.filter((role): role is RoleOfAnIssue => TABLE[role].anIssueAsksForIt);
+export type RoleOfAnIssue = { [R in Role]: Table[R]["anIssueAsksForIt"] extends true ? R : never }[Role];
+export const isARoleOfAnIssue = (role: Role): role is RoleOfAnIssue => TABLE[role].anIssueAsksForIt;
+export const ROLES_THAT_AN_ISSUE_ASKS_FOR = ROLES.filter(isARoleOfAnIssue);
+export const ROLE_THAT_CHANGES_THE_GUIDES: RoleOfAnIssue = "maintainer";
 const OUTCOME_OF_A_FINISHED_REVIEW = "ready";
 export const OUTCOME_OF_A_BUILDER_THAT_ASKS_FOR_NO_REVIEW: Outcome<"builder"> = "ready-fast";
 

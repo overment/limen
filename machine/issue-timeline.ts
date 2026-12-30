@@ -63,7 +63,7 @@ function reviewTail(facts: readonly Fact[], outcomes: readonly Outcome[], last: 
 	}
 	const prior = outcomes.slice(0, -1);
 	const builder = prior.at(-1);
-	if (prior.length !== last.attempt - 1 || prior.some((f) => f.role !== "builder")) {
+	if (prior.length !== last.attempt - 1 || prior.some((f) => f.role === "reviewer")) {
 		return "unknown";
 	}
 	if (builder?.kind === "published" && "pr" in builder && builder.pr === last.pr && builder.head === last.head) {

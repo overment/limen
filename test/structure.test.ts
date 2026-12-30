@@ -15,7 +15,6 @@ import { sourceFilesIn } from "./source-files.ts";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BUDGETS_ARE_SET_IN = "spec/vision.md";
 const LINES_OF_ONE_SOURCE_FILE = 400;
-const ROLE_COUNT = 2;
 const WORDS_OF_THE_PROSE_OF_THE_PROJECT_TEXT = 100;
 const BYTES_OF_A_KB = 1024;
 const BYTES_OF_CONTRACT_AND_ONE_ROLE = 3 * BYTES_OF_A_KB;
@@ -161,31 +160,35 @@ test("the table of commands holds as many commands as spec/vision.md allows, lea
 	);
 });
 
-test("every role has a role prompt and the fields of finish, and no prompt lacks a role", () => {
-	assert.equal(ROLES.length, ROLE_COUNT, `${BUDGETS_ARE_SET_IN} allows ${ROLE_COUNT} roles`);
+test("the roles are as many as spec/vision.md allows; every role has a role prompt and the fields of finish, and no prompt lacks a role", () => {
+	const [, allowed] = /^\| Roles \| (\d+) \|$/m.exec(read("spec", "vision.md")) ?? [];
+	assert.equal(ROLES.length, Number(allowed), `${BUDGETS_ARE_SET_IN} allows ${allowed} roles`);
 	for (const role of ROLES) {
 		assert.ok(existsSync(join(root, "prompts", "roles", `${role}.md`)), `prompts/roles/${role}.md`);
 		const { properties, required } = finishParameters(role);
-		const optional = role === "builder" ? ["prerequisites", "proposal"] : ["proposal"];
+		const optional = role === "reviewer" ? ["proposal"] : ["prerequisites", "proposal"];
 		assert.deepEqual(Object.keys(properties), [...required, ...optional], role);
 		assert.deepEqual(required.slice(0, 1).concat(required.slice(-1)), ["outcome", "summary"], role);
 	}
 	assert.deepEqual(readdirSync(join(root, "prompts", "roles")).sort(), ROLES.map((role) => `${role}.md`).sort());
 });
 
-test("the roles are a builder and a reviewer, only a reviewer gives a verdict, and finish is the one tool that each prompt names for the end", () => {
-	assert.deepEqual([...ROLES], ["builder", "reviewer"]);
+test("the roles are a builder, a reviewer and a maintainer, only a reviewer gives a verdict, a maintainer cannot ask for a merge with no review, and finish is the one tool that each prompt names for the end", () => {
+	assert.deepEqual([...ROLES], ["builder", "reviewer", "maintainer"]);
 	assert.deepEqual(outcomesOf("builder"), ["ready", "ready-fast", "continue", "blocked", "nothing-to-do"]);
 	assert.deepEqual(outcomesOf("reviewer"), ["approve", "request-changes"]);
+	assert.deepEqual(outcomesOf("maintainer"), ["ready", "continue", "blocked", "nothing-to-do"]);
 	const givesAVerdict = ROLES.filter((role) => "verdict" in finishParameters(role).properties);
 	assert.deepEqual(givesAVerdict, ["reviewer"]);
 	assert.deepEqual(readdirSync(join(root, "prompts")).sort(), [
 		"contract.md",
+		"integrate.md",
 		"local-scout.md",
 		"project.md",
 		"reconsider.md",
 		"reflection.md",
 		"roles",
+		"scout-trial.md",
 	]);
 	for (const prompt of [
 		read("prompts", "contract.md"),
@@ -197,6 +200,7 @@ test("the roles are a builder and a reviewer, only a reviewer gives a verdict, a
 	assert.match(read("prompts", "contract.md"), /The summary of finish is plain Markdown\./);
 	assert.match(read("prompts", "roles", "builder.md"), /\bsummary\b/);
 	assert.match(read("prompts", "roles", "reviewer.md"), /\bverdict\b/);
+	assert.match(read("prompts", "roles", "maintainer.md"), /\bsummary\b/);
 });
 
 test("the contract and one role prompt take at most 3 KB of the 15 KB fixed prompt", () => {
@@ -226,7 +230,7 @@ test("no prompt holds the word pi or a .pi path, because the Claude bridge rewri
 			entry.isDirectory() ? promptFiles(join(folder, entry.name)) : [join(folder, entry.name)],
 		);
 	const files = promptFiles("prompts");
-	const rolesAndSharedPrompts = ROLES.length + 5;
+	const rolesAndSharedPrompts = ROLES.length + 7;
 	assert.equal(files.length, rolesAndSharedPrompts, `prompts/ has ${files.length} files`);
 	for (const path of files) {
 		const text = read(path);

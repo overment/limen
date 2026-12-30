@@ -30,6 +30,41 @@ A small dedicated Linux host makes sense when you want work to continue with you
 
 Stop the idle foreground watch before enabling the [systemd user service in step 5](../../README.md#install-and-setup). Check `systemctl --user status limen-watch.service` and `~/.local/share/limen/watch.log`. Verify the service has the intended `PATH` and the user manager survives logout. Send a fresh test task while logged out. A running service isn't proof of a successful GitHub poll or model call.
 
+## Update a system service
+
+For an existing **system** unit, use the [administrator script](../../bin/update-system.ts), not `limen update --yes` (the Linux CLI controls a user unit). This path has tests with simulated services, not a server trial.
+
+**It needs an installation on `main`** that a fast-forward can move to the tip of its GitHub origin. An installation from a bundle or a private snapshot stands on a commit with no branch, and the script refuses it. Such a server needs the same steps by hand: stage the new version beside the old one, run its `limen doctor --engine` with the real configuration, drain, save the configuration, stop, switch, start, and check that the new watch polls each repository before you trust it. Prepare the way back first.
+
+- Check `systemctl --system cat limen-example.service` and its drop-ins. The administrator owns the unit. It must run as `User=limen`, with the watch itself as `MainPID`, using the worker's absolute launcher, Node and checkout as in the [user template](../../templates/service/limen-watch.service). Keep the worker unprivileged. Use the standard `~/.local/share/limen/app` and `~/.config/limen/config.json` under that account, without path overrides. Set `runsFolder` there, for example `/srv/limen/runs`. Check that the running watch has accepted this configuration.
+- Read [update and recovery](../reference.md#update), including the [entry check](../../MIGRATION.md#earlier-10-installations). Review the exact GitHub `main` tip and record compatibility. Require a clean installed `main` (including ignored files), a watch with a startup receipt, and a target with the guarded system restart. Keep other writers, restarts and configuration changes out of the update window.
+- Use a separate, reviewed copy of the tooling tree, e.g. `/opt/limen-tools`, readable by the worker but writable only by the administrator. **Never run code from the worker's checkout as root.** Use a trusted system Node 24+ matching the launcher's Node. The script runs `systemctl --system` for status, stop and start of the named unit only. `/usr/sbin/runuser` runs the worker side, including Git, candidate execution, backup and recovery. No privilege grant to `limen` is needed.
+
+In the administrator's shell substitute the account, full unit name, source and full lowercase 40-digit commit. This example uses a public source. For a private source omit `--public` on **both** calls and check the worker's builder App access to the source.
+
+```sh
+pin='octo/limen@SHA'
+/usr/bin/node /opt/limen-tools/bin/update-system.ts --user limen --unit limen-example.service --public --pin "$pin"
+```
+
+Preview reads local state and unit status only. Check both commits, the runs path and live or unfinished runs. Exit 2 means a change is proposed, not that the source or candidate has been verified. Exit 0 means the target is already running. On 1 investigate before continuing. Only after approval repeat the same command with `--yes`:
+
+```sh
+/usr/bin/node /opt/limen-tools/bin/update-system.ts --user limen --unit limen-example.service --public --pin "$pin" --yes
+```
+
+Apply fetches and checks the exact tip and stages the candidate against the worker's configuration. It refuses an existing drain. It drains for at most `mostRunMs` plus five minutes, saves a private `config.json.*.before-update` beside the file, stops the unit, rechecks work and fast-forwards. A timeout or Ctrl-C during the wait removes the update's drain without stopping the old watch. Once the stop is requested, let the switch or recovery finish. The replacement stays drained until its PID, runs lock and startup commit agree for five seconds and one tick polls every configured repository (two-minute startup limit). Check publication separately.
+
+A failed launch or missing poll triggers a stop and recovery of the previous commit and configuration. Look for confirmation of the old watch holding the runs folder. Even successful recovery exits 1. After an interruption or unconfirmed recovery, **do not just rerun**. Check the unit, actual HEAD, startup receipt, work, backup and any `.changed` copy. New work, a changed drain or uncertain shutdown can block automatic recovery. Keep `.system-update` and `.drain` in the runs folder until the administrator has ruled out a live updater and reconciled the installation. Clearing the guard and drain can admit work. Rollback cannot undo published actions or expired files.
+
+## Allow a team to start work in one private repository
+
+This is a **separate trust change**, not an update step. Only do it in a private repository. Every person with write access can then start and steer runs and spend the machine's model budget. Edited issues count too: check existing assignments before restarting. The repository's review and merge rules apply instead of the owner-only task restrictions. Public and internal repositories still require a pinned owner.
+
+1. On every machine serving the repository, [drain the running watch](../reference.md#update), wait for unfinished work to publish, stop the unit and verify no work slipped in. Keep it stopped during the edit.
+2. As the worker, save a private copy of `config.json`. Remove just the exact `octo/hello-limen` entry from `taskOwnerIds`, not from `repositories`. For example, `{"octo/hello-limen":4711,"rook/beta":8123}` becomes `{"rook/beta":8123}`. Keep the old numeric ID. Check `limen doctor --repo octo/hello-limen`.
+3. After all machines agree, have the administrator start the units. A restart is required and normally clears the drain. Check each startup and a fresh poll. To undo, repeat the drain and stop, put the saved mapping back on every machine, check and restart. This does not revoke work already done.
+
 ## Where did the probe fail?
 
 **In the worker's shell:** check that `/usr/bin/bwrap` exists. If it cannot create a user namespace on Ubuntu 24.04, ask the administrator to look for an AppArmor denial for that executable in the kernel log. If confirmed, ask for a policy exception scoped to `/usr/bin/bwrap`, not to every program on the host. Keep the system-wide restriction enabled. A failed probe alone doesn't identify AppArmor as the cause.

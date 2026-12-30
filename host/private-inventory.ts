@@ -87,7 +87,7 @@ function readFile(path: string, name: string, info: BigIntStats, remaining: numb
 	};
 }
 
-export function privateInventory(root: string) {
+export function privateInventory(root: string, checkEntry?: (info: BigIntStats) => void) {
 	const base = privateFolder(root);
 	const files: File[] = [];
 	let folders = MOST_FOLDERS;
@@ -118,6 +118,7 @@ export function privateInventory(root: string) {
 	}
 	function visit(path: string, name: string, depth: number) {
 		const info = lstatSync(path, EXACT);
+		checkEntry?.(info);
 		if (info.dev !== base.dev) {
 			throw Error("Private tree spans devices");
 		}

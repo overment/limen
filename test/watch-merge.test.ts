@@ -36,6 +36,22 @@ const aPersonRemovesNeedsOwner = (github: FakeGitHub) => {
 const MERGED = `${ALPHA}#7: merged the pull request #1 at 1111111 by squash, and deleted its branch`;
 const mergeCalls = (calls: readonly Call[]) => calls.filter((call) => call.argv.includes("PUT"));
 
+const atLanding = [
+	pollOf(ALPHA),
+	PULL,
+	`${R}/contents/.github/limen.json`,
+	PULL,
+	`${R}/issues/7`,
+	...CHECKS_OF_THE_HEAD,
+	`${R}/git/ref/heads/run/7`,
+	`${R}/issues/7`,
+	`${R}/issues/7/comments`,
+	REVIEWS,
+	PULL,
+	`${R}/git/commits/${"a".repeat(39)}1`,
+	`${PULL}/merge`,
+];
+
 const api = await fakeGitHubOfThisFile();
 
 const THREE_RUNS_AND_NO_BACKOFF = { mostRunsForOneIssue: 3 };
@@ -56,7 +72,7 @@ test("(a) with no rule file and no approval the pull request stays open and nobo
 	]);
 });
 
-test("(a3) a review that lands in the same second as the last change of a pull request is read in the next tick, because the count of its reviews is a part of its change; with no change the reviews are not read again", async () => {
+test("(a3) a review that lands in the same second as the last change of a pull request is read in the next tick, because the count of its reviews is a part of its change; only landing rechecks unchanged reviews", async () => {
 	const { world, github, pull, approveOn, stopAfter, actionLines } = mergeWorld(api);
 	world.afterEachTick.push((tick) => {
 		if (tick.number === 2) {
@@ -65,10 +81,10 @@ test("(a3) a review that lands in the same second as the last change of a pull r
 			pull.updated_at = sameSecond;
 		}
 	});
-	stopAfter(3);
+	stopAfter(4);
 	assert.equal(await world.watch(), 0, world.lines.join("\n"));
 	const readsOfTheReviews = world.ticks.map((tick) => requestsOf(tick.calls).filter((path) => path === REVIEWS).length);
-	assert.deepEqual(readsOfTheReviews, [1, 0, 1]);
+	assert.deepEqual(readsOfTheReviews, [1, 0, 1, 1]);
 	assert.deepEqual(actionLines(), [MERGED]);
 	assert.equal(github.pullRequests[0]?.mergedHead, HEAD);
 });
@@ -100,7 +116,7 @@ test("(a2) a pull request that waits for an approval and then gets a conflict: t
 test("(b) an approval of the reviewer App on the head: once GitHub reports the pull request clean, code merges it with the head as sha, deletes the branch, and GitHub closes the issue through Closes #7", async () => {
 	const { world, github, approveOn, stopAfter, actionLines } = mergeWorld(api);
 	approveOn(HEAD);
-	stopAfter(3);
+	stopAfter(4);
 	assert.equal(await world.watch(), 0, world.lines.join("\n"));
 	assert.deepEqual(actionLines(), [MERGED]);
 	const [merge, ...more] = mergeCalls(github.calls);
@@ -122,20 +138,11 @@ test("(b) an approval of the reviewer App on the head: once GitHub reports the p
 		[issue?.state, issue?.state_reason, issue?.closed_by?.login],
 		["closed", "completed", BUILDER.login],
 	);
-	const [first, second, third] = world.ticks.map((tick) => requestsOf(tick.calls));
+	const [first, second, third, fourth] = world.ticks.map((tick) => requestsOf(tick.calls));
 	assert.deepEqual(first, FIRST_READ, "GitHub has not computed the state yet");
-	assert.deepEqual(second, [
-		...IDLE_TICK_WITH_A_WAITING_PULL_REQUEST,
-		PULL,
-		...CHECKS_OF_THE_HEAD,
-		`${R}/pulls/1`,
-		`${R}/issues/7`,
-		...CHECKS_OF_THE_HEAD,
-		`${R}/git/ref/heads/run/7`,
-		`${R}/pulls/1/merge`,
-		`${R}/git/refs/heads/run/7`,
-	]);
-	assert.deepEqual(third, [pollOf(ALPHA)], "the issue is closed, so no pull request waits");
+	assert.deepEqual(second, [...IDLE_TICK_WITH_A_WAITING_PULL_REQUEST, PULL, ...CHECKS_OF_THE_HEAD]);
+	assert.deepEqual(third, [...atLanding, `${R}/git/ref/heads/run/7`, `${R}/git/refs/heads/run/7`]);
+	assert.deepEqual(fourth, [pollOf(ALPHA)], "the issue is closed, so no pull request waits");
 });
 
 test("(b2) in a repository with a file in .github/workflows, the watch reads neither the merge state nor the checks of a head for 60 seconds after it first read that head, so an approved head with no check yet is not merged in that time; the merge comes after it", async () => {
@@ -154,7 +161,7 @@ test("(b2) in a repository with a file in .github/workflows, the watch reads nei
 		"four ticks of 15 s",
 	);
 	const ticksWithAMerge = world.ticks.filter((tick) => mergeCalls(tick.calls).length > 0).map((tick) => tick.number);
-	assert.deepEqual(ticksWithAMerge, [6], "tick 5 reads the state that GitHub has not computed, and tick 6 merges");
+	assert.deepEqual(ticksWithAMerge, [7], "tick 5 reads the unknown state, tick 6 starts the batch and tick 7 merges");
 });
 
 test("(b3) a read of .github/workflows that GitHub refuses stops no read of a pull request: the watch prints one line, each head waits its 60 seconds as in a repository with workflows, and the approved head merges after them", async () => {
@@ -171,7 +178,7 @@ test("(b3) a read of .github/workflows that GitHub refuses stops no read of a pu
 	assert.equal(refused.length, 1, world.lines.join("\n"));
 	assert.match(refused[0] ?? "", /waits 60 seconds as in a repository with workflows: .*HTTP 403/);
 	const ticksWithAMerge = world.ticks.filter((tick) => mergeCalls(tick.calls).length > 0).map((tick) => tick.number);
-	assert.deepEqual(ticksWithAMerge, [6]);
+	assert.deepEqual(ticksWithAMerge, [7]);
 });
 
 test("an issue that is still open one tick after its merge is closed as completed by code, once", async () => {
@@ -192,19 +199,19 @@ for (const sameRepository of [true, false]) {
 		const original = github.databaseId;
 		approveOn(HEAD);
 		world.afterEachTick.push(({ number }) => {
-			if (number === 2) {
+			if (number === 3) {
 				github.databaseId = null;
 			}
-			if (number === 3) {
+			if (number === 4) {
 				github.databaseId = sameRepository ? original : 67890;
 			}
 		});
 		stopAfter(6);
 		assert.equal(await world.watch(), 0, world.lines.join("\n"));
-		const lookups = world.ticks.slice(2).filter(({ calls }) => requestsOf(calls).includes(PULL));
+		const lookups = world.ticks.slice(3).filter(({ calls }) => requestsOf(calls).includes(PULL));
 		assert.deepEqual(
 			lookups.map((tick) => tick.number),
-			sameRepository ? [4] : [],
+			sameRepository ? [5] : [],
 		);
 		assert.equal(github.issues.get(7)?.state, sameRepository ? "closed" : "open");
 	});
@@ -223,7 +230,7 @@ test("a lost repository ID pauses the gate and its return requires fresh reads",
 			github.databaseId = original;
 		}
 	});
-	stopAfter(5);
+	stopAfter(6);
 	assert.equal(await world.watch(), 0, world.lines.join("\n"));
 	const [, second, third, fourth, fifth] = world.ticks.map((tick) => requestsOf(tick.calls));
 	assert.deepEqual([second, third], [[pollOf(ALPHA)], [pollOf(ALPHA)]]);
@@ -246,8 +253,8 @@ test("(c) an approval on an older commit than the head does not count; an approv
 	const ticksWithAMerge = world.ticks.filter((tick) => mergeCalls(tick.calls).length > 0).map((tick) => tick.number);
 	assert.deepEqual(
 		ticksWithAMerge,
-		[4],
-		"the tick after the approval on the head merges: the watch read the state and the checks of the head before",
+		[5],
+		"the approval on the head starts the batch, then the watch confirms it and merges",
 	);
 	assert.deepEqual(actionLines(), [MERGED]);
 });
@@ -294,8 +301,8 @@ test("(e) a rule file that does not parse makes the rule merge: owner, with one 
 	const reads = world.ticks.filter((tick) => requestsOf(tick.calls).includes(`${R}/contents/.github/limen.json`));
 	assert.deepEqual(
 		reads.map((tick) => tick.number),
-		[1, 17, 33],
-		"one read of the rule each 4 minutes of the clock",
+		[1, 17, 33, 34],
+		"one read of the rule each 4 minutes and one before landing",
 	);
 	assert.ok(fixedAt > 33 - 1 && fixedAt <= 34, `merged in the tick after the new rule was read: ${fixedAt}`);
 	assert.deepEqual(actionLines(), [MERGED]);
@@ -392,7 +399,7 @@ test("(j) the files of #11 with an approval on the head: needs-owner and one com
 	assert.ok(question.startsWith(`Please merge pull request [#1](https://github.com/${ALPHA}/pull/1) by hand.`));
 	const path = PROTECTED_FILE_OF_PULL_REQUEST_11;
 	assert.ok(question.includes(`[\`${path}\`](https://github.com/${ALPHA}/blob/${HEAD}/${path})`), question);
-	assert.match(question, /only the owner can merge changes to these protected files/);
+	assert.match(question, /only the owner can merge changes to these files/);
 	assert.ok(question.includes(`<!-- limen-owner-needed -->\n\n${LINE_OF_11}`), question);
 	assert.doesNotMatch(question, /limen-limit|limen-budget/);
 	assert.deepEqual([needsOwner(), github.pullRequests[0]?.state, mergeCalls(github.calls)], [true, "open", []]);
@@ -622,34 +629,25 @@ test("(k) a merge call that GitHub refuses for a clean pull request is not made 
 			github.failWhen = () => undefined;
 		}
 	});
-	stopAfter(15);
+	stopAfter(17);
 	assert.equal(await world.watch(), 0, world.lines.join("\n"));
 	const shaOf = (call: Call) => call.argv.find((part) => part.startsWith("sha="));
 	const triesOfEachTick = world.ticks.flatMap((tick) =>
 		mergeCalls(tick.calls).map((call) => [tick.number, shaOf(call)]),
 	);
 	assert.deepEqual(triesOfEachTick, [
-		[2, `sha=${HEAD}`],
-		[6, `sha=${HEAD}`],
-		[10, `sha=${OLDER}`],
-		[14, `sha=${OLDER}`],
+		[3, `sha=${HEAD}`],
+		[8, `sha=${HEAD}`],
+		[11, `sha=${OLDER}`],
+		[16, `sha=${OLDER}`],
 	]);
-	const ticksOfAWait = [3, 4, 5, 7, 8, 11, 12, 13];
+	const ticksOfAWait = [4, 5, 6, 12, 13, 14];
 	for (const number of ticksOfAWait) {
 		const requests = requestsOf(world.ticks[number - 1]?.calls ?? []);
 		assert.deepEqual(requests, IDLE_TICK_WITH_A_WAITING_PULL_REQUEST, `tick ${number} of a wait`);
 	}
-	const tryAfterTheWait = requestsOf(world.ticks[5]?.calls ?? []);
-	assert.deepEqual(tryAfterTheWait, [
-		...IDLE_TICK_WITH_A_WAITING_PULL_REQUEST,
-		PULL,
-		PULL,
-		`${R}/issues/7`,
-		...CHECKS_OF_THE_HEAD,
-		`${R}/git/ref/heads/run/7`,
-		`${R}/pulls/1/merge`,
-		PULL,
-	]);
+	const tryAfterTheWait = requestsOf(world.ticks[7]?.calls ?? []);
+	assert.deepEqual(tryAfterTheWait, [...atLanding, PULL]);
 	const failed = (head: string, tries: string, wait: string) =>
 		`${ALPHA}#7: the merge of #1 at ${head} failed, ${tries}: ${REFUSED}; code tries again after ${wait}, or when the head changes`;
 	assert.deepEqual(actionLines(), [

@@ -51,6 +51,7 @@ export function hostOfTheQuestion(github: FakeGitHub, token = TOKEN_OF_THE_BUILD
 		mergeFailures: new Map(),
 		pushOnEvents: false,
 		pushFailures: new Map(),
+		baseFailures: new Map(),
 		outage: outageMemoryOf([]),
 		wake: NO_WAKE,
 		commitIdentity: undefined,

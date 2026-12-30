@@ -1,4 +1,4 @@
-import { outcomeOf, whatTheOutcomeDoes } from "../extension/roles.ts";
+import { outcomeOf, type RoleOfAnIssue, whatTheOutcomeDoes } from "../extension/roles.ts";
 import { FULL_COMMIT } from "../host/build.ts";
 import { messageOf } from "../host/error-facts.ts";
 import { type Exec, firstLineOf, isATimeOut } from "../host/exec.ts";
@@ -13,7 +13,7 @@ import {
 	waitingCommentFor,
 } from "./documents.ts";
 import { type Action, type Actor, type Branch, ghCommandFor, runGhCommand } from "./gh.ts";
-import { type BuilderHandoff, type Handoff, type Opens, waitsForOtherIssues } from "./handoff.ts";
+import { type Handoff, type Opens, type TaskHandoff, waitsForOtherIssues } from "./handoff.ts";
 import { knowledgeOfRun } from "./knowledge-record.ts";
 import type { Origin } from "./origin.ts";
 import { type EndedMark, endedMarkLine } from "./run-mark.ts";
@@ -43,7 +43,7 @@ type CommentThatNamesThePullRequest = {
 export type PublicationStep = Action | CommentThatNamesThePullRequest;
 
 const does = (handoff: Handoff) => whatTheOutcomeDoes(handoff.role, outcomeOf(handoff.role, handoff));
-type ReadyHandoff = Extract<BuilderHandoff, { outcome: Opens<"builder"> }>;
+type ReadyHandoff = Extract<TaskHandoff, { outcome: Opens<RoleOfAnIssue> }>;
 export const opensAPullRequest = (handoff: Handoff): handoff is ReadyHandoff =>
 	does(handoff).publishesAPullRequest === true;
 export const endsWithAQuestionToTheOwner = (handoff: Handoff) =>
@@ -111,8 +111,8 @@ export function planPublication(templates: TemplateFiles, handoff: Handoff, run:
 	if (handoff.role !== run.origin.role) {
 		throw new Error(`The handoff is from a ${handoff.role}, but the run is a ${run.origin.role} run.`);
 	}
-	const builder = handoff.role === "builder" && FULL_COMMIT.test(run.commit);
-	const memory = builder ? taskMemoryOfSummary(handoff.summary) : undefined;
+	const leavesCommits = handoff.role !== "reviewer" && FULL_COMMIT.test(run.commit);
+	const memory = leavesCommits ? taskMemoryOfSummary(handoff.summary) : undefined;
 	const ordinary = memory ? { ...handoff, summary: memory.report } : handoff;
 	return [...pullRequests(templates, ordinary, run), ...report(templates, ordinary, run, memory?.footer)];
 }

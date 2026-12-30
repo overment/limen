@@ -142,7 +142,7 @@ test("an issue with the retired label role:researcher prints one line in the fir
 	assert.equal(await world.watch(), 0);
 	assert.deepEqual(beta.issues.get(6)?.labels, ["run:mac", "needs-owner"]);
 	assert.deepEqual(linesOf(world, 6), [
-		`${BETA}#6: skipped while its labels are bad: The role "researcher" does not exist. The roles are: builder.`,
+		`${BETA}#6: skipped while its labels are bad: The role "researcher" does not exist. The roles are: builder, maintainer.`,
 	]);
 	assert.deepEqual(linesAfterEachTick, [1, 1, 1, 1, 1]);
 	const restRequestsOf6 = world.ticks.map(

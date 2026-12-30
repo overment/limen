@@ -19,7 +19,8 @@ import { ALPHA, FAKE_MODEL, watchWorld } from "./watch-world.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const A_PROCESS_THAT_DOES_NOT_EXIST = 2_147_483_646;
-const KNOWN = "repositories, pushOnEvents, taskOwnerIds, targetBranches, machine, places, limits, engine";
+const KNOWN =
+	"repositories, pushOnEvents, taskOwnerIds, targetBranches, baseArtifacts, machine, places, limits, engine";
 const A_DAY_MS = 86_400_000;
 
 test("a wrong configuration file names its field, and limen watch exits with 4 before any call to GitHub", async () => {

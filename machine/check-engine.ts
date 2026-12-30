@@ -3,13 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sameName } from "../github/names.ts";
 import { COMMAND_NAME } from "../host/command-name.ts";
-import {
-	type Bridge,
-	bridgeOf,
-	ENGINE_BINARY_WHEN_NONE_IS_NAMED,
-	packagesOfTheEngine,
-	QUIET_AND_UNTRUSTED,
-} from "../host/engine.ts";
+import { type Bridge, bridgeOf, ENGINE_BINARY_WHEN_NONE_IS_NAMED, oneAnswer } from "../host/engine.ts";
 import { messageOf } from "../host/error-facts.ts";
 import { type Answer, type Exec, isATimeOut } from "../host/exec.ts";
 import { type EngineToJudge, type OwnTools, ownToolsOf, refusedOwnToolsOf } from "../host/own-tools.ts";
@@ -19,14 +13,10 @@ import type { Check, CheckResult } from "./check.ts";
 import type { DoctorFacts } from "./doctor-facts.ts";
 
 export const ENGINE_ANSWERS_WITHIN_MS = 90_000;
-const ONE_ANSWER_AND_AN_END = ["--print", "--no-session", "--no-tools"];
 const SHORT_PROMPT = "Answer with one word: ready";
 
 export const engineProbeArgv = (engine: EngineModel, bridge: Bridge, extensions: readonly string[] = []): string[] => [
-	...ONE_ANSWER_AND_AN_END,
-	...QUIET_AND_UNTRUSTED,
-	...packagesOfTheEngine({ provider: engine.provider, bridge, extensions }),
-	...["--provider", engine.provider, "--model", engine.model, "--thinking", engine.thinking],
+	...oneAnswer({ ...engine, bridge, extensions }),
 	SHORT_PROMPT,
 ];
 

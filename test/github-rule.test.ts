@@ -47,11 +47,11 @@ test("a file that does not parse, is not one object, has an unknown field or an 
 		["null", "does not hold one JSON object"],
 		[
 			'{ "merge": "ready", "auto": true }',
-			'has the field "auto", which is not known; the known fields are review, merge, method, context, knowledge',
+			'has the field "auto", which is not known; the known fields are review, merge, method, context, knowledge, maintainer',
 		],
 		[
 			'{ "merge": "ready", "busy": ["contract/index.json"] }',
-			'has the field "busy", which is not known; the known fields are review, merge, method, context, knowledge',
+			'has the field "busy", which is not known; the known fields are review, merge, method, context, knowledge, maintainer',
 		],
 		['{ "merge": "always" }', 'has "always" in the field "merge", which is not one of owner, approved, ready'],
 		['{ "review": true }', 'has true in the field "review", which is not one of label, always, never'],

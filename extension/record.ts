@@ -3,18 +3,16 @@ import {
 	appendFileSync,
 	closeSync,
 	existsSync,
-	fstatSync,
 	linkSync,
 	lstatSync,
 	mkdirSync,
 	openSync,
 	renameSync,
-	statSync,
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import { openFolderWithNoLink } from "./open-no-link.ts";
+import { openFolderWithNoLink, pinnedFolderPath } from "./open-no-link.ts";
 
 export const COMPLAINT_FILES = ["complaint-1.txt", "complaint-2.txt", "complaint-3.txt"] as const;
 export const STATUS_FILE = "status.json";
@@ -29,10 +27,13 @@ export const SANDBOX_SETTINGS_FILE = "sandbox.json";
 export const SANDBOX_PROFILE_FILE = "sandbox.sb";
 export const SANDBOX_ARGUMENTS_FILE = "sandbox.bwrap.json";
 export const ENGINE_OUTPUT_FILE = "engine.jsonl";
+export const SCOUT_OFFER_FILE = "scout-offer";
 export const LOCAL_SCOUT_USAGE_FILE = "local-scout.jsonl";
 export const SESSION_FOLDER = "session";
 export const AGENT_FOLDER = "pi-agent";
 export const ISSUE_TEXT_FILE = "issue.json";
+export const BOUNDARY_FILE = "boundary.json";
+export const FETCHED_BASES_FILE = "fetched-bases.json";
 export const NOTES_FILE = "notes.jsonl";
 export const NOTES_GOT_FILE = "notes-got.json";
 const LOG_FILE = "log";
@@ -50,10 +51,8 @@ export function inPrivateRecord<T>(dir: string, use: (path: string) => T): T | u
 	const folder = process.platform === "darwin" ? absolute.replace(/^\/(var|tmp)\//, "/private/$1/") : absolute;
 	const fd = openFolderWithNoLink(folder);
 	try {
-		const { dev, ino } = fstatSync(fd, { bigint: true });
-		const path = process.platform === "darwin" ? `/.vol/${dev}/${ino}` : `/proc/self/fd/${fd}`;
-		const pinned = statSync(path, { bigint: true });
-		return pinned.dev === dev && pinned.ino === ino ? use(path) : undefined;
+		const path = pinnedFolderPath(fd);
+		return path ? use(path) : undefined;
 	} finally {
 		closeSync(fd);
 	}

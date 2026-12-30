@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { outcomesOf } from "../extension/roles.ts";
+import { outcomesOf, ROLES_THAT_AN_ISSUE_ASKS_FOR } from "../extension/roles.ts";
 import {
 	CUT_NOTE,
 	commentFor,
@@ -250,6 +250,11 @@ test("the templates of the package have no component, and the summary is the onl
 		"comment.builder.continue",
 		"comment.builder.nothing-to-do",
 		"comment.builder.waits",
+		"comment.maintainer.blocked",
+		"comment.maintainer.continue",
+		"comment.maintainer.nothing-to-do",
+		"comment.maintainer.waits",
+		"landing-diagnosis",
 		"pull-request-comment",
 		"review.approve",
 		"review.request-changes",
@@ -266,12 +271,14 @@ test("the templates of the package have no component, and the summary is the onl
 	assert.equal(readdirSync(join(TEMPLATES_OF_THIS_PACKAGE, "documents")).length, templates.documents.size);
 });
 
-test("each outcome of a builder and each verdict of a reviewer has its template, because no check runs when the templates load", () => {
+test("each outcome of a builder or a maintainer and each verdict of a reviewer has its template, because no check runs when the templates load", () => {
 	const needed = [
-		...outcomesOf("builder").map((outcome) => `comment.builder.${outcome}`),
+		...ROLES_THAT_AN_ISSUE_ASKS_FOR.flatMap((role) =>
+			[...outcomesOf(role), "ready.unlinked", "waits"].map((outcome) => `comment.${role}.${outcome}`),
+		),
 		...outcomesOf("reviewer").flatMap((verdict) => [`review.${verdict}`, `comment.reviewer.${verdict}`]),
 	];
-	assert.equal(needed.length, 9);
+	assert.equal(needed.length, 17);
 	assert.deepEqual(
 		needed.filter((name) => !templates.documents.has(name)),
 		[],

@@ -10,6 +10,7 @@ const CHECKOUT_BELOW_THE_FOLDER_OF_THE_ENGINE = "code";
 const BEHAVIOR_NAMED_IN_THE_ISSUE = /^Fake engine: (\S+)$/m;
 const GIT_CONFIG_IN_THE_RUN_FOLDER = "fake-engine.gitconfig";
 const IDENTITY_WHEN_THE_CLONE_HAS_NONE = "[user]\n\tname = Fake Engine\n\temail = fake-engine@example.com\n";
+const roleOfTheRun = process.env.LIMEN_ROLE === "maintainer" ? "maintainer" : "builder";
 const LONGER_THAN_ANY_TEST_MS = 120_000;
 const SQUASH_THEN_WAIT_TO_FINISH = "squash-then-wait-to-finish";
 const BEHAVIORS_THAT_SQUASH = ["squash-when-the-test-says-go-on", SQUASH_THEN_WAIT_TO_FINISH];
@@ -105,9 +106,9 @@ async function notesAsTheExtensionGivesThem(): Promise<string> {
 
 function finish(notes: string) {
 	const outcome = behavior === FINISH_READY_FAST ? "ready-fast" : "ready";
-	writeWhole("status.json", `${JSON.stringify({ state: "done", detail: outcome, role: "builder" })}\n`);
+	writeWhole("status.json", `${JSON.stringify({ state: "done", detail: outcome, role: roleOfTheRun })}\n`);
 	const handoff = {
-		role: "builder",
+		role: roleOfTheRun,
 		outcome,
 		summary: `Added hello.txt. The issue asked for it.\n\n- \`git log\` shows the commit.${notes && `\n\n${notes}`}`,
 	};
@@ -116,7 +117,7 @@ function finish(notes: string) {
 
 function commitAStepAndContinue() {
 	commit(FILE_OF_THE_FIRST_STEP);
-	writeWhole("status.json", `${JSON.stringify({ state: "done", detail: CONTINUE, role: "builder" })}\n`);
+	writeWhole("status.json", `${JSON.stringify({ state: "done", detail: CONTINUE, role: roleOfTheRun })}\n`);
 	const footer = /^Fake memory: checkpoint$/m.test(task)
 		? [
 				"",
@@ -136,7 +137,7 @@ function commitAStepAndContinue() {
 				"```",
 			].join("\n")
 		: "";
-	const handoff = { role: "builder", outcome: CONTINUE, summary: SUMMARY_OF_A_CONTINUE + footer };
+	const handoff = { role: roleOfTheRun, outcome: CONTINUE, summary: SUMMARY_OF_A_CONTINUE + footer };
 	writeWhole("result.json", `${JSON.stringify(handoff, null, 2)}\n`);
 }
 
@@ -175,7 +176,7 @@ process.chdir(CHECKOUT_BELOW_THE_FOLDER_OF_THE_ENGINE);
 say({ type: "session", behavior });
 const endsBeforeATool = theProviderIsDown || BEHAVIORS_THAT_END_BEFORE_A_TOOL.includes(behavior);
 const statusAtTheStart = endsBeforeATool ? { state: "working", detail: "", tools: 0 } : STATUS_AFTER_ONE_TOOL;
-writeWhole("status.json", `${JSON.stringify({ ...statusAtTheStart, role: "builder" })}\n`);
+writeWhole("status.json", `${JSON.stringify({ ...statusAtTheStart, role: roleOfTheRun })}\n`);
 if (behavior === "die") {
 	process.exit(3);
 }
@@ -234,23 +235,29 @@ if (behavior === CONTINUE_THEN_DIE_ONCE && !existsSync(FILE_OF_THE_RUN_THAT_DIES
 	commit(FILE_OF_THE_RUN_THAT_DIES);
 	process.exit(3);
 }
+if (behavior === "nothing-to-do") {
+	const handoff = { role: roleOfTheRun, outcome: behavior, summary: "The guides already say it." };
+	writeWhole("result.json", `${JSON.stringify(handoff, null, 2)}\n`);
+	say({ type: "agent_settled" });
+	process.exit(0);
+}
 const [, needed] = NEEDS_ISSUES_ONCE.exec(behavior) ?? [];
 if (needed && !existsSync(FILE_OF_THE_FIRST_STEP)) {
 	commit(FILE_OF_THE_FIRST_STEP);
 	const prerequisites = needed.split("-").map(Number);
-	const handoff = { role: "builder", outcome: "blocked", summary: "The parser must land first.", prerequisites };
+	const handoff = { role: roleOfTheRun, outcome: "blocked", summary: "The parser must land first.", prerequisites };
 	writeWhole("result.json", `${JSON.stringify(handoff, null, 2)}\n`);
 	say({ type: "agent_settled" });
 	process.exit(0);
 }
 const notes = BEHAVIORS_THAT_GET_A_NOTE.includes(behavior) ? await notesAsTheExtensionGivesThem() : "";
 if (behavior === WAIT_AFTER_A_NOTE) {
-	await wait(LONGER_THAN_ANY_TEST_MS);
+	await untilTheTestSaysGoOn();
 }
 const asksTheOwner = behavior === ASK_THE_OWNER_AFTER_A_NOTE || behavior === "ask-the-owner";
 if (asksTheOwner && !ANSWER_IN_THE_TASK.test(task)) {
 	const summary = "The issue names no color.\n\nWhich color?";
-	writeWhole("result.json", `${JSON.stringify({ role: "builder", outcome: "blocked", summary }, null, 2)}\n`);
+	writeWhole("result.json", `${JSON.stringify({ role: roleOfTheRun, outcome: "blocked", summary }, null, 2)}\n`);
 	say({ type: "agent_settled" });
 	process.exit(0);
 }

@@ -10,8 +10,9 @@ export type EntryAtACommit =
 type EntryOf = (path: string) => EntryAtACommit;
 
 export type ProjectFile = { readonly path: string; readonly text: string; readonly bytes: number };
+type OtherFieldsOfTheRule = { readonly knowledge?: readonly Reference[]; readonly maintainer?: string };
 type ProjectFiles =
-	| { readonly files: readonly ProjectFile[]; readonly knowledge?: readonly Reference[] }
+	| ({ readonly files: readonly ProjectFile[] } & OtherFieldsOfTheRule)
 	| { readonly fault: string; readonly fileToChange: string | undefined };
 
 export const projectTextCannotBeBuilt = (repository: string, at: string, fault: string) =>
@@ -43,7 +44,7 @@ function textOf(entry: EntryAtACommit): Text {
 }
 
 type List =
-	| { readonly paths: readonly string[]; readonly knowledge?: readonly Reference[] }
+	| { readonly paths: readonly string[]; readonly otherFields?: OtherFieldsOfTheRule }
 	| { readonly fault: string; readonly fileToChange: string };
 
 function listOf(entryOf: EntryOf, rule: string): List {
@@ -57,8 +58,10 @@ function listOf(entryOf: EntryOf, rule: string): List {
 		return { fault: `${rule} ${text.fault}, ${whyNotKnown}`, fileToChange: RULE_FILE };
 	}
 	const read = ruleOfFile(text.text);
+	const { knowledge, maintainer } = read;
+	const otherFields = { ...(knowledge ? { knowledge } : {}), ...(maintainer ? { maintainer } : {}) };
 	return read.problem === undefined
-		? { paths: read.context, ...(read.knowledge ? { knowledge: read.knowledge } : {}) }
+		? { paths: read.context, otherFields }
 		: { fault: `${rule} ${read.problem}, ${whyNotKnown}`, fileToChange: RULE_FILE };
 }
 
@@ -95,7 +98,7 @@ export function projectFilesOf(entryOf: EntryOf, link?: FileLink): ProjectFiles 
 			fileToChange: undefined,
 		};
 	}
-	return { files, ...(list.knowledge ? { knowledge: list.knowledge } : {}) };
+	return { files, ...list.otherFields };
 }
 
 const KIND_OF_A_MODE: Readonly<Record<string, EntryAtACommit["kind"]>> = {

@@ -3,7 +3,7 @@ import { withoutSecrets } from "../github/without-secrets.ts";
 import type { LocalScoutUsage } from "./local-scout-usage.ts";
 
 type Parent = { readonly traceId: string; readonly spanId: string };
-type Times = { readonly started: number | undefined; readonly endedAt: number | null };
+type Metrics = NonNullable<LocalScoutUsage["metrics"]>;
 
 const INTERNAL_SPAN = 1;
 const STATUS_OK = 1;
@@ -36,20 +36,86 @@ export function scoutTotals(scouts: readonly LocalScoutUsage[]) {
 	}));
 }
 
+function metadata(fields: Readonly<Record<string, string | number | boolean | undefined>>) {
+	return Object.entries(fields).flatMap(([key, value]) =>
+		value === undefined ? [] : [attribute(`langfuse.observation.metadata.${key}`, String(value))],
+	);
+}
+
+function measurements({ metrics, report }: LocalScoutUsage) {
+	if (!metrics) {
+		return [];
+	}
+	const { requests, tools, batch, afterBatch, repeatOf, reportBytes, sourceBytes } = metrics;
+	const recordedBytes = Buffer.byteLength(report);
+	const queues = requests.flatMap(({ queueMs }) => (queueMs === undefined ? [] : [queueMs]));
+	const queueMs = queues.length && queues.length === requests.length ? queues.reduce((a, b) => a + b, 0) : undefined;
+	return metadata({
+		scoutBatch: batch,
+		scoutId: metrics.scoutId,
+		background: metrics.background,
+		afterBatch,
+		repeatOf,
+		exactRepeat: repeatOf > 0,
+		afterReturn: afterBatch > 0,
+		modelCalls: requests.length,
+		modelWaitMs: requests.reduce((sum, call) => sum + call.end - call.start, 0),
+		serverQueueMs: queueMs,
+		queueSamples: queues.length,
+		endReason: metrics.reason,
+		searchLimit: metrics.searchLimit,
+		toolKinds: [...new Set(tools)].join(",") || "none",
+		sourceBytes,
+		reportBytes,
+		recordedBytes,
+		reportClipped: reportBytes < sourceBytes,
+		recordClipped: recordedBytes < reportBytes,
+	});
+}
+
+function requestSpans(parent: Parent, session: string, requests: Metrics["requests"]) {
+	return requests.map(({ start, end, finish, queueMs, tokens }, index) => {
+		const digest = createHash("sha256").update(`${parent.spanId}:request:${index}`).digest("hex");
+		const failed = ["timeout", "cancelled", "stopped", "unavailable", "content_filter"].includes(finish);
+		return {
+			traceId: parent.traceId,
+			parentSpanId: parent.spanId,
+			spanId: digest.slice(0, SPAN_HEX_DIGITS),
+			name: "limen.local-scout.request",
+			kind: INTERNAL_SPAN,
+			startTimeUnixNano: unixNanos(start),
+			endTimeUnixNano: unixNanos(end),
+			status: { code: failed ? STATUS_ERROR : STATUS_OK },
+			attributes: [
+				attribute("session.id", session),
+				attribute("langfuse.observation.type", "span"),
+				...metadata({
+					turn: index + 1,
+					finishReason: finish,
+					clientWaitMs: end - start,
+					serverQueueMs: queueMs,
+					inputTokens: tokens?.input,
+					outputTokens: tokens?.output,
+					cacheReadTokens: tokens?.cacheRead,
+				}),
+			],
+		};
+	});
+}
+
 export function scoutSpans(
 	parent: Parent,
 	session: string,
-	{ started, endedAt }: Times,
+	leadModel: string | undefined,
 	scouts: readonly LocalScoutUsage[],
 	secrets: readonly string[],
 ) {
 	const clean = (text: string) => withoutSecrets(text, secrets);
-	const inside = scouts.filter(({ start, end }) => started && endedAt && start >= started && end <= endedAt);
-	return inside.map((scout, index) => {
+	return scouts.flatMap((scout, index) => {
 		const { input, output, cacheRead } = scout;
 		const usage = { input, output, input_cached_tokens: cacheRead, total: input + output + cacheRead };
 		const digest = createHash("sha256").update(`${parent.traceId}:local-scout:${index}`).digest("hex");
-		return {
+		const generation = {
 			traceId: parent.traceId,
 			parentSpanId: parent.spanId,
 			spanId: digest.slice(0, SPAN_HEX_DIGITS),
@@ -65,6 +131,12 @@ export function scoutSpans(
 				attribute("langfuse.observation.usage_details", JSON.stringify(usage)),
 				attribute("langfuse.observation.cost_details", JSON.stringify(NO_COST)),
 				attribute("langfuse.observation.metadata.costSource", "local"),
+				...metadata({
+					scoutVariant: scout.variant ?? "unknown",
+					trial: scout.variant === "guided" ? "brief" : undefined,
+					leadModel: clean(leadModel ?? "unknown"),
+				}),
+				...measurements(scout),
 				attribute("langfuse.observation.metadata.reasoningEffort", clean(scout.reasoningEffort)),
 				attribute("langfuse.observation.metadata.scoutStatus", clean(scout.status)),
 				attribute("langfuse.observation.metadata.toolCalls", String(scout.toolCalls)),
@@ -72,5 +144,6 @@ export function scoutSpans(
 				attribute("langfuse.observation.output", JSON.stringify(clean(scout.report))),
 			],
 		};
+		return [generation, ...requestSpans(generation, session, scout.metrics?.requests ?? [])];
 	});
 }

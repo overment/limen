@@ -134,8 +134,22 @@ export const labelsCheck = (reading: Reading, repository: string): Check => ({
 	run: () => labelsResult(reading, repository),
 });
 
-const FIELDS_OF_THE_RULE = "review, merge, method, context and knowledge";
+const FIELDS_OF_THE_RULE = "review, merge, method, context, knowledge and maintainer";
 const contextInWords = (count: number) => `Context: ${count} listed ${count === 1 ? "file" : "files"}.`;
+
+function maintainerInWords(reading: Reading, place: string): string {
+	const { machine } = reading.settings();
+	const here = machine.places.includes(place)
+		? "this machine serves it, so the watch opens upkeep issues"
+		: "this machine does not serve it";
+	return ` Maintainer: at the place ${place}; ${here}.`;
+}
+
+function whyNoUpkeep(reading: Reading, repository: string): string | undefined {
+	const isPinned = reading.settings().taskOwnerIds?.[repository.toLowerCase()] !== undefined;
+	const field = isPinned ? "taskOwnerIds" : "targetBranches";
+	return isPinned || reading.targetBranch(repository) !== undefined ? field : undefined;
+}
 
 function ruleResult(reading: Reading, repository: string): CheckResult {
 	const read = reading.rule(repository);
@@ -160,7 +174,18 @@ function ruleResult(reading: Reading, repository: string): CheckResult {
 			fix: `Correct ${RULE_FILE} on the default branch. Its fields are ${FIELDS_OF_THE_RULE}.`,
 		};
 	}
-	return { status: "pass", detail: `${ruleInWords(read.rule)} ${contextInWords(read.context.length)}` };
+	const rule = `${ruleInWords(read.rule)} ${contextInWords(read.context.length)}`;
+	if (read.maintainer === undefined) {
+		return { status: "pass", detail: rule };
+	}
+	const field = whyNoUpkeep(reading, repository);
+	return field === undefined
+		? { status: "pass", detail: `${rule}${maintainerInWords(reading, read.maintainer)}` }
+		: {
+				status: "warning",
+				detail: `${rule} The field maintainer has no effect, because this machine names the repository in ${field}.`,
+				fix: `Remove "maintainer" from ${RULE_FILE}, or the repository from ${field}.`,
+			};
 }
 
 export const ruleCheck = (reading: Reading, repository: string): Check => ({

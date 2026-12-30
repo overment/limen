@@ -7,6 +7,7 @@ import type { SecretStore } from "../apps/file-store.ts";
 import { labelsOfAMachine } from "../github/names.ts";
 import type { Call, Exec } from "../host/exec.ts";
 import { execOf } from "../host/exec.ts";
+import type { Batch, Verification } from "../host/landing-check.ts";
 import { limenPlacesOf } from "../host/limen-home.ts";
 import { localRunsHere } from "../host/machine.ts";
 import { processAlive, stopProcessTree } from "../host/process.ts";
@@ -17,6 +18,7 @@ import { LONGEST_COMMAND_RUN_IN_A_TEST_MS, theBuilderAppIn } from "./command-wor
 import {
 	apiPathOf,
 	BUILDER_OF_THE_WORLDS,
+	branchHead,
 	type FakeGitHub,
 	fakeGitHub,
 	fieldOf,
@@ -82,6 +84,11 @@ function repositoriesIn(base: string, names: readonly string[]): WatchRepository
 		const bare = join(base, `${name.replace("/", "-")}.git`);
 		copyOfRemoteWithFirstCommit(bare);
 		const github = fakeGitHub(name, bare);
+		github.pollNamesTheBases = true;
+		github.previewTree = () => "a".repeat(40);
+		github.mergeIntoBase = (pull) => {
+			pull.mergeCommit = branchHead(bare, pull.base) ?? "";
+		};
 		github.tokenRequired = true;
 		github.writer = BUILDER_OF_THE_WORLDS;
 		return { name, bare, github };
@@ -145,6 +152,13 @@ function watchFolder() {
 	return tempFolderOfATest("limen-watch-", (folder) => stopTheLiveEnginesIn(join(folder, RUNS_FOLDER_OF_THE_WORLD)));
 }
 
+export const pass = ({ heads }: Batch): Verification => ({
+	passed: true,
+	trees: Object.fromEntries(heads.map(({ pullRequest }) => [pullRequest, "a".repeat(40)])),
+	included: heads.map(({ pullRequest }) => pullRequest),
+	conflicts: [],
+});
+
 export function watchWorld(names: readonly string[], choices: WatchChoices = {}) {
 	const { store, api } = choices;
 	const base = watchFolder();
@@ -167,6 +181,7 @@ export function watchWorld(names: readonly string[], choices: WatchChoices = {})
 	let gitCounted = 0;
 	const parts: WatchParts = {
 		gh: exec,
+		verifyLanding: async (_, batch) => pass(batch),
 		git: recordedIn(gitCalls, execOf("git")),
 		environment: { PATH: process.env.PATH, LIMEN_RUNS_DIR: runsRoot, LIMEN_ENGINE_BINARY: FAKE_ENGINE },
 		...theBuilderAppIn(home),

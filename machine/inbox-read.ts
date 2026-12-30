@@ -2,7 +2,7 @@ import { basename, dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { botLoginOf } from "../apps/token.ts";
 import { fieldsOf, labelNamesOf, numberIn, readObject, readPages, textIn } from "../github/api-json.ts";
-import { inputKindOf } from "../github/comments.ts";
+import { collaboratorsLookedUpOnce, inputKindOf } from "../github/comments.ts";
 import { NEEDS_OWNER_LABEL, ROLE_PREFIX, readLabels, sameName } from "../github/names.ts";
 import { PERMISSIONS, type Permission } from "../github/triggers.ts";
 import { withoutSecrets } from "../github/without-secrets.ts";
@@ -45,7 +45,13 @@ function permissions(gh: Exec, repository: string) {
 	};
 }
 
-function commentOf(value: unknown, issue: string, permissionOf: ReturnType<typeof permissions>, scope: Scope) {
+function commentOf(
+	value: unknown,
+	issue: string,
+	permissionOf: ReturnType<typeof permissions>,
+	isACollaborator: ReturnType<typeof collaboratorsLookedUpOnce>,
+	scope: Scope,
+) {
 	const fields = fieldsOf(value, "comment");
 	const user = fieldsOf(fields.user, "author");
 	const login = textIn(user, "login", "author");
@@ -75,7 +81,7 @@ function commentOf(value: unknown, issue: string, permissionOf: ReturnType<typeo
 		isBot: user.type === "Bot",
 		at: valid ? at : Number.NaN,
 	};
-	return { ...comment, input: inputKindOf(comment, permissionOf) !== undefined };
+	return { ...comment, input: inputKindOf(comment, permissionOf, isACollaborator) !== undefined };
 }
 
 function openIssues(gh: Exec, path: string, api: string) {
@@ -124,6 +130,7 @@ function observe(gh: Exec, repository: string, observedAt: number, scope: Scope)
 		throw new Error("Repository identity changed");
 	}
 	const permissionOf = permissions(gh, repository);
+	const isACollaborator = collaboratorsLookedUpOnce(gh, repository);
 	const open = openIssues(gh, path, scope.api);
 	const issues: HeldIssue[] = [];
 	for (const { id, number, labels, row } of open) {
@@ -135,7 +142,7 @@ function observe(gh: Exec, repository: string, observedAt: number, scope: Scope)
 		}
 		const issue = `${path}/issues/${number}`;
 		const comments = readPages(gh, `${issue}/comments?per_page=100`, "comments").map((comment) =>
-			commentOf(comment, issue, permissionOf, scope),
+			commentOf(comment, issue, permissionOf, isACollaborator, scope),
 		);
 		issues.push({
 			id,

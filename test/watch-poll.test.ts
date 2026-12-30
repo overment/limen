@@ -76,6 +76,31 @@ test("an idle tick costs one GraphQL poll and one git fetch of the locks for eac
 	assert.equal(world.ticks.at(-1)?.stop?.aborted, true, "a stop signal ends the sleep between ticks at once");
 });
 
+test("a new stop beyond the previous issue count reaches the very next tick, even after a quiet poll", async () => {
+	const world = watchWorld([ALPHA]);
+	world.writeConfig({ repositories: [ALPHA], engine: FAKE_MODEL });
+	const github = world.githubOf(ALPHA);
+	world.afterEachTick.push((tick) => {
+		if (tick.number === 1) {
+			for (let number = 1; number <= 67; number++) {
+				github.addIssue({ number });
+			}
+			github.addIssue({ number: 68, labels: ["run:mac", "stop"] });
+		}
+		if (tick.number === 3) {
+			world.controller.abort();
+		}
+	});
+	assert.equal(await world.watch(), 0);
+	const ticks = world.ticks.map((tick) => requestsOf(tick.calls));
+	assert.deepEqual(
+		ticks.map((paths) => paths.filter((p) => p === pollOf(ALPHA)).length),
+		[1, 2, 1],
+	);
+	assert.ok(ticks[1]?.includes(`repos/${ALPHA}/issues/68`));
+	assert.ok(!world.lines.some((line) => line.includes("claimed attempt")));
+});
+
 test("a repository whose list fails and an issue whose read fails print one line each, and the tick goes on for the others", async () => {
 	const world = watchWorld([ALPHA, BETA]);
 	world.writeConfig({ repositories: [ALPHA, BETA], engine: FAKE_MODEL });
@@ -180,7 +205,7 @@ test("the watch asks once for each invalid or conflicting issue role and never s
 		for (const role of roles) {
 			assert.ok(body.includes(role), body);
 		}
-		assert.match(body, /Valid issue roles: builder\./);
+		assert.match(body, /Valid issue roles: builder, maintainer\./);
 		assert.match(body, /<!-- limen-owner-needed -->/);
 		assert.match(body, /@octo/);
 		assert.equal(lockIn(remoteOf(world, BETA), number), undefined);

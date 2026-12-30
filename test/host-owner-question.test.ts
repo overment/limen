@@ -771,9 +771,9 @@ function issueThatNeedsTheOwner(author = PERSON) {
 }
 
 const mentionOfAMergeByHand = (login: string) =>
-	`@${login}: if you reply before the next run, Limen removes \`needs-owner\` and starts a new run with your reply.`;
+	`@${login}: if a person who may start work replies before the next run, Limen removes \`needs-owner\` and starts a new run with that reply.`;
 const mentionOf = (login: string) =>
-	`@${login}: your next comment here is the answer. It removes \`needs-owner\` and starts a new run.`;
+	`@${login}: the next comment here of a person who may start work is the answer, unless it starts with a mention of somebody. It removes \`needs-owner\` and starts a new run.`;
 
 test("a question mentions the person who made the newest request of its issue, and always holds the line of a question", () => {
 	const github = issueThatNeedsTheOwner();

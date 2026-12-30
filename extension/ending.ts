@@ -1,6 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { GIT_TIME_LIMIT_MS, variablesThatKeepGitInTheCheckout, withoutLocalGitVariables } from "./git-environment.ts";
+import {
+	changesOutsideTheRole,
+	fetchedBasesIn,
+	type GuideBoundary,
+	questionAboutTheGuides,
+	refusalOfTheChanges,
+} from "./guide-boundary.ts";
 import { readProposal } from "./knowledge-proposal.ts";
 import type { Pi, SettleEvent, ToolResult } from "./pi-api.ts";
 import { faultOfThePrerequisites, issuesNamedIn } from "./prerequisites.ts";
@@ -14,6 +21,7 @@ type Ending = {
 	readonly record: RunRecord;
 	readonly status: RunStatus;
 	readonly checkouts: readonly string[];
+	readonly boundary?: GuideBoundary | undefined;
 };
 type Handoff = Readonly<Record<string, unknown>>;
 
@@ -22,6 +30,8 @@ export const REFUSED_FINISH = "finish did not end the run. The checkout has file
 const WHY_IN_THE_LOG = {
 	files: "the checkout has files that are not committed",
 	prerequisites: "its prerequisites cannot be used",
+	guides: "the run changed files that its role may not change",
+	corrections: "the run changed a guide that every run loads, and finish asks once if its own change needs that",
 } as const;
 const AFTER_THE_REFUSAL =
 	"Commit what belongs to the task and delete the rest, then call finish again. If you cannot, call finish with the outcome blocked.";
@@ -46,20 +56,51 @@ function leavesItsWorkOnTheBranch(run: Ending, handoff: Handoff): boolean {
 	return does.publishesAPullRequest === true || theNextRunGoesOnFromIt;
 }
 
-function refusalOf(run: Ending, handoff: Handoff): string | undefined {
+type Refusal = {
+	readonly why: keyof typeof WHY_IN_THE_LOG;
+	readonly says: string;
+	readonly asksAbout?: readonly string[];
+};
+type AskedAbout = ReadonlySet<string>;
+
+function listedWithinTheLimit(files: readonly string[]): string[] {
+	const listed = files.slice(0, MOST_UNCOMMITTED_FILES_LISTED);
+	return files.length > listed.length ? [...listed, `and ${files.length - listed.length} more`] : listed;
+}
+
+function refusalOfTheGuides(run: Ending, asked: AskedAbout): Refusal | undefined {
+	const { role, checkouts } = run;
+	if (!run.boundary) {
+		return undefined;
+	}
+	const boundary = { ...run.boundary, fetchedBases: fetchedBasesIn(run.record.dir) };
+	const outside = checkouts.flatMap((folder) => changesOutsideTheRole(role, boundary, folder));
+	const never = outside.filter((change) => !change.mayFollowFromTheTask).map(({ path }) => path);
+	if (never.length > 0) {
+		return { why: "guides", says: refusalOfTheChanges(role, boundary, listedWithinTheLimit(never)) };
+	}
+	const asksAbout = outside.map(({ path }) => path).filter((path) => !asked.has(path));
+	return asksAbout.length > 0
+		? { why: "corrections", says: questionAboutTheGuides(boundary, listedWithinTheLimit(asksAbout)), asksAbout }
+		: undefined;
+}
+
+function refusalOfTheFiles(run: Ending, asked: AskedAbout): Refusal | undefined {
+	const files = run.checkouts.flatMap(uncommittedFilesOf);
+	if (files.length > 0) {
+		return { why: "files", says: [REFUSED_FINISH, ...listedWithinTheLimit(files), AFTER_THE_REFUSAL].join("\n") };
+	}
+	return refusalOfTheGuides(run, asked);
+}
+
+function refusalOf(run: Ending, handoff: Handoff, asked: AskedAbout): Refusal | undefined {
 	const named = outcomeOf(run.role, handoff);
 	const canWait = whatTheOutcomeDoes(run.role, named).canWaitForIssues === true;
 	const fault = faultOfThePrerequisites({ named, canWait }, handoff.prerequisites);
 	if (fault) {
-		return fault;
+		return { why: "prerequisites", says: fault };
 	}
-	const files = leavesItsWorkOnTheBranch(run, handoff) ? run.checkouts.flatMap(uncommittedFilesOf) : [];
-	if (files.length === 0) {
-		return undefined;
-	}
-	const listed = files.slice(0, MOST_UNCOMMITTED_FILES_LISTED);
-	const notListed = files.length > listed.length ? [`and ${files.length - listed.length} more`] : [];
-	return [REFUSED_FINISH, ...listed, ...notListed, AFTER_THE_REFUSAL].join("\n");
+	return leavesItsWorkOnTheBranch(run, handoff) ? refusalOfTheFiles(run, asked) : undefined;
 }
 
 function accept(run: Ending, handoff: Handoff, shutdown?: () => void): ToolResult {
@@ -97,9 +138,10 @@ function askerForFinish(run: Ending, acceptTheHeldHandoff: () => void) {
 export function wireEnding(pi: Pi, run: Ending) {
 	const reminder = readFileSync(new URL("../prompts/reflection.md", import.meta.url), "utf8").trim();
 	let reflection: "due" | "sent" | "seen" = "due";
+	const guidesAskedAbout = new Set<string>();
 	let held: { readonly handoff: Handoff; readonly shutdown: (() => void) | undefined } | undefined;
 	const acceptTheHeldHandoff = () => {
-		if (held && !refusalOf(run, held.handoff)) {
+		if (held && !refusalOf(run, held.handoff, guidesAskedAbout)) {
 			accept(run, held.handoff, held.shutdown);
 		}
 	};
@@ -115,12 +157,13 @@ export function wireEnding(pi: Pi, run: Ending) {
 			if (signal instanceof AbortSignal && signal.aborted) {
 				return reply("finish was cancelled.");
 			}
-			const refusal = refusalOf(run, handoff);
+			const refusal = refusalOf(run, handoff, guidesAskedAbout);
 			if (refusal) {
-				run.record.log(
-					`finish refused: ${WHY_IN_THE_LOG[refusal.startsWith(REFUSED_FINISH) ? "files" : "prerequisites"]}`,
-				);
-				return reply(refusal);
+				for (const path of refusal.asksAbout ?? []) {
+					guidesAskedAbout.add(path);
+				}
+				run.record.log(`finish refused: ${WHY_IN_THE_LOG[refusal.why]}`);
+				return reply(refusal.says);
 			}
 			if (reflection === "due") {
 				reflection = "sent";

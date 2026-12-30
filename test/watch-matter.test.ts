@@ -6,6 +6,7 @@ import { whatMatters } from "../host/watch-reads.ts";
 const listed = (fields: Partial<ListedIssue> & { readonly number: number }): ListedIssue => ({
 	labels: [],
 	change: "c",
+	comments: 0,
 	updatedAt: "",
 	blockedBy: [],
 	...fields,

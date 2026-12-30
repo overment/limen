@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { LINE_OF_A_QUESTION_TO_THE_OWNER } from "../github/answers.ts";
-import { readComments } from "../github/comments.ts";
+import { collaboratorsLookedUpOnce, readComments } from "../github/comments.ts";
 import { originLine } from "../github/origin.ts";
 import { commentInputs } from "../github/read.ts";
 import type { Permission } from "../github/triggers.ts";
@@ -94,3 +94,38 @@ const MARK = {
 	lastSeen: START,
 	endedAt: START,
 } as const;
+
+test("a comment that starts with a mention of a person who can read the repository is for that person: no input and no answer to a question", () => {
+	const issue = organizationIssue({ octo: "admin", "ann-k": "read" });
+	issue.say(QUESTION, WRITER, "NONE");
+	issue.say("@ann-k which one do you prefer?", person("octo"), "NONE");
+	issue.say("  @Ann-K, and the price?", person("octo"), "NONE");
+	assert.deepEqual(issue.inputs().inputs, []);
+	issue.say("Ann prefers blue, @ann-k said so.", person("octo"), "NONE");
+	assert.deepEqual(
+		issue.inputs().inputs.map((input) => input.kind),
+		["answer"],
+	);
+});
+
+test("a comment to a person still starts a run with a line for Limen, and a word that is no person here changes nothing", () => {
+	const issue = organizationIssue({ octo: "admin", ann: "write" });
+	for (const [body, kind] of [
+		["@ann see below.\n@limen build it", "request"],
+		["@limen-builder-demo yes, blue", "request"],
+		["@types/node is missing", "comment"],
+		["@media rules are wrong", "comment"],
+		["@ann/tools is a package", "comment"],
+	] as const) {
+		issue.say(body, person("octo"), "NONE");
+		assert.equal(issue.inputs().inputs.at(-1)?.kind, kind, body);
+	}
+	assert.equal(issue.inputs().inputs.length, 5);
+});
+
+test("a lookup of a mentioned name that GitHub does not know is no person, and another failure stops the read", () => {
+	const answering = (stderr: string) =>
+		collaboratorsLookedUpOnce(() => ({ status: 1, stdout: "", stderr }), REPOSITORY);
+	assert.equal(answering("gh: Not Found (HTTP 404)")("nobody"), false);
+	assert.throws(() => answering("gh: Server Error (HTTP 502)")("ann"), /the lookup of a mentioned person failed/);
+});

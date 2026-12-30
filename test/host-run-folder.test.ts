@@ -169,6 +169,7 @@ test("the first message holds the environment facts that code wrote, then the is
 		].join(" "),
 		"- Folders that you may work in: /runs/alpha-7-builder-1/work/code",
 		"- Branch: run/7. Base: main at commit abc123.",
+		"- If main moves while you work, this command brings its newest commits: `git fetch '/runs/alpha-7-builder-1/work/base.bundle' +refs/heads/main:refs/remotes/origin/main`. Its file exists only after such a move. Whether you merge origin/main is your choice.",
 		"- Code pushes your commits and writes to GitHub after you call finish. Do not push, and do not write to GitHub.",
 		"- Most time of the run: code ends this run 90 seconds after its start.",
 		"- Most time with no output: code ends this run when it writes nothing for 15 minutes: no part of an answer and no output of a command. A command that prints nothing for that long ends the run, so a long command needs output.",
@@ -213,6 +214,7 @@ test("both roles start with sandbox permissions, unknowns and machine variable n
 		});
 		const [facts = ""] = message.split("\n\n# Task");
 		assert.match(facts, /- Sandbox: bwrap\..*PATH is filtered.*Git terminal prompts are disabled/);
+		assert.equal(facts.includes("base.bundle"), role === "builder");
 		assert.match(facts, /allows network access\. Connectivity, tool availability and cache contents are unknown/);
 		assert.match(facts, /PLAYWRIGHT_BROWSERS_PATH='\/runs\/\.shared\/playwright-browsers'/);
 		assert.match(

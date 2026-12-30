@@ -17,6 +17,8 @@ export type Folder = { readonly path: string; readonly device: bigint };
 const EXACT = { bigint: true } as const;
 const READ = constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW;
 const MOST_DEPTH = 48;
+const BYTES_OF_ONE_READ = 1024 * 1024;
+const LINE_BREAK = 0x0a;
 const MOST_ENTRIES_PER_TREE = 250_000;
 
 function unchanged(before: BigIntStats, after: BigIntStats) {
@@ -109,6 +111,33 @@ export function smallText(folder: Folder, name: string, limit: number) {
 		}
 		return { text: bytes.toString(), info };
 	});
+}
+
+function visitLines(fd: number, visit: (line: string) => void) {
+	const chunk = Buffer.alloc(BYTES_OF_ONE_READ);
+	let unfinished: Buffer[] = [];
+	for (let size = readSync(fd, chunk); size > 0; size = readSync(fd, chunk)) {
+		const bytes = chunk.subarray(0, size);
+		let start = 0;
+		for (let end = bytes.indexOf(LINE_BREAK); end >= 0; end = bytes.indexOf(LINE_BREAK, start)) {
+			visit(Buffer.concat([...unfinished, bytes.subarray(start, end)]).toString());
+			unfinished = [];
+			start = end + 1;
+		}
+		unfinished.push(Buffer.from(bytes.subarray(start)));
+	}
+	const last = Buffer.concat(unfinished).toString();
+	if (last) {
+		visit(last);
+	}
+}
+
+export function eachLine(folder: Folder, name: string, visit: (line: string) => void) {
+	const { path, info } = entry(folder, name);
+	if (!info.isFile() || info.nlink !== 1n) {
+		throw new Error("Not a private file");
+	}
+	inspectEntry(path, info, 0, (fd) => visitLines(fd, visit));
 }
 
 export function estimate(folder: Folder, withinBudget: () => boolean) {
