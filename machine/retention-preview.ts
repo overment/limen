@@ -4,9 +4,16 @@ import { hasRunIdShape, parseRunId } from "../github/names.ts";
 import { KEEP_ENDED_MS } from "../host/cleanup.ts";
 import { codeOf } from "../host/error-facts.ts";
 import { WATCH_LOCK_FILE } from "../host/lock-file.ts";
+import { estimate, type Folder, inFolder, inRunsRoot, namesIn, smallText } from "../host/preview-tree.ts";
 import { processPresence } from "../host/process.ts";
-import { localRunFrom, MOST_LOCAL_BYTES, matchesRunFolder, RECORD_FOLDER, WORK_FOLDER } from "../host/run-folder.ts";
-import { estimate, type Folder, inFolder, inRunsRoot, namesIn, smallText } from "./preview-tree.ts";
+import {
+	emptyStart,
+	localRunFrom,
+	MOST_LOCAL_BYTES,
+	matchesRunFolder,
+	RECORD_FOLDER,
+	WORK_FOLDER,
+} from "../host/run-folder.ts";
 
 const MOST_ROOT_ENTRIES = 2_000;
 const MOST_SIZE_ENTRIES = 1_000_000;
@@ -111,7 +118,10 @@ function inventory(root: Folder, now: number, sizes: boolean) {
 			continue;
 		}
 		const { issue, role, attempt } = parsed;
-		runs.push({ id, issue, role, attempt, ...reportRun(root, name, now, budget) });
+		const report = reportRun(root, name, now, budget);
+		if (report.retain !== UNREADABLE || !emptyStart(root, name)) {
+			runs.push({ id, issue, role, attempt, ...report });
+		}
 	}
 	const coverage = { matched: runs.length, unmatched: unmatched.length, hidden };
 	return { watchLockObserved, truncated, runs, unmatched, coverage };

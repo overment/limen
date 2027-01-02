@@ -142,6 +142,10 @@ export function privateInventory(root: string, checkEntry?: (info: BigIntStats) 
 	return { files, fingerprint: hash("sha256", JSON.stringify(entries)) };
 }
 
+export function privateFileFingerprint(path: string) {
+	return readFile(path, path, lstatSync(path, EXACT), MOST_FILE_BYTES).sha256;
+}
+
 export function dependencyKey(root: string, inputs: readonly string[], context: string) {
 	if (!context || !inputs.length || inputs.length > MOST_PRIVATE_FILES || !distinctInputPaths(inputs)) {
 		throw Error("Expected a dependency context and distinct input files");

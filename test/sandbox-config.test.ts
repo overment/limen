@@ -340,7 +340,7 @@ test("writableFolders lists the folders that a command may also write, each an a
 	assert.ok(line.includes(`/runs/r/work/tmp, and in ${shared}, and in ${listed}. It has no general access`), line);
 	assert.ok(
 		line.endsWith(
-			"The tools read, write and edit work only in /runs/r/work/code; read also opens /runs/r/work/AGENTS.override.md.",
+			"Write and edit work only in /runs/r/work/code. Read opens non-hidden checkout paths and /runs/r/work/AGENTS.override.md.",
 		),
 		line,
 	);

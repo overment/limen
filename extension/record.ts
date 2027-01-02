@@ -28,6 +28,7 @@ export const SANDBOX_PROFILE_FILE = "sandbox.sb";
 export const SANDBOX_ARGUMENTS_FILE = "sandbox.bwrap.json";
 export const ENGINE_OUTPUT_FILE = "engine.jsonl";
 export const SCOUT_OFFER_FILE = "scout-offer";
+export const SCOUT_AGENT_PREFIX = "scout-agent-";
 export const LOCAL_SCOUT_USAGE_FILE = "local-scout.jsonl";
 export const SESSION_FOLDER = "session";
 export const AGENT_FOLDER = "pi-agent";

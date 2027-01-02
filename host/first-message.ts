@@ -1,9 +1,8 @@
 import { readFileSync } from "node:fs";
 import { isARoleOfAnIssue, outcomesOf, ROLE_THAT_CHANGES_THE_GUIDES, type Role } from "../extension/roles.ts";
-import { fieldsOf, readObject, textIn, textOrEmpty } from "../github/api-json.ts";
 import { type CheckOnACommit, checksOn } from "../github/checks.ts";
 import { oneLine } from "../github/documents.ts";
-import { readPullRequest } from "../github/pull-requests.ts";
+import { pullRequestText, readPullRequest } from "../github/pull-requests.ts";
 import { ID_OF_THE_ISSUE_AS_INPUT, type InputText, type IssueRead, type IssueText } from "../github/read.ts";
 import { APPROVED, type Review } from "../github/reviews.ts";
 import {
@@ -68,10 +67,10 @@ function guidesLine({ role, guidesThatLimitTheRun = [] }: FirstMessageFacts): st
 	}
 	return role === ROLE_THAT_CHANGES_THE_GUIDES
 		? [
-				`- Paths of the guides that every run loads: ${names}. You may change them and other Markdown guides, and no other file.`,
+				`- Paths of the guides that every run loads: ${names}. You may change them, project skills under .agents/skills/ and other Markdown guides, and no other file.`,
 			]
 		: [
-				`- Paths of the guides that every run loads: ${names}. A run with the role maintainer changes them. Change one only where your own change makes it wrong, for example a name that you rename or remove: correct that place and nothing else. Say in your handoff what you corrected and what else they should say.`,
+				`- Paths of the guides that every run loads: ${names}. A run with the role maintainer changes them. Change one only where your own change makes it wrong, for example a name that you rename or remove: correct that place and nothing else. The same limit applies to every file under .agents/skills/. Say in your handoff what you corrected and what else they should say.`,
 			];
 }
 
@@ -129,7 +128,12 @@ function recentOutcomes(prior: readonly RunMark[]): string {
 
 type AttemptHost = Pick<Host, "limits" | "reviewerLogin">;
 
-function requestUsage(view: IssueView, { limits, reviewerLogin }: AttemptHost, rounds: number): string[] {
+function requestUsage(
+	view: IssueView,
+	{ limits, reviewerLogin }: AttemptHost,
+	rounds: number,
+	active: boolean,
+): string[] {
 	const at = newestRequestAt(view);
 	const answer = view.inputs.some((input) => input.kind === "answer" && input.at === at);
 	const source = answer ? " (answer to a question for the owner)" : "";
@@ -151,14 +155,19 @@ function requestUsage(view: IssueView, { limits, reviewerLogin }: AttemptHost, r
 	const requests =
 		history && history.newest < rounds ? "change-request inputs including duplicates" : "change requests";
 	return [
-		`- Newest request${source}: ${used}/${limit} runs including this one, ${left} left. Another run is not guaranteed.`,
+		`- Newest request${source}: ${used}/${limit} runs${active ? " including this one" : ""}, ${left} left. Another run is not guaranteed.`,
 		`- Same request: ${changes} ${requests} by the reviewer App${missing}; ` +
 			`${reviews} reviewer handoffs (ended runs only).`,
 		...(history ? [`- ${history.text}`] : []),
 	];
 }
 
-export function attemptHistoryBlock(view: IssueView, current: RunMark, host: AttemptHost, fix?: FixOfAPullRequest) {
+export function attemptHistoryBlock(
+	view: IssueView,
+	current: RunMark | undefined,
+	host: AttemptHost,
+	fix?: FixOfAPullRequest,
+) {
 	const prior = view.runs.filter((mark) => mark.state === "ended");
 	const reviewers = prior.filter(isAReview);
 	const changes = reviewers.filter((mark) => mark.outcome === "request-changes").length;
@@ -170,14 +179,16 @@ export function attemptHistoryBlock(view: IssueView, current: RunMark, host: Att
 	const gaps = view.runs.some((mark, index) => mark.attempt !== index + 1);
 	const rounds = changeRequestsOfTheNewestRequest(view);
 	const seen = newestSeen(prior.filter((mark) => isARoleOfAnIssue(mark.role)));
-	const reconsider = isARoleOfAnIssue(current.role) && !fix && rounds.length >= 2 && rounds.some(({ at }) => at > seen);
+	const reconsider =
+		current && isARoleOfAnIssue(current.role) && !fix && rounds.length >= 2 && rounds.some(({ at }) => at > seen);
+	const attempt = current ? `Issue attempt ${current.attempt}${repair}. ` : "";
 	return [
 		"## Attempt history",
 		"",
-		`- Issue attempt ${current.attempt}${repair}. Prior runs on record: ${roles}; ${interruptions}.`,
+		`- ${attempt}Prior runs on record: ${roles}; ${interruptions}.`,
 		...(gaps ? ["- Incomplete history: attempt numbers have gaps. Missing outcomes are unknown."] : []),
 		recentOutcomes(prior),
-		...requestUsage(view, host, rounds.length),
+		...requestUsage(view, host, rounds.length, current !== undefined),
 		...(reconsider ? [`- ${readFileSync(new URL("../prompts/reconsider.md", import.meta.url), "utf8").trim()}`] : []),
 	];
 }
@@ -198,7 +209,7 @@ function reviewText(id: string, body: string): string[] {
 	return [source, "", text ? `> ${text.replaceAll(/\r\n?|\n/g, "\n> ")}` : "The review has no text."];
 }
 
-function taskBlock(issue: IssueText, comments: readonly InputText[]): string[] {
+export function taskBlock(issue: IssueText, comments: readonly InputText[]): string[] {
 	const labels = issue.labels.length > 0 ? issue.labels.join(", ") : "none";
 	const eachComment = comments.flatMap((comment) => {
 		const body = comment.review ? reviewText(comment.id, comment.body) : [comment.body.trim()];
@@ -279,18 +290,7 @@ export function checksBlock(gh: Exec, repository: string, commit: string): strin
 	}
 }
 
-function pullRequestText(host: Host, number: number) {
-	const what = `the pull request #${number}`;
-	const fields = readObject(host.gh, `repos/${host.repository}/pulls/${number}`, what);
-	const base = fieldsOf(fields.base, `the base of ${what}`);
-	return {
-		title: textIn(fields, "title", what),
-		body: textOrEmpty(fields, "body").trim(),
-		base: `${textIn(base, "ref", what)} at commit ${textIn(base, "sha", what)}`,
-	};
-}
-
-function earlierReviews(reviews: readonly Review[]): string[] {
+export function earlierReviews(reviews: readonly Review[]): string[] {
 	if (reviews.length === 0) {
 		return ["None."];
 	}
@@ -319,7 +319,7 @@ export function builderHandoffBlock(host: Host, read: IssueRead, attempt: number
 }
 
 export function reviewBlock(host: Host, read: IssueRead, attempt: number, pullRequest: number, commit: string) {
-	const text = host.taskOwnerId ? undefined : pullRequestText(host, pullRequest);
+	const text = host.taskOwnerId ? undefined : pullRequestText(host.gh, host.repository, pullRequest);
 	const reviews = pullReviews(host, read.issue.number, pullRequest);
 	return [
 		"# Review",

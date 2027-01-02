@@ -12,19 +12,22 @@ import {
 } from "../github/landing-lease.ts";
 import { FIRST_FILE_OF_THE_PROJECT_TEXT, readRepositoryRule } from "../github/repository-rule.ts";
 import { backoffOfTheStep } from "../loop/budget.ts";
-import { confirmBatchMember, merge } from "./act-merge.ts";
+import { confirmBatchMember, merge, type VerifiedLanding } from "./act-merge.ts";
 import type { ArtifactBase } from "./base-artifacts.ts";
 import { FULL_COMMIT } from "./build.ts";
 import { messageOf } from "./error-facts.ts";
 import { issueStillMatches } from "./issue-read.ts";
 import { type Batch, type Verification, verifyLanding } from "./landing-check.ts";
+import { landingContext } from "./landing-context.ts";
 import { diagnosisFor } from "./landing-diagnosis.ts";
 import { publishCombination } from "./landing-document.ts";
 import { askIntegrator } from "./landing-integrator.ts";
+import { landingTools } from "./landing-tools.ts";
 import { drainsIn } from "./machine.ts";
 import type { MachineOfTheSandbox } from "./sandbox-choice.ts";
 import { currentMergeCheck, type Settings } from "./settings.ts";
 import type { ActionOf, Host, TickState } from "./tick-state.ts";
+import { sleepOrStop } from "./watch-wake.ts";
 
 export type Ready = { readonly state: TickState; readonly action: ActionOf<"merge"> };
 type Selection = { readonly base: ArtifactBase; readonly ready: readonly Ready[] };
@@ -33,10 +36,12 @@ type Running = {
 	readonly host: Host;
 	readonly batch: Batch;
 	readonly cancel: AbortController;
+	readonly signal: AbortSignal;
 	readonly confirm: () => void;
 	lease: LandingLease;
 	work?: Promise<void>;
 	result?: Verification;
+	confirmIntegration?: () => void;
 };
 
 function confirmRule({ state: { host, read } }: Ready) {
@@ -52,7 +57,27 @@ function confirmRule({ state: { host, read } }: Ready) {
 	}
 }
 
-function applyVerified(job: Running, selection: Selection, result: Verification, print: Print) {
+const MERGEABILITY_RECHECKS_AFTER_ADVANCE_MS = [1000, 2000];
+
+async function mergeMember(job: Running, member: Ready, verified: VerifiedLanding) {
+	const { state, action } = member;
+	let result = merge(state, action, verified);
+	if (verified.base === job.batch.base) {
+		return result.line;
+	}
+	for (const delay of MERGEABILITY_RECHECKS_AFTER_ADVANCE_MS) {
+		if (!result.recomputing || job.host.now() + delay >= job.lease.expiresAt) {
+			break;
+		}
+		await sleepOrStop(delay, job.signal);
+		verified.confirm();
+		confirmRule(member);
+		result = merge(state, action, verified);
+	}
+	return result.line;
+}
+
+async function applyVerified(job: Running, selection: Selection, result: Verification, print: Print) {
 	const { batch, lease, host } = job;
 	const { branch } = batch;
 	let tip = batch.base;
@@ -70,6 +95,12 @@ function applyVerified(job: Running, selection: Selection, result: Verification,
 		confirmRule(member);
 		return { ...member, confirm };
 	}
+	if (result.dropped || result.combination) {
+		if (!job.confirmIntegration) {
+			throw Error("No verified integration assignment");
+		}
+		job.confirmIntegration();
+	}
 	if (result.dropped) {
 		const { state, action, confirm } = current(result.dropped.pullRequest);
 		const body = diagnosisFor(state, action, result.dropped.diagnosis);
@@ -81,7 +112,8 @@ function applyVerified(job: Running, selection: Selection, result: Verification,
 		return;
 	}
 	for (const number of result.included) {
-		const { state, action, confirm } = current(number);
+		const member = current(number);
+		const { action, confirm } = member;
 		const base = tip;
 		const mergedAt = (commit: string) => {
 			if (!FULL_COMMIT.test(commit)) {
@@ -93,7 +125,7 @@ function applyVerified(job: Running, selection: Selection, result: Verification,
 		if (!tree || !FULL_COMMIT.test(tree)) {
 			throw Error(`Missing verified tree for #${number}`);
 		}
-		const line = merge(state, action, { branch, base, tree, confirm, mergedAt });
+		const line = await mergeMember(job, member, { branch, base, tree, confirm, mergedAt });
 		print(`${host.repository}#${action.issue}: ${line}`);
 		if (tip === base) {
 			return;
@@ -112,8 +144,7 @@ function applyVerified(job: Running, selection: Selection, result: Verification,
 	}
 }
 
-function start(job: Running, ready: readonly Ready[], stop: AbortSignal, verify: typeof verifyLanding) {
-	const signal = AbortSignal.any([stop, job.cancel.signal]);
+function start(job: Running, ready: readonly Ready[], verify: typeof verifyLanding) {
 	const beforeCheck = () => {
 		job.confirm();
 		if (job.host.now() >= job.lease.expiresAt) {
@@ -121,16 +152,32 @@ function start(job: Running, ready: readonly Ready[], stop: AbortSignal, verify:
 		}
 	};
 	const { host, batch } = job;
-	const reserve = () => {
+	const confirmTasks = () => {
 		beforeCheck();
 		if (host.outage.pausedAt(host.now()) || ready.some(({ state }) => !issueStillMatches(host, state.read))) {
-			throw Error("The engine is paused or the issues changed before integration");
+			throw Error("The engine is paused or an integration issue changed");
 		}
-		reserveIntegration(host.locks, job.lease, { branch: batch.branch, commit: batch.base }, batch.heads, host.now);
 	};
-	job.work = verify(host, batch, signal, beforeCheck, undefined, (scratch, evidence, stop) =>
-		askIntegrator(host.engine, scratch, evidence, stop, reserve),
-	)
+	job.work = verify(host, batch, job.signal, beforeCheck, undefined, async (scratch, evidence, stop) => {
+		beforeCheck();
+		const { context, access, confirmKnowledge } = await landingContext(host, batch, ready, evidence, stop);
+		const confirm = () => {
+			beforeCheck();
+			confirmKnowledge();
+		};
+		job.confirmIntegration = () => {
+			confirmTasks();
+			confirmKnowledge();
+		};
+		const reserve = () => {
+			confirmTasks();
+			confirmKnowledge();
+			reserveIntegration(host.locks, job.lease, { branch: batch.branch, commit: batch.base }, batch.heads, host.now);
+			confirm();
+		};
+		const tools = landingTools(evidence.checkout, { ...access, confirm });
+		return askIntegrator(host.engine, scratch, { ...evidence, ...context }, stop, reserve, tools);
+	})
 		.then((result) => {
 			job.result = result;
 		})
@@ -161,9 +208,9 @@ function keepChecking(job: Running, selection: Selection | undefined) {
 	}
 }
 
-function resultOf(job: Running, selection: Selection | undefined, print: Print) {
+async function resultOf(job: Running, selection: Selection | undefined, print: Print) {
 	const { host, result, lease } = job;
-	if (!result || job.cancel.signal.aborted) {
+	if (!result || job.signal.aborted) {
 		return "cancelled";
 	}
 	if (result.conflicts.length) {
@@ -171,8 +218,11 @@ function resultOf(job: Running, selection: Selection | undefined, print: Print) 
 	}
 	if ((result.passed || result.dropped) && stillReady(job, selection)) {
 		try {
-			applyVerified(job, selection, result, print);
+			await applyVerified(job, selection, result, print);
 		} catch (error) {
+			if (job.signal.aborted) {
+				return "cancelled";
+			}
 			print(`${host.repository}: landing deferred: ${messageOf(error)}`);
 			return host.now() + backoffOfTheStep(host.limits.retryBackoffMs, lease.attempt);
 		}
@@ -219,28 +269,28 @@ export function landingBatches(
 			return;
 		}
 		const cancel = new AbortController();
+		const signal = AbortSignal.any([stop, cancel.signal]);
 		const confirm = () => {
-			stop.throwIfAborted();
-			cancel.signal.throwIfAborted();
+			signal.throwIfAborted();
 			currentMergeCheck(settings, repository, machine);
 			if (drainsIn(host.runsRoot)) {
 				throw Error("The machine is draining");
 			}
 		};
-		const job = { host, batch, lease, confirm, cancel };
+		const job = { host, batch, lease, confirm, cancel, signal };
 		running.set(repository, job);
 		print(`${repository}: checking ${heads.map(({ pullRequest }) => `#${pullRequest}`).join(", ")} on ${base.commit}`);
-		start(job, ready, stop, verify);
+		start(job, ready, verify);
 	}
 
-	function finish(job: Running, selection?: Selection) {
+	async function finish(job: Running, selection?: Selection) {
 		const { host, lease } = job;
 		running.delete(host.repository);
-		const outcome = resultOf(job, selection, print);
+		const outcome = await resultOf(job, selection, print);
 		releaseLanding(host.locks, lease, outcome);
 	}
 
-	function afterTick(selections: ReadonlyMap<string, Selection>, room: () => boolean) {
+	async function afterTick(selections: ReadonlyMap<string, Selection>, room: () => boolean) {
 		for (const repository of new Set([...running.keys(), ...selections.keys()])) {
 			const job = running.get(repository);
 			const selection = selections.get(repository);
@@ -252,7 +302,7 @@ export function landingBatches(
 					continue;
 				}
 				if (job.result) {
-					finish(job, selection);
+					await finish(job, selection);
 					continue;
 				}
 				keepChecking(job, selection);
@@ -268,7 +318,7 @@ export function landingBatches(
 			job.cancel.abort();
 			await job.work;
 			try {
-				finish(job);
+				await finish(job);
 			} catch (error) {
 				print(`${job.host.repository}: landing lease not released: ${messageOf(error)}`);
 			}

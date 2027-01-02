@@ -353,8 +353,9 @@ test("(h) a pull request that changes the project text is never merged by code, 
 		["AGENTS.md"],
 		["src/a.ts", "spec/vision.md"],
 		[{ filename: "spec/v.md", previous_filename: "spec/vision.md" }],
+		[{ filename: "docs/tides.md", previous_filename: ".agents/skills/tides/SKILL.md" }],
 	];
-	const asked = [["AGENTS.md"], ["spec/vision.md"], ["spec/vision.md"]];
+	const asked = [["AGENTS.md"], ["spec/vision.md"], ["spec/vision.md"], [".agents/skills/tides/SKILL.md"]];
 	for (const [index, files] of changes.entries()) {
 		const { world, github, pull, approveOn, stopAfter, actionLines } = mergeWorld(api, { rule });
 		pull.files.push(...files);

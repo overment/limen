@@ -7,6 +7,7 @@ import { withoutLocalGitVariables } from "../extension/git-environment.ts";
 import { AGENT_FOLDER, ENGINE_OUTPUT_FILE, SESSION_FOLDER, TASK_FILE } from "../extension/record.ts";
 import type { Role } from "../extension/roles.ts";
 import { SHELL_MOST_TIMEOUT_VARIABLE, SHELL_TIMEOUT_VARIABLE } from "../extension/shell-limits.ts";
+import { type SkillSource, skillPathsOf } from "../extension/skills.ts";
 import { FIXED_PROMPT_FILE } from "../extension/work-folder.ts";
 import { withoutSecrets } from "../github/without-secrets.ts";
 import type { Seed } from "./dependency-seed.ts";
@@ -67,7 +68,9 @@ export type EngineChoice = {
 };
 type EngineStart = {
 	readonly folder: RunFolder;
+	readonly skills?: readonly SkillSource[];
 	readonly seed?: Seed | undefined;
+	readonly runExtensions?: readonly string[];
 	readonly role: Role;
 	readonly name: string;
 	readonly onExit?: (exit: number | null) => void;
@@ -109,10 +112,10 @@ const VARIABLES_OF_THE_SANDBOX_BEFORE_ITS_SETTINGS_FILE = [
 ] as const;
 export const QUIET_AND_UNTRUSTED = ["--no-approve", "--no-extensions", "--no-skills", "--no-prompt-templates"];
 
-export const oneAnswer = (engine: Packages & Pick<EngineChoice, "model" | "thinking">): string[] => [
+export const oneAnswer = (engine: Packages & Pick<EngineChoice, "model" | "thinking">, adapter?: string): string[] => [
 	"--print",
 	"--no-session",
-	"--no-tools",
+	...(adapter ? ["--no-builtin-tools", "--no-mcp", "-e", adapter] : ["--no-tools"]),
 	...QUIET_AND_UNTRUSTED,
 	...packagesOfTheEngine(engine),
 	"--provider",
@@ -135,9 +138,15 @@ export function engineArgv(choice: EngineChoice, start: EngineStart): string[] {
 	const session = ["--session-dir", join(record, SESSION_FOLDER), "--name", start.name];
 	const model = ["--provider", choice.provider, "--model", choice.model, "--thinking", choice.thinking];
 	const extensions = ["-e", EXTENSION_OF_THIS_PACKAGE, ...packages];
+	for (const path of start.runExtensions ?? []) {
+		if (!extensions.includes(path)) {
+			extensions.push("-e", path);
+		}
+	}
 	const context = onlyTheAssembledContext(start.folder.work);
+	const skills = skillPathsOf(start.folder.code, start.skills).flatMap((path) => ["--skill", path]);
 	const task = `@${join(record, TASK_FILE)}`;
-	return ["--mode", "json", ...QUIET_AND_UNTRUSTED, ...context, ...extensions, ...session, ...model, task];
+	return ["--mode", "json", ...QUIET_AND_UNTRUSTED, ...context, ...extensions, ...skills, ...session, ...model, task];
 }
 
 export function engineEnvironment(choice: EngineChoice, start: EngineStart): Record<string, string | undefined> {

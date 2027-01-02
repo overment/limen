@@ -13,13 +13,14 @@ Suppose two machines both see `run:linux` on issue 42 in a [trusted private repo
 
 ## What reaches the first turn?
 
-For each GitHub attempt, Limen starts a fresh Pi session with one code checkout. It does not replay the last session or put every file in the prompt. The [host](../host/engine.ts) disables automatic loading of personal skills, extensions and prompt templates. It loads Limen’s extension explicitly.
+For each GitHub attempt, Limen starts a fresh Pi session with one code checkout. It does not replay the last session or put every file in the prompt. The [host](../host/engine.ts) disables automatic loading of personal skills, extensions and prompt templates. It loads Limen’s extension explicitly. A project can also request [named extensions](reference.md#named-pi-extensions) that the operator has granted for that repository and role. These run with the machine account’s rights, outside the command sandbox.
 
 | Input | What the agent gets | Where it comes from |
 | --- | --- | --- |
 | Run rules | How to work, report a result and stop. A builder, a reviewer and a maintainer have different jobs. | The installed [run prompt](../prompts/contract.md) and the [builder](../prompts/roles/builder.md), [reviewer](../prompts/roles/reviewer.md) or [maintainer](../prompts/roles/maintainer.md) prompt. |
 | Project rules | The standard each role must follow. A proposed change cannot rewrite its own review criteria. | Root `AGENTS.md` if present, then files listed in `context` in `.github/limen.json`, all from the selected branch at the run’s base commit. |
 | Current work | The issue, labels, relevant comments and owner answers. The host adds the branch, base, sandbox limits, time budget, recent outcomes and a summary of nearby work when available. | GitHub and the host’s observations. A repair can include blockers. A review names the PR commit and can include a builder handoff. |
+| [Skills](reference.md#skills-of-a-run) | Names, descriptions and paths. The model reads the instructions when needed. | Explicit paths to the run's copy of Limen skills and any project skills granted for this repository and role, from the base commit. |
 | Optional background | A separate message with source IDs, revisions, page counts and pages marked `always`. | [Reviewed knowledge exports](knowledge.md) requested at the base commit and independently granted to this repository on this machine. |
 
 Limen combines the run and project rules into a **fixed prompt**. Current work arrives in the **task message**. A live builder can receive later issue edits and eligible comments as notes. They do not change the fixed prompt or the library versions. The [sandbox](../extension/sandbox.ts) restricts what tools can do regardless of what a note asks.
@@ -58,7 +59,9 @@ A reviewer asks for a regression test. The next builder adds one. The new review
 | Re-review | A previous verdict provides a comparison | Verify earlier blockers, then check the changes and regression risks. |
 | Convergence | The App requested changes on at least two distinct commits since its last approval | Also look for a common cause and whether the approach needs to change. |
 
-A demonstrated defect can still block even outside the latest diff. So can missing required proof or a broken project rule. A suggestion about polish cannot. An approval survives only clean merges of the default branch that Git proves left the patch unchanged. Checks always belong to the exact head. If the builder provides evidence without changing a rejected head, the watch can still ask the owner; a new green check alone does not request another review.
+On the first pass, the reviewer blocks proven PR defects. On later passes, unresolved blockers still count, as do new faults that harm ordinary use, data, security or required checks. The reviewer lists other proven defects under **Follow-ups** with steps to reproduce them. Missing required proof and broken project rules always block. Polish and speculation never do.
+
+An approval survives only clean merges of the default branch that Git proves left the patch unchanged. Checks always belong to the exact head. If the builder provides evidence without changing a rejected head, the watch can still ask the owner; a new green check alone does not request another review.
 
 ## Where to look in the source
 

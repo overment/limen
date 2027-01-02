@@ -31,7 +31,7 @@ export const POLL_QUERY = `query($owner: String!, $name: String!, $issues: Boole
       @include(if: $pullRequests) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number headRefOid headRefName baseRefName updatedAt
+        number headRefOid headRefName baseRefName updatedAt isDraft
         headRef { target { oid } }
         headRepository { nameWithOwner databaseId }
         author { __typename login }
@@ -89,6 +89,7 @@ function authorOf(node: Fields): string {
 }
 
 export type PolledPullRequest = ListedPullRequest & {
+	readonly isDraft?: boolean;
 	readonly branchTip: string | undefined;
 	readonly conflictingRows?: readonly ListedPullRequest[];
 };
@@ -115,6 +116,7 @@ function polledPullRequestOf(value: unknown, repository: string, base: string | 
 	const headRepository = orUndefined(node, "headRepository");
 	const updatedAt = textIn(node, "updatedAt", A_POLLED_PULL_REQUEST);
 	const reviewCount = numberIn(partOf(node, "reviews"), "totalCount", A_POLLED_PULL_REQUEST);
+	const isDraft = node.isDraft === true;
 	return {
 		number: numberIn(node, "number", A_POLLED_PULL_REQUEST),
 		head,
@@ -128,7 +130,8 @@ function polledPullRequestOf(value: unknown, repository: string, base: string | 
 		labels,
 		updatedAt,
 		reviewCount,
-		change: JSON.stringify([head, updatedAt, [...labels].sort(), reviewCount]),
+		isDraft,
+		change: JSON.stringify([head, updatedAt, [...labels].sort(), reviewCount, isDraft]),
 	};
 }
 

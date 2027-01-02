@@ -54,6 +54,7 @@ import {
 } from "./sandbox-settings.ts";
 import { scoutSessionFor } from "./scout-control.ts";
 import { NO_SHELL_TIMEOUTS, type ShellLimits, withShellLimits } from "./shell-limits.ts";
+import { logSkillCollisions, readGuard, type SkillSource } from "./skills.ts";
 import { inTheCheckout, registerToolsOfTheEngineInTheCheckout } from "./tools-in-the-checkout.ts";
 import { webResearchTools } from "./web-research.ts";
 import { artifactsOf } from "./work-folder.ts";
@@ -205,10 +206,10 @@ export function spawnHookOf(inTheSandbox: CommandInTheSandbox, environment: Read
 	});
 }
 
-function registerGuardedTools(pi: PiOfTheSandbox, wiring: Wiring) {
+function registerGuardedTools(pi: PiOfTheSandbox, wiring: Wiring, skills?: readonly SkillSource[]) {
 	const { factories, plan, environment, inTheSandbox, snapshots, shellLimits } = wiring;
 	const cwd = plan.code;
-	const readable = guardOf([plan.code, plan.fixedPrompt], "the read tool");
+	const readable = readGuard(plan.code, plan.fixedPrompt, skills);
 	const writable = guardOf([plan.code], "the write and edit tools", [join(plan.code, ".git")]);
 	const spawnHook = spawnHookOf(inTheSandbox, environment);
 	const files = readOperations(readable, imageTypeOfAFileIn(factories));
@@ -296,6 +297,9 @@ export async function wireSandbox(
 			throw new Error("References need a sandbox.");
 		}
 		const factories = await world.load();
+		if (options.sandbox?.skills) {
+			logSkillCollisions(factories, openRunRecord(options.recordDir), options.workingFolder, options.sandbox.skills);
+		}
 		registerToolsOfTheEngineInTheCheckout(pi, factories, options.workingFolder, options.shellTimeouts);
 		return;
 	}
@@ -328,7 +332,9 @@ export async function wireSandbox(
 	}
 	const inTheSandbox = commandFormOf(name, plan, record, world.linux ?? linuxSystemOf, environment);
 	const shellLimits = { sandbox: name, ...(options.shellTimeouts ?? NO_SHELL_TIMEOUTS) };
-	registerGuardedTools(pi, { factories, plan, environment, inTheSandbox, snapshots, shellLimits });
+	logSkillCollisions(factories, record, plan.code, options.sandbox.skills);
+	const wiring = { factories, plan, environment, inTheSandbox, snapshots, shellLimits };
+	registerGuardedTools(pi, wiring, options.sandbox.skills);
 	const active = [...TOOLS_OF_A_RUN_IN_THE_SANDBOX];
 	const research = webResearchTools(options);
 	const meshy = await meshyTools(options, plan.code);

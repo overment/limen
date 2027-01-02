@@ -1,6 +1,7 @@
 export type Fields = Readonly<Record<string, unknown>>;
 
 export const NAME_IN_A_LABEL = /^[A-Za-z0-9_.-]+$/;
+export const EXTENSION_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 export const ABSOLUTE_PATH_WITH_ANY_SIGN = /^\//;
 
 export const wrong = (field: string, rule: string) => new Error(`the field "${field}" ${rule}`);

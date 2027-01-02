@@ -40,10 +40,11 @@ const RULE_IS_READ_AGAIN_AFTER_MS = 4 * MINUTE_MS;
 
 const WITH_NO_RULE = "so code merges no pull request of this repository (merge: owner)";
 
-function valuesOf({ rule, context, knowledge, maintainer }: RuleRead): string {
+function valuesOf({ rule, context, knowledge, maintainer, extensions }: RuleRead): string {
 	const pins = knowledge ? `, knowledge ${JSON.stringify(knowledge)}` : "";
 	const upkeep = maintainer ? `, maintainer ${maintainer}` : "";
-	return `review ${rule.review}, merge ${rule.merge}, method ${rule.method}, context ${JSON.stringify(context)}${pins}${upkeep}`;
+	const requested = extensions ? `, extensions ${JSON.stringify(extensions)}` : "";
+	return `review ${rule.review}, merge ${rule.merge}, method ${rule.method}, context ${JSON.stringify(context)}${pins}${upkeep}${requested}`;
 }
 
 function lineOfAChangedRule(repository: string, read: RuleRead, before: RuleRead | undefined): string | undefined {

@@ -1,6 +1,11 @@
-import type { Reference } from "../extension/references.ts";
 import { type Exec, succeeded } from "../host/exec.ts";
-import { CONTEXT_FIELD, FIRST_FILE_OF_THE_PROJECT_TEXT, RULE_FILE, ruleOfFile } from "./repository-rule.ts";
+import {
+	CONTEXT_FIELD,
+	FIRST_FILE_OF_THE_PROJECT_TEXT,
+	RULE_FILE,
+	type RunFields,
+	ruleOfFile,
+} from "./repository-rule.ts";
 
 export const MOST_BYTES_OF_THE_PROJECT_TEXT = 128 * 1024;
 
@@ -10,9 +15,8 @@ export type EntryAtACommit =
 type EntryOf = (path: string) => EntryAtACommit;
 
 export type ProjectFile = { readonly path: string; readonly text: string; readonly bytes: number };
-type OtherFieldsOfTheRule = { readonly knowledge?: readonly Reference[]; readonly maintainer?: string };
 type ProjectFiles =
-	| ({ readonly files: readonly ProjectFile[] } & OtherFieldsOfTheRule)
+	| ({ readonly files: readonly ProjectFile[] } & RunFields)
 	| { readonly fault: string; readonly fileToChange: string | undefined };
 
 export const projectTextCannotBeBuilt = (repository: string, at: string, fault: string) =>
@@ -44,7 +48,7 @@ function textOf(entry: EntryAtACommit): Text {
 }
 
 type List =
-	| { readonly paths: readonly string[]; readonly otherFields?: OtherFieldsOfTheRule }
+	| { readonly paths: readonly string[]; readonly otherFields?: RunFields }
 	| { readonly fault: string; readonly fileToChange: string };
 
 function listOf(entryOf: EntryOf, rule: string): List {
@@ -57,12 +61,10 @@ function listOf(entryOf: EntryOf, rule: string): List {
 	if ("fault" in text) {
 		return { fault: `${rule} ${text.fault}, ${whyNotKnown}`, fileToChange: RULE_FILE };
 	}
-	const read = ruleOfFile(text.text);
-	const { knowledge, maintainer } = read;
-	const otherFields = { ...(knowledge ? { knowledge } : {}), ...(maintainer ? { maintainer } : {}) };
-	return read.problem === undefined
-		? { paths: read.context, otherFields }
-		: { fault: `${rule} ${read.problem}, ${whyNotKnown}`, fileToChange: RULE_FILE };
+	const { rule: _rule, found: _found, context, problem, ...otherFields } = ruleOfFile(text.text);
+	return problem === undefined
+		? { paths: context, otherFields }
+		: { fault: `${rule} ${problem}, ${whyNotKnown}`, fileToChange: RULE_FILE };
 }
 
 type FileLink = (path: string, label?: string) => string;

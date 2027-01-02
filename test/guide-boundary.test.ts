@@ -51,7 +51,7 @@ const change = (path: string, text: string) => (folder: string) => {
 };
 
 const ASKS_ONCE =
-	/^finish did not end the run\. A run with the role maintainer changes the guides that every run loads, and/;
+	/^finish did not end the run\. A run with the role maintainer changes the guides and project skills, and/;
 const REFUSES_THE_GUIDES_ALONE = /^finish did not end the run\..* this branch changes nothing else:$/m;
 const movesTheTidesAndCorrectsTheirName = (folder: string) => {
 	const files = {
@@ -91,6 +91,20 @@ test("a builder that moved a file corrects its name in a guide that every run lo
 		readFileSync(join(run.dir, "log"), "utf8"),
 		/finish refused: .* finish asks once if its own change needs that/,
 	);
+});
+
+test("the guide boundary covers new project skills and their supporting files, not a sibling folder", async () => {
+	const skill = ".agents/skills/tides/SKILL.md";
+	const support = ".agents/skills/tides/data.txt";
+	const inTheRun = (folder: string) => {
+		commitFiles(folder, { [skill]: "Tides", [support]: "High" });
+	};
+	const { says } = await finishAfter({ role: "builder", inTheRun });
+	assert.match(says, REFUSES_THE_GUIDES_ALONE);
+	assert.ok(says.includes(skill) && says.includes(support));
+	assert.match((await finishAfter({ role: "maintainer", inTheRun })).says, REFLECTS);
+	const correction = await finishAfter({ role: "builder", beforeTheRun: { ".agents/skills-old/a": "a" }, inTheRun });
+	assert.match(correction.says, ASKS_ONCE);
 });
 
 test("finish asks about each guide on its own: one that the builder changed after the first question gets its own", async () => {
@@ -145,10 +159,7 @@ test("after the refusal a builder puts the guide back and hands off the rest of 
 	const handoff = { outcome: "ready", summary: "Tides are two." };
 	await run.reflect(handoff);
 	assert.equal(await run.call("finish", handoff), "done");
-	assert.match(
-		readFileSync(join(run.dir, "log"), "utf8"),
-		/finish refused: the run changed a guide that every run loads/,
-	);
+	assert.match(readFileSync(join(run.dir, "log"), "utf8"), /finish refused: the run changed a protected guide/);
 });
 
 test("a maintainer changes each guide that every run loads and any other guide, and nothing else that is protected and no code", async () => {

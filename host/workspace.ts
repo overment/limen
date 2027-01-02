@@ -157,6 +157,14 @@ function remoteBranchesOf(git: Exec, code: string): RemoteBranch[] {
 		});
 }
 
+function branchHeads(remote: readonly RemoteBranch[]) {
+	return new Map(
+		remote.filter((ref) => !ref.pointsTo).map((ref) => [ref.name.slice(REMOTE_BRANCHES.length), ref.commit]),
+	);
+}
+
+export const remoteHeadsOf = (git: Exec, code: string) => branchHeads(remoteBranchesOf(git, code));
+
 const identityOfTheClone = (identity: GitIdentity | undefined) =>
 	identity ? ["--config", `user.name=${identity.name}`, "--config", `user.email=${identity.email}`] : [];
 
@@ -187,9 +195,7 @@ export function prepareWorkspace(
 		? (existing?.commit ?? base)
 		: `${REMOTE}/${existing ? branch : defaultBranch}`;
 	gitIn(git, code)("git switch", "switch", "--quiet", "--no-track", "-c", branch, startPoint);
-	const remoteHeads = new Map(
-		remote.filter((ref) => !ref.pointsTo).map((ref) => [ref.name.slice(REMOTE_BRANCHES.length), ref.commit]),
-	);
+	const remoteHeads = branchHeads(remote);
 	return {
 		branch,
 		defaultBranch,

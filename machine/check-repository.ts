@@ -1,7 +1,7 @@
 import { GITHUB, installLinkOf } from "../apps/manifest.ts";
 import { fieldsOf, listOf, parseJson, textIn } from "../github/api-json.ts";
 import { engineLabel, placeLabel, sameName } from "../github/names.ts";
-import { DEFAULT_RULE, RULE_FILE, targetRuleProblem } from "../github/repository-rule.ts";
+import { DEFAULT_RULE, RULE_FIELDS, RULE_FILE, targetRuleProblem } from "../github/repository-rule.ts";
 import { validDefaultForTarget } from "../github/target-branch.ts";
 import { COMMAND_NAME } from "../host/command-name.ts";
 import { messageOf } from "../host/error-facts.ts";
@@ -134,7 +134,7 @@ export const labelsCheck = (reading: Reading, repository: string): Check => ({
 	run: () => labelsResult(reading, repository),
 });
 
-const FIELDS_OF_THE_RULE = "review, merge, method, context, knowledge and maintainer";
+const FIELDS_OF_THE_RULE = RULE_FIELDS.join(", ");
 const contextInWords = (count: number) => `Context: ${count} listed ${count === 1 ? "file" : "files"}.`;
 
 function maintainerInWords(reading: Reading, place: string): string {

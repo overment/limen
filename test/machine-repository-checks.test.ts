@@ -90,7 +90,7 @@ test("the rule check says the rule in words with the count of listed files, and 
 	const wrong = await findingsOf({ ruleFile: '{"merge":"always"}' });
 	assert.equal(
 		shownOf(wrong.byId.get("rule")),
-		'warning | .github/limen.json has "always" in the field "merge", which is not one of owner, approved, ready, so code merges nothing. | Correct .github/limen.json on the default branch. Its fields are review, merge, method, context, knowledge and maintainer.',
+		'warning | .github/limen.json has "always" in the field "merge", which is not one of owner, approved, ready, so code merges nothing. | Correct .github/limen.json on the default branch. Its fields are review, merge, method, context, knowledge, maintainer, extensions.',
 	);
 	assert.deepEqual(
 		wrong.report.repositories[0]?.findings.filter((each) => each.status === "fail").map((each) => each.id),

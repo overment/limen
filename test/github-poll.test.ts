@@ -165,7 +165,14 @@ test("the query of the poll asks for no check status of a commit: no commits, no
 	assert.doesNotMatch(POLL_QUERY, /commits|statusCheckRollup/);
 });
 
-test("a pull request of the poll keeps what the run of an issue needs: the login of an App with its [bot] as REST gives it, whether it comes from this repository to the default branch, and a change of its head, updatedAt, labels and the count of its reviews", () => {
+test("a draft toggle changes the poll evidence even at the same updatedAt", () => {
+	assert.match(POLL_QUERY, /\bisDraft\b/);
+	const change = (isDraft: boolean) =>
+		pollRepository(gitHubWith([], [pullRequest(1, { isDraft })]).gh, R).pullRequests[0]?.change;
+	assert.notEqual(change(true), change(false));
+});
+
+test("the poll keeps the author, route and change evidence of a pull request", () => {
 	const fork = pullRequest(2, { headRepository: null });
 	const toNext = pullRequest(3, { baseRefName: "next", labels: { nodes: [{ name: "review" }] } });
 	const byAPerson = pullRequest(4, { author: { __typename: "User", login: "octo" } });
@@ -183,12 +190,13 @@ test("a pull request of the poll keeps what the run of an issue needs: the login
 		labels: [],
 		updatedAt: AT,
 		reviewCount: 0,
-		change: JSON.stringify([HEAD, AT, [], 0]),
+		isDraft: false,
+		change: JSON.stringify([HEAD, AT, [], 0, false]),
 	});
 	assert.equal(second?.fromThisRepository, false);
 	assert.deepEqual([third?.toTheDefaultBranch, third?.labels], [false, ["review"]]);
 	assert.equal(fourth?.author, "octo");
-	assert.deepEqual([fifth?.author, fifth?.change], ["ghost", JSON.stringify([HEAD, AT, [], 3])]);
+	assert.deepEqual([fifth?.author, fifth?.change], ["ghost", JSON.stringify([HEAD, AT, [], 3, false])]);
 });
 
 test("the poll names the newest commit of the default branch, or of the target branch when the machine has one, and names none that GitHub did not give", () => {

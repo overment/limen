@@ -30,7 +30,11 @@ export const WAKES = {
 		status: "waiting",
 		handoff: `Check that the approval is for the newest commit and that its checks passed. Merge it only if your person lets you. ${ASK_YOUR_PERSON}`,
 	},
-	landed: { status: "landed", handoff: "Nothing is left for this issue." },
+	landed: {
+		status: "landed",
+		handoff:
+			"Verify the merge. Stay quiet unless the last review has worthwhile follow-ups. Check for duplicates. Open a separate issue only with your person's permission. Otherwise, ask your person.",
+	},
 	assigned: { status: "assigned", handoff: `This work is yours now. Read it and move it on. ${ASK_YOUR_PERSON}` },
 	"review-requested": { status: "waiting", handoff: `Review the pull request. ${ASK_YOUR_PERSON}` },
 	mentioned: { status: "asked", handoff: `Somebody needs you here. ${ANSWER_ONLY_WHEN_IT_HELPS} ${ASK_YOUR_PERSON}` },

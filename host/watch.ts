@@ -115,7 +115,7 @@ async function tickUntilStopped(outside: WatchParts, watch: Watch, stop: AbortSi
 					memory.delete(repository);
 				}
 			}
-			const inventory = readRunsFolder(runsRoot);
+			const inventory = readRunsFolder(runsRoot, sayNotARun);
 			const pending = runsToDrain(runsRoot, inventory.runs);
 			const hosts = await hostsOfThisTick(parts, settings, repositories, writers, pending);
 			const ready = repositoriesWithAWriter(repositories, hosts, failing, parts.print);
@@ -124,10 +124,10 @@ async function tickUntilStopped(outside: WatchParts, watch: Watch, stop: AbortSi
 			makeSureOfTheLabels(ready, hosts);
 			const admitted = hasSpace();
 			const room = () => admitted && hasSpace();
-			const result = watchTick(ready, hosts, memory, settings, parts.print, sayNotARun, send, room, inventory);
+			const result = watchTick(ready, hosts, memory, settings, parts.print, inventory, send, room);
 			tick = result.activity;
 			watch.probe?.(result.read, repositories);
-			watch.batches.afterTick(result.batches, room);
+			await watch.batches.afterTick(result.batches, room);
 			upkeep.afterTheTick(ready, hosts, room);
 			watch.cleanup.expire(inventory.runs, parts.now());
 			watch.artifacts.afterTick(result.bases, hosts, room);

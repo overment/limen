@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { type EngineToJudge, ownToolsOf, refuseANewEngineWithItsOwnTools } from "../host/own-tools.ts";
+import {
+	type EngineToJudge,
+	ownToolsOf,
+	refuseANewEngineWithItsOwnTools,
+	requireLandingProvider,
+} from "../host/own-tools.ts";
 import { PACKAGE_OF_ANTIGRAVITY, PACKAGE_OF_THE_CLAUDE_BRIDGE, packageOnTheDisk } from "./provider-packages.ts";
 import { tempFolderOfATest } from "./temp-folder.ts";
 
@@ -65,6 +70,17 @@ const claudeWith = (environment: Record<string, string>) =>
 		bridge: { path: packageOnTheDisk(PACKAGE_OF_THE_CLAUDE_BRIDGE, "5.5.0"), providers: ["pi-claude"] },
 		environment,
 	});
+
+test("landing requires a bridge that cannot restore native tools on the final turn", () => {
+	const current = claudeWith({ HOME: tempFolderOfATest("limen-home-") });
+	requireLandingProvider(current);
+	for (const version of ["5.0.3", "unknown", "5.5.0-preview"]) {
+		const path = packageOnTheDisk(PACKAGE_OF_THE_CLAUDE_BRIDGE, version);
+		const other = { ...current, bridge: { ...current.bridge, path } };
+		assert.throws(() => requireLandingProvider(other), /5\.5\.0/);
+		assert.equal(stateOf(other), "off");
+	}
+});
 
 test("the own tools of the Claude bridge are off, and on when the owner turned its connectors on in any of its three places", () => {
 	const homeWith = (name: string, value: object) => {

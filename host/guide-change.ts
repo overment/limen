@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { isAGuide } from "../extension/guide-boundary.ts";
+import { isAGuide, protectedGuide } from "../extension/guide-boundary.ts";
 import { type Fields, fieldsOf, listOf, numberIn, textIn } from "../github/api-json.ts";
 import { answeredLine } from "../github/guide-tasks.ts";
 import { messageOf } from "./error-facts.ts";
@@ -177,7 +177,7 @@ function taskOf(packet: LessonPacket, fields: Fields, answers: readonly Answer[]
 		check: boundedText(change, "check"),
 		edits: placed,
 		evidence: evidenceOf(packet, runs),
-		onlyTheOwnerMerges: ownerFiles.filter((path) => paths.includes(path)),
+		onlyTheOwnerMerges: paths.filter((path) => protectedGuide(ownerFiles, path)),
 		bytes: {
 			before: bytesOf(paths.map((path) => textAt(path) ?? "")),
 			after: bytesOf([...rest.values(), ...added]),

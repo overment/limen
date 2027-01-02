@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { delimiter, isAbsolute } from "node:path";
+import { Duplex } from "node:stream";
 import { developerToolsOf, SHELL_IN_THE_SANDBOX } from "../extension/sandbox-plan.ts";
 import { stopProcessTree } from "./process.ts";
 
@@ -10,6 +11,7 @@ type Step = {
 	readonly stop: AbortSignal;
 	readonly logTail?: (text: string) => void;
 	readonly outputBytes?: number;
+	readonly channel?: (stream: Duplex) => void;
 };
 
 export const HOST_GIT = "/usr/bin/git";
@@ -36,12 +38,13 @@ export function runArtifactStep(binary: string, args: readonly string[], step: S
 	const limit = outputBytes ?? MOST_GIT_OUTPUT_BYTES;
 	stop.throwIfAborted();
 	const git = binary === HOST_GIT;
-	const argv = [import.meta.filename, String(process.pid), String(now() + timeoutMs), cwd, binary, ...args];
+	const channel = step.channel ? ["--channel"] : [];
+	const argv = [import.meta.filename, ...channel, String(process.pid), String(now() + timeoutMs), cwd, binary, ...args];
 	const supervisor = spawn(process.execPath, argv, {
 		cwd: "/",
 		env,
 		detached: true,
-		stdio: ["pipe", git || logTail || outputBytes ? "pipe" : "ignore", "ignore"],
+		stdio: ["pipe", git || logTail || outputBytes ? "pipe" : "ignore", "ignore", step.channel ? "pipe" : "ignore"],
 	});
 	return new Promise<string>((resolve, reject) => {
 		const end = () => supervisor.stdin?.destroy();
@@ -55,6 +58,10 @@ export function runArtifactStep(binary: string, args: readonly string[], step: S
 			}
 		});
 		supervisor.once("error", reject);
+		const port = supervisor.stdio[3];
+		if (step.channel && port instanceof Duplex) {
+			step.channel(port);
+		}
 		supervisor.once("close", (status) => {
 			stop.removeEventListener("abort", end);
 			const text = outputBytes ? output.toString() : output.toString().trim();
@@ -73,7 +80,7 @@ export function runArtifactStep(binary: string, args: readonly string[], step: S
 	});
 }
 
-function supervise([watch, deadline, cwd, binary, ...args]: string[]) {
+function supervise([watch, deadline, cwd, binary, ...args]: string[], channel: boolean) {
 	if (Number(watch) !== process.ppid) {
 		process.exitCode = 1;
 		return;
@@ -88,7 +95,7 @@ function supervise([watch, deadline, cwd, binary, ...args]: string[]) {
 	const child = spawn(binary, args, {
 		cwd,
 		detached: true,
-		stdio: [watcher ? "pipe" : "ignore", git ? "inherit" : "pipe", "ignore"],
+		stdio: [watcher ? "pipe" : "ignore", git ? "inherit" : "pipe", "ignore", channel ? 3 : "ignore"],
 	});
 	child.stdout?.pipe(process.stdout, { end: false });
 	let stopped = false;
@@ -139,5 +146,6 @@ function supervise([watch, deadline, cwd, binary, ...args]: string[]) {
 }
 
 if (process.argv[1] === import.meta.filename) {
-	supervise(process.argv.slice(2));
+	const channel = process.argv[2] === "--channel";
+	supervise(process.argv.slice(channel ? 3 : 2), channel);
 }

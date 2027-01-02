@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { ChildProcess, execFileSync } from "node:child_process";
+import { channel } from "node:diagnostics_channel";
 import { EventEmitter } from "node:events";
 import {
 	chmodSync,
+	existsSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
@@ -16,7 +18,7 @@ import {
 import { IncomingMessage } from "node:http";
 import type { RequestOptions } from "node:https";
 import { Socket } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { localScoutTool, scoutAdviceOnce } from "../extension/local-scout.ts";
 import {
@@ -28,11 +30,13 @@ import {
 import { takeSlot } from "../extension/local-scout-slots.ts";
 import { useScoutTool } from "../extension/local-scout-tools.ts";
 import { guardOf } from "../extension/path-guard.ts";
-import { LOCAL_SCOUT_USAGE_FILE, openRunRecord } from "../extension/record.ts";
+import { LOCAL_SCOUT_USAGE_FILE, openRunRecord, SCOUT_AGENT_PREFIX } from "../extension/record.ts";
+import { type RunScout, runScout } from "../extension/scout-child.ts";
 import { scoutSessionFor } from "../extension/scout-control.ts";
 import { type ScoutTrial, scoutTrialFor } from "../extension/scout-trial.ts";
 import { traceOf } from "../host/attempt-trace.ts";
 import { localScoutsIn } from "../host/local-scout-usage.ts";
+import { simulatedCLI, simulatedPi } from "./scout-session.ts";
 import { tempFolderOfATest } from "./temp-folder.ts";
 
 const BEARER = "synthetic-only-bearer";
@@ -94,13 +98,14 @@ function scouts(
 	answers: (asked: Asked, turn: number) => Answer,
 	limits: Partial<LocalScoutGrant> = {},
 	trial?: ScoutTrial,
+	run: RunScout = simulatedPi,
 ) {
 	const { root, code, outside, scope } = repository();
 	const recordDir = join(root, "record");
 	mkdirSync(recordDir);
 	const requests: RequestOptions[] = [];
 	const asked: Asked[] = [];
-	const place = { ...scope, record: openRunRecord(recordDir), slots: join(root, "slots"), trial };
+	const place = { ...scope, record: openRunRecord(recordDir), slots: join(root, "slots"), trial, run };
 	const tool = localScoutTool({ ...GRANT, ...limits }, place, (options, receive) => {
 		requests.push(options);
 		const events = new EventEmitter();
@@ -155,6 +160,132 @@ function scouts(
 		return String(content[0]?.text);
 	};
 	return { call, invoke, tool, requests, asked, recordDir, outside, code, slots: place.slots };
+}
+
+const besideNode = join(dirname(process.execPath), "pi");
+const pi = process.env.LIMEN_TEST_PI ?? (existsSync(besideNode) ? besideNode : undefined);
+const childSession: RunScout = (session) => runScout(session, pi ?? simulatedCLI);
+
+for (const script of [simulatedCLI, pi]) {
+	const name = script === simulatedCLI ? "the child protocol" : "a locked Pi scout";
+	const skip = script ? false : "set LIMEN_TEST_PI to the installed Pi CLI for the child check";
+	test(`${name} can read the checkout but cannot write, run a shell or open hidden files`, { skip }, async () => {
+		const { call, code, outside, recordDir, asked } = scouts(
+			(_, turn) =>
+				turn
+					? { text: "found" }
+					: {
+							calls: [
+								["write", { path: join(code, "created"), content: "no" }],
+								["bash", { command: `touch '${join(code, "shell")}'` }],
+								["edit", { path: outside, edits: [{ oldText: "outside", newText: "changed" }] }],
+								["read", { path: outside }],
+								["read_file", { path: outside }],
+								["read_file", { path: "link.txt" }],
+								["read_file", { path: "src/send.ts" }],
+							],
+						},
+			{},
+			undefined,
+			(session) => runScout(session, script),
+		);
+		writeFileSync(join(code, "AGENTS.md"), PRIVATE_NAME);
+		assert.match(await call(`@${outside}`), /complete\nfound/);
+		assert.equal(asked[0]?.messages[1]?.content, `@${outside}`);
+		assert.deepEqual(
+			asked[0]?.tools.map((tool) => tool.function.name),
+			["read_file", "list_folder", "find_files", "search_text"],
+		);
+		assert.doesNotMatch(JSON.stringify(asked), /outside text|synthetic-private-name|synthetic-only-bearer/);
+		const results = asked[1]?.messages.filter((message) => message.role === "tool").map(({ content }) => content);
+		assert.equal(results?.length, 7);
+		for (const result of results?.slice(0, 4) ?? []) {
+			assert.match(result, script === simulatedCLI ? /There is no tool/ : /not found/);
+		}
+		assert.match(results?.[4] ?? "", /^Failed:/);
+		assert.match(results?.[5] ?? "", /^Failed:/);
+		assert.match(results?.[6] ?? "", /retryOnce/);
+		assert.ok(!existsSync(join(code, "created")) && !existsSync(join(code, "shell")));
+		assert.equal(readFileSync(outside, "utf8"), "outside text\n");
+		const [row] = await localScoutsIn(recordDir);
+		assert.equal(row?.engine, "pi");
+		assert.equal(row?.toolCalls, 7);
+		assert.deepEqual(row?.metrics?.tools, ["other", "other", "other", "other", "read_file", "read_file", "read_file"]);
+	});
+}
+
+for (const reason of ["cancelled", "timeout", "unavailable"]) {
+	test(`scout end (${reason}) drains the locked child, its private agent folder, request and slot`, async (t) => {
+		const children: ChildProcess[] = [];
+		const starts = channel("child_process");
+		const capture = (event: unknown) => {
+			if (event && typeof event === "object" && "process" in event && event.process instanceof ChildProcess) {
+				children.push(event.process);
+			}
+		};
+		starts.subscribe(capture);
+		t.after(() => {
+			starts.unsubscribe(capture);
+		});
+		const started = Promise.withResolvers<void>();
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		const { invoke, recordDir, slots, tool, requests } = scouts(
+			() => {
+				started.resolve();
+				return { silent: true };
+			},
+			{},
+			undefined,
+			childSession,
+		);
+		try {
+			await invoke({ tasks: [{ question: "investigate" }] });
+			const result = invoke({ action: "check", scout: 1, wait: true });
+			assert.equal(await Promise.race([started.promise, result]), undefined);
+			const [child] = children;
+			assert.ok(child?.pid);
+			assert.deepEqual(child.spawnargs.slice(2, -6), [
+				"--mode",
+				"json",
+				"--no-session",
+				"--offline",
+				"--no-approve",
+				"--no-extensions",
+				"--no-skills",
+				"--no-prompt-templates",
+				"--no-context-files",
+				"--no-builtin-tools",
+				"--no-mcp",
+				"--no-themes",
+			]);
+			assert.equal(child.spawnargs.at(-6), "-e");
+			assert.match(child.spawnargs.at(-5) ?? "", /\/extension\/scout-provider\.ts$/);
+			assert.ok(!child.spawnargs.join(" ").includes(BEARER));
+			const agent = readdirSync(recordDir).find((file) => file.startsWith(SCOUT_AGENT_PREFIX));
+			assert.ok(agent);
+			const folder = join(recordDir, agent);
+			assert.equal(existsSync(join(folder, "APPEND_SYSTEM.md")), false);
+			const config = readFileSync(join(folder, "models.json"), "utf8");
+			assert.ok(config.includes("$LIMEN_SCOUT_KEY") && config.includes(GRANT.model) && !config.includes(BEARER));
+			if (reason === "timeout") {
+				t.mock.timers.tick(600_000);
+			} else if (reason === "cancelled") {
+				assert.match(await invoke({ action: "stop", scout: 1 }), /scout was stopped/);
+			} else {
+				child.kill("SIGKILL");
+			}
+			assert.match(await result, /no report/);
+			assert.equal(child.signalCode, "SIGKILL");
+			assert.equal(requests[0]?.signal?.aborted, true);
+			assert.ok(!existsSync(folder));
+			assert.deepEqual(readdirSync(slots), []);
+			const [row] = await localScoutsIn(recordDir);
+			assert.equal(row?.metrics?.reason, reason);
+			assert.equal(row?.metrics?.requests[0]?.finish, reason);
+		} finally {
+			await tool.shutdown();
+		}
+	});
 }
 
 test("an ordinary delegation returns handles, not a blocking answer, and a check gets the evidence", async () => {
@@ -460,6 +591,7 @@ test("a revoked grant or trial discards late answers before another tool or gene
 			},
 			{},
 			fixture.trial,
+			target === "grant" ? childSession : simulatedPi,
 		);
 		const text = await call("question");
 		assert.match(text, /off/);
@@ -534,6 +666,7 @@ test("a pinned ripgrep sees only guarded text, never command flags or paths to f
 		(_, turn) => (turn ? { text: "found" } : { calls: [["ripgrep", { pattern: "retry(Once|Twice)" }]] }),
 		{},
 		trial,
+		childSession,
 	);
 	await run.call("Who retries?");
 	assert.ok(run.asked[0]?.tools.some((tool) => tool.function.name === "ripgrep"));
@@ -709,12 +842,17 @@ test("a scout that repeats a group of calls gets no result twice and ends at its
 });
 
 test("the 250th read can settle the question, and the final reply and all requests reach the trace", async () => {
-	const { call, code, recordDir, asked } = scouts((body, turn) => {
-		if (body.tool_choice === "none") {
-			return { text: body.messages.at(-1)?.content?.includes("250: decisive") ? "Found it" : "Too soon" };
-		}
-		return { calls: [["read_file", { path: "lines", startLine: turn + 1, lineCount: 1 }]], finish: "tool_calls" };
-	});
+	const { call, code, recordDir, asked } = scouts(
+		(body, turn) => {
+			if (body.tool_choice === "none") {
+				return { text: body.messages.at(-1)?.content?.includes("250: decisive") ? "Found it" : "Too soon" };
+			}
+			return { calls: [["read_file", { path: "lines", startLine: turn + 1, lineCount: 1 }]], finish: "tool_calls" };
+		},
+		{},
+		undefined,
+		childSession,
+	);
 	writeFileSync(join(code, "lines"), `${"one\n".repeat(249)}decisive\n`);
 	const started = Date.now();
 	assert.match(await call("Read each line"), /Scout 1, complete\nFound it/);
@@ -757,6 +895,8 @@ test("a group of calls crossing the cap does not execute the excess read", async
 			};
 		},
 		{ maxToolCalls: 1 },
+		undefined,
+		childSession,
 	);
 	writeFileSync(join(code, "extra"), "not sent");
 	await call("Find the retry");
@@ -989,11 +1129,12 @@ test("older and malformed records do not fabricate baseline, timing or repeat ev
 	const { call, recordDir } = scouts(() => ({ text: "ok" }));
 	await call("old");
 	const path = join(recordDir, LOCAL_SCOUT_USAGE_FILE);
-	const { variant, metrics, ...old } = JSON.parse(readFileSync(path, "utf8"));
+	const { variant, metrics, engine, ...old } = JSON.parse(readFileSync(path, "utf8"));
+	assert.equal(engine, "pi");
 	const values = [
 		old,
-		{ ...old, trial: "brief" },
-		{ ...old, trial: "brief", variant },
+		{ ...old, trial: "brief", engine: "custom" },
+		{ ...old, trial: "brief", variant, engine: PRIVATE_NAME },
 		{ ...old, metrics: { ...metrics, requests: [{ start: old.start, end: old.end + 1, finish: "stop" }] } },
 		{ ...old, metrics: { ...metrics, reason: PRIVATE_NAME } },
 		{
@@ -1007,6 +1148,10 @@ test("older and malformed records do not fabricate baseline, timing or repeat ev
 	assert.deepEqual(
 		rows.map((row) => row.variant),
 		["unknown", "guided", "unknown", "unknown", "unknown", "unknown", "unknown"],
+	);
+	assert.deepEqual(
+		rows.slice(0, 3).map((row) => row.engine),
+		["custom", "custom", undefined],
 	);
 	assert.ok(rows.every((row) => !row.metrics));
 	assert.ok(!JSON.stringify(rows).includes(PRIVATE_NAME));
@@ -1059,6 +1204,7 @@ test("the trace shows each scout under its attempt at no cost, apart from the to
 	assert.equal(new Set(spans.map((s: { spanId: string }) => s.spanId)).size, 6);
 	const meta = (span: typeof parent, key: string) => attributeOf(span, `langfuse.observation.metadata.${key}`);
 	for (const scout of children) {
+		assert.equal(meta(scout, "engine"), "pi");
 		assert.equal(meta(scout, "scoutVariant"), "baseline");
 		assert.equal(meta(scout, "leadModel"), "large");
 		assert.equal(meta(scout, "modelCalls"), "2");

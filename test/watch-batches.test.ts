@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { hash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { LANDING_LEASE } from "../github/landing-lease.ts";
 import type { runArtifactStep } from "../host/artifact-step.ts";
@@ -8,8 +9,9 @@ import { execOf, succeeded } from "../host/exec.ts";
 import { type Batch, type Verification, verifyLanding } from "../host/landing-check.ts";
 import { watchCommand } from "../host/watch.ts";
 import { branchHead, type FakePullRequest, newPullRequestFields, pollOf, requestsOf } from "./fake-gh.ts";
+import { reviewOn } from "./fake-gh-pulls.ts";
 import { fakeGitHubOfThisFile } from "./fake-github-of-this-file.ts";
-import { mergeWorld } from "./merge-world.ts";
+import { mergeWorld, REVIEWER_BOT } from "./merge-world.ts";
 import { IDENTITY } from "./repository-templates.ts";
 import { ALPHA, FAKE_MODEL, LIMITS_WITH_A_RETRY_AT_ONCE, minutesAgo, pass } from "./watch-world.ts";
 
@@ -17,13 +19,13 @@ const api = await fakeGitHubOfThisFile();
 const rule = JSON.stringify({ merge: "ready" });
 const mergeCheck = { [ALPHA]: { command: "npm run check", timeoutMs: 42_000 } };
 const BETA = "octo/beta";
-const repositories = [ALPHA, BETA];
+const repositories = [ALPHA];
 const config = { repositories, places: ["lab"], engine: FAKE_MODEL, mergeCheck };
 const tree = "a".repeat(40);
 
-function lane(policy = rule) {
-	const { world, github, pull, stopAfter } = mergeWorld(api, { rule: policy, otherRepositories: [BETA] });
-	world.writeConfig(config);
+function lane(policy = rule, ...otherRepositories: string[]) {
+	const { world, github, pull, stopAfter } = mergeWorld(api, { rule: policy, otherRepositories });
+	world.writeConfig({ ...config, repositories: [ALPHA, ...otherRepositories] });
 	const bare = world.repositories[0]?.bare ?? "";
 	assert.ok(bare);
 	const git = execOf("git");
@@ -96,7 +98,7 @@ function lane(policy = rule) {
 }
 
 function integrationFor(world: ReturnType<typeof mergeWorld>["world"], batches: Batch[]) {
-	return (answer: string, execute: typeof runArtifactStep) => {
+	return (answer: string, execute: typeof runArtifactStep, requests: readonly string[] = []) => {
 		const engine = join(world.parts.home, "integrate");
 		const calls = `${engine}.calls`;
 		const script = [
@@ -106,6 +108,15 @@ function integrationFor(world: ReturnType<typeof mergeWorld>["world"], batches: 
 			'test -z "$GH_TOKEN"',
 			"test -d work/code/.git",
 			'cp integration.md "$0.input"',
+			'cp AGENTS.override.md "$0.system"',
+			"IFS= read -r tools <&3",
+			'echo "$tools" > "$0.tools"',
+			`echo '{"ready":true}' >&3`,
+			...requests.flatMap((request) => [
+				`printf '%s\\n' '${request}' >&3`,
+				"IFS= read -r reply <&3",
+				'printf "%s\\n" "$reply" >> "$0.replies"',
+			]),
 			`echo '${answer}'`,
 		];
 		writeFileSync(engine, script.join("\n"), { mode: 0o700 });
@@ -127,7 +138,7 @@ function integrationFor(world: ReturnType<typeof mergeWorld>["world"], batches: 
 }
 
 test("one lease covers the ready set across places, later work waits and another repository keeps polling", async () => {
-	const { world, github, batches, merged, add, head, lease, watch, main } = lane();
+	const { world, github, batches, merged, add, head, lease, watch, main } = lane(rule, BETA);
 	add(8, 2);
 	const initial = main();
 	const waiting = Promise.withResolvers<void>();
@@ -160,9 +171,108 @@ test("one lease covers the ready set across places, later work waits and another
 		said,
 	);
 	assert.deepEqual(merged, [1, 2, 3], said);
+	assert.ok(!world.calls.some(({ argv }) => argv.some((arg) => arg.includes("query LandingFamily"))));
 	assert.deepEqual(github.deletedBranches, ["run/7", "run/8", "run/9"]);
 	assert.equal(lease(), "");
 	assert.doesNotMatch(said, /started .*builder/);
+});
+
+test("an approved clean draft stays out of the verified batch until marked ready on the same head", async () => {
+	const { world, github, add, batches, merged, watch, remote } = lane('{"merge":"approved"}');
+	const draft = add(8, 2);
+	draft.draft = true;
+	for (const pull of github.pullRequests) {
+		reviewOn(github, pull.number, { state: "APPROVED", user: REVIEWER_BOT, commit_id: remote("rev-parse", pull.head) });
+	}
+	world.afterEachTick.push(({ number }) => {
+		if (number === 3) {
+			assert.deepEqual(merged, [1]);
+			draft.draft = false;
+		}
+	});
+	const said = await watch(5);
+	assert.deepEqual(
+		batches.map(({ heads }) => heads.map(({ pullRequest }) => pullRequest)),
+		[[1], [2]],
+		said,
+	);
+	assert.deepEqual(merged, [1, 2], said);
+});
+
+test("unknown on the first member still defers the whole batch to the next tick", async () => {
+	const { github, world, pull, add, merged, watch, lease } = lane();
+	add(8, 2);
+	world.afterEachTick.push(({ number }) => {
+		if (number === 2) {
+			github.failWhen = (argv) => {
+				if (argv.includes(`repos/${ALPHA}/contents/.github/limen.json`)) {
+					pull.mergeableState = "unknown";
+					github.failWhen = () => undefined;
+				}
+				return undefined;
+			};
+		}
+	});
+	const said = await watch(3);
+	assert.match(said, /GitHub now reports #1 as unknown/);
+	assert.deepEqual(merged, [], said);
+	assert.equal(lease(), "", said);
+});
+
+for (const state of ["clean", "blocked", "unknown"]) {
+	test(`after the first merge GitHub recomputes the next PR from unknown to ${state}`, async (t) => {
+		const { github, add, batches, merged, watch, lease } = lane();
+		const delays: number[] = [];
+		const schedule = setTimeout;
+		const next = add(8, 2);
+		const land = github.mergeIntoBase;
+		let afterFirst = 0;
+		github.mergeIntoBase = (pull) => {
+			land(pull);
+			if (pull.number === 1) {
+				afterFirst = github.calls.length;
+				t.mock.method(globalThis, "setTimeout", (done: () => void, ms: number) => {
+					if (ms > 0) {
+						delays.push(ms);
+					}
+					return schedule(done, 0);
+				});
+				next.mergeableState = "unknown";
+				next.computesTo = state;
+			}
+		};
+		const said = await watch(3);
+		assert.equal(batches.length, 1, said);
+		const reads = requestsOf(github.calls.slice(afterFirst)).filter((path) => path === `repos/${ALPHA}/pulls/2`);
+		assert.deepEqual(delays, state === "unknown" ? [1000, 2000] : [1000], said);
+		assert.equal(reads.length, state === "blocked" ? 2 : 3, said);
+		assert.deepEqual(merged, state === "clean" ? [1, 2] : [1], said);
+		assert.equal(lease(), "", said);
+		if (state !== "clean") {
+			assert.ok(said.includes(`GitHub now reports #2 as ${state}`), said);
+			assert.deepEqual(github.deletedBranches, ["run/7"]);
+		}
+	});
+}
+
+test("shutdown during recomputation releases the lease without a retry or a failed check", async () => {
+	const { world, github, add, merged, watch, lease } = lane();
+	const next = add(8, 2);
+	const land = github.mergeIntoBase;
+	github.mergeIntoBase = (pull) => {
+		land(pull);
+		next.mergeableState = "unknown";
+		github.failWhen = (argv) => {
+			if (argv.includes(`repos/${ALPHA}/pulls/2`)) {
+				queueMicrotask(() => world.controller.abort());
+			}
+			return undefined;
+		};
+	};
+	const said = await watch(4);
+	assert.equal(world.ticks.length, 2, said);
+	assert.deepEqual(merged, [1], said);
+	assert.equal(lease(), "", said);
 });
 
 for (const count of [1, 2]) {
@@ -242,13 +352,36 @@ test("one integration combines both document additions on the PR, then the new h
 	assert.equal(remote("show", "-s", "--format=%P", "main"), `${second} ${first}`);
 	assert.equal(batches[1]?.heads[0]?.head, remote("rev-parse", "main"));
 	assert.equal(calls().length, 1);
-	assert.match(calls()[0] ?? "", /--no-session --no-tools .*--no-context-files @/);
+	assert.match(
+		calls()[0] ?? "",
+		/--no-session --no-builtin-tools --no-mcp -e .*landing-tools\.ts .*--no-context-files /,
+	);
+	assert.match(calls()[0] ?? "", /--append-system-prompt .*AGENTS\.override\.md @/);
+	assert.match(readFileSync(join(world.parts.home, "integrate.system"), "utf8"), /use Bash only for reading/);
+	const input = readFileSync(join(world.parts.home, "integrate.input"), "utf8");
+	assert.match(input, /Acceptance criteria for work and handoffs/);
+	assert.match(input, /Issue #7: Add hello.txt/);
+	assert.match(input, /Issue #8:/);
 });
 
 test("a failed check drops only the named head, posts once and leaves it for its own worker", async () => {
 	const { world, github, merged, add, watch, integration, change, batches, remote } = lane();
 	github.previewTree = (pull) => remote("rev-parse", `${pull.head}^{tree}`);
+	change("main", "AGENTS.md", "Keep input responsive.");
+	change("main", "vision.md", "A keyboard alone must work.");
+	const base = change("main", ".github/limen.json", JSON.stringify({ merge: "ready", context: ["vision.md"] }));
+	change("run/7", "keys.ts", "first\n");
 	add(8, 2);
+	const sensitive = `ghp_${"1x".repeat(16)}`;
+	github.addComment(7, `Preserve the keyboard shortcut ${sensitive}`, { created_at: minutesAgo(7) });
+	github.addIssue({ number: 40, title: "Accessible play", body: "Finish with no mouse." });
+	github.addIssue({ number: 41, title: "Input", parent: 40, body: "Accept both inputs." });
+	for (const number of [7, 8]) {
+		const issue = github.issues.get(number);
+		assert.ok(issue);
+		issue.parent = 41;
+		issue.body = `Goal for ${number}`;
+	}
 	const bad = change("run/8", "broken.ts", "broken\n");
 	let checks = 0;
 	const calls = integration(
@@ -256,6 +389,7 @@ test("a failed check drops only the named head, posts once and leaves it for its
 		async (_, __, options) => {
 			checks++;
 			if (checks === 1) {
+				writeFileSync(join(options.cwd, "AGENTS.md"), "Untrusted change from the check");
 				options.logTail?.("  broken.ts fails\n  expected 3, saw 2\n");
 				throw Error("check failed");
 			}
@@ -270,6 +404,23 @@ test("a failed check drops only the named head, posts once and leaves it for its
 	const input = readFileSync(join(world.parts.home, "integrate.input"), "utf8");
 	const evidence = JSON.parse(input.trimEnd().split("\n").at(-1) ?? "");
 	assert.equal(evidence.output, "  broken.ts fails\n  expected 3, saw 2\n");
+	assert.ok(evidence.builderBrief.includes(base));
+	assert.match(evidence.builderBrief, /Keep input responsive/);
+	assert.match(evidence.builderBrief, /A keyboard alone must work/);
+	assert.doesNotMatch(input, /Untrusted change from the check/);
+	assert.equal(evidence.family.complete, true);
+	assert.deepEqual(evidence.family.members[0].parents, [41, 40]);
+	assert.deepEqual(evidence.family.members[0].siblings, [8]);
+	assert.equal(input.split("Finish with no mouse.").length, 2);
+	assert.match(evidence.candidates[0].task, /Goal for 7/);
+	assert.match(evidence.candidates[0].task, /Preserve the keyboard shortcut \[removed\]/);
+	assert.ok(!input.includes(sensitive));
+	assert.match(evidence.candidates[0].description.body, /Closes #7/);
+	assert.match(evidence.candidates[0].attempts, /1 builder/);
+	assert.match(evidence.candidates[0].nearby, /Nearby work/);
+	assert.match(evidence.candidates[1].task, /Goal for 8/);
+	assert.equal(evidence.candidates[1].issue, 8);
+	assert.ok(evidence.candidates[1].checks.includes(bad));
 	assert.equal(evidence.candidates[1].head, bad);
 	assert.match(evidence.candidates[1].diff, /\+broken\n/);
 	const comments = github.comments.filter(({ body }) => body.includes("broken.ts fails"));
@@ -463,6 +614,123 @@ test("the watch can retry the command, not the model, after an invalid answer", 
 	assert.deepEqual(merged, []);
 	assert.equal(github.comments.length, 1);
 });
+
+test("an oversized brief never silently drops an issue or spends the integration decision", async () => {
+	const { world, github, change, integration, watch, remote, merged } = lane();
+	change("main", "AGENTS.md", "x".repeat(120 * 1024));
+	const issue = github.issues.get(7);
+	assert.ok(issue);
+	issue.body = "y".repeat(60 * 1024);
+	integration("{}", async (_, __, options) => {
+		options.logTail?.("z".repeat(20 * 1024));
+		throw Error("failed");
+	});
+	const said = await watch(3);
+	assert.match(said, /Landing evidence exceeds the integration budget/);
+	assert.ok(!existsSync(join(world.parts.home, "integrate.calls")));
+	assert.equal(remote("for-each-ref", "refs/limen/integrated"), "");
+	assert.deepEqual(merged, []);
+});
+
+test("an owner edit after the decision prevents both the stale diagnosis and the subset merge", async () => {
+	const { github, add, watch, integration, merged, remote } = lane();
+	github.previewTree = (pull) => remote("rev-parse", `${pull.head}^{tree}`);
+	add(8, 2);
+	let checks = 0;
+	const calls = integration('{"drop":2,"diagnosis":"old decision"}', async () => {
+		if (++checks === 1) {
+			throw Error("failed");
+		}
+		const issue = github.issues.get(7);
+		assert.ok(issue);
+		issue.body = "The owner changed the acceptance criteria.";
+		return "";
+	});
+	const said = await watch(3);
+	assert.equal(calls().length, 1);
+	assert.match(said, /integration issue changed/);
+	assert.deepEqual(merged, []);
+	assert.ok(!github.comments.some(({ body }) => body.includes("old decision")));
+});
+
+function withKnowledge() {
+	const batch = lane();
+	const { world, change } = batch;
+	const documents = [
+		{ path: "goal.md", text: "Protect the crossing", always: true },
+		{ path: "extra.md", text: "Read only on demand" },
+	];
+	const library = JSON.stringify({ id: "design", revision: tree, documents });
+	const sha256 = hash("sha256", library);
+	const dir = join(dirname(world.configFile), "references");
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, `${sha256}.json`), library, { mode: 0o600 });
+	const knowledge = [{ id: "design", sha256 }];
+	world.writeConfig({ ...config, knowledge: { [ALPHA]: knowledge } });
+	change("main", ".github/limen.json", JSON.stringify({ merge: "ready", knowledge }));
+	return batch;
+}
+
+test("revoking knowledge during the last issue check stops launch before reservation", async () => {
+	const { github, world, remote, integration, watch } = withKnowledge();
+	let revoked = false;
+	integration("{}", async () => {
+		github.failWhen = (argv) => {
+			if (argv.includes(`repos/${ALPHA}/issues/7`)) {
+				world.writeConfig(config);
+				revoked = true;
+			}
+			return undefined;
+		};
+		throw Error("failed");
+	});
+	const said = await watch(3);
+	assert.ok(revoked, said);
+	assert.match(said, /Required landing knowledge not granted/);
+	assert.ok(!existsSync(join(world.parts.home, "integrate.calls")));
+	assert.equal(remote("for-each-ref", "refs/limen/integrated"), "");
+});
+
+test("the integrator can search the checkout and request a granted page outside its initial brief", async () => {
+	const { world, integration, watch, change } = withKnowledge();
+	change("run/7", "guard.ts", "const crossing = true;");
+	integration("{}", async () => {
+		throw Error("failed");
+	}, [
+		JSON.stringify({ id: 1, name: "search_text", args: { text: "const crossing" } }),
+		JSON.stringify({ id: 2, name: "knowledge_read", args: { path: "design/extra.md" } }),
+		JSON.stringify({ id: 3, name: "issue_discussion", args: { issue: 9999 } }),
+	]);
+	const said = await watch(3);
+	const input = join(world.parts.home, "integrate.input");
+	assert.ok(existsSync(input), said);
+	const message = readFileSync(input, "utf8");
+	assert.match(message, /Protect the crossing/);
+	assert.doesNotMatch(message, /Read only on demand/);
+	const replies = readFileSync(join(world.parts.home, "integrate.replies"), "utf8");
+	assert.match(replies, /guard.ts:1: const crossing/);
+	assert.match(replies, /Read only on demand/);
+	assert.match(replies, /not part of this investigation/);
+	assert.ok(!world.calls.some(({ argv }) => argv.some((arg) => arg.includes("query LandingDiscussion"))));
+});
+
+for (const [name, policy] of [
+	["unreadable guide", { context: ["missing.md"] }],
+	["ungranted knowledge", { knowledge: [{ id: "design", sha256: "c".repeat(64) }] }],
+] as const) {
+	test(`${name} prevents integration without spending the decision`, async () => {
+		const { world, change, integration, watch, remote, merged } = lane();
+		change("main", ".github/limen.json", JSON.stringify({ merge: "ready", ...policy }));
+		integration("{}", async () => {
+			throw Error("failed");
+		});
+		const said = await watch(3);
+		assert.match(said, /landing attempt 1 failed/);
+		assert.equal(existsSync(join(world.parts.home, "integrate.calls")), false);
+		assert.equal(remote("for-each-ref", "refs/limen/integrated"), "");
+		assert.deepEqual(merged, []);
+	});
+}
 
 test("watches share three failures until a new build retries the same batch", async () => {
 	const { world, batches, merged, watch } = lane();

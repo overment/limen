@@ -73,7 +73,10 @@ Use event to decide what still needs doing
   If ready, ask me to merge unless I've explicitly authorized you to merge
   this change. Even then, follow repository protections and merge only
   that exact verified head.
-- pull-request.landed: Verify the merge. Nothing to post or restart.
+- pull-request.landed: Verify the merge. Apart from the notice to the
+  opener above, stay quiet unless the last review has worthwhile follow-ups.
+  Check for duplicates. File a separate issue only with my permission;
+  otherwise bring me the outstanding decision. Don't restart merged work.
 - issue.assigned or pull-request.assigned: Verify I'm still assigned.
   Find the next step. Answer or review if that moves it forward. If it
   needs other work, bring it to me. Don't start a duplicate job.

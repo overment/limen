@@ -21,6 +21,7 @@ import { type ArtifactHost, generateArtifacts } from "../host/artifact-generatio
 import {
 	artifactBaseOf,
 	artifactSlot,
+	checkReplacement,
 	pruneArtifacts,
 	publishArtifacts,
 	verifiedArtifacts,
@@ -165,10 +166,12 @@ test("retention keeps a pinned SHA through restart and a later sweep drops it af
 	const runsRoot = fresh();
 	const older = publish(runsRoot, A);
 	const newer = publish(runsRoot, B);
-	const { record } = createRunFolder(runsRoot, "alpha-1-builder-1");
+	const { record, folder } = createRunFolder(runsRoot, "alpha-1-builder-1");
+	assert.equal(checkReplacement(older.entry), true, "empty start");
+	mkdirSync(folder.code);
 	const sweep = () => pruneArtifacts(newer.entry, newer.scratch);
 	sweep();
-	assert.ok(verifiedArtifacts(older.entry), "no local record yet");
+	assert.ok(verifiedArtifacts(older.entry), "workspace but no local record yet");
 	const local = {
 		repository: REPOSITORY,
 		issue: 1,

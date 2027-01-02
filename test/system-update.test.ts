@@ -7,6 +7,7 @@ import { updateFactsOf } from "../bin/parts.ts";
 import { administer, serviceControl, systemPlan } from "../bin/update-system.ts";
 import { takeWatchLock } from "../host/lock-file.ts";
 import { drainFileIn } from "../host/machine.ts";
+import { createRunFolder } from "../host/run-folder.ts";
 import { probeUnderDrain, systemGuard } from "../host/system-drain.ts";
 import { setWatchBuild } from "../host/watch-build.ts";
 import { updateSystemService } from "../machine/system-update.ts";
@@ -122,6 +123,7 @@ test("preview names both commits, the unit and external live runs without fetchi
 	const world = systemWorld();
 	const { runs, places, copy } = world;
 	putRun(runs, live);
+	const { folder } = createRunFolder(runs, "alpha-8-reviewer-1");
 	gitIn(copy, "update-ref", "refs/remotes/origin/main", remote.older);
 	const files = readdirSync(runs);
 	const config = readdirSync(dirname(places.configFile));
@@ -135,6 +137,9 @@ test("preview names both commits, the unit and external live runs without fetchi
 	assert.deepEqual(readFileSync(join(copy, ".git", "index")), index);
 	assert.deepEqual(readdirSync(runs), files);
 	assert.deepEqual(readdirSync(dirname(places.configFile)), config);
+	mkdirSync(folder.code);
+	gitIn(folder.code, "init", "-q");
+	await assert.rejects(world.run(false), /Cannot verify work in alpha-8-reviewer-1/);
 	assert.deepEqual(world.changes, []);
 });
 

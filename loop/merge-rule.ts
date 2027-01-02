@@ -1,3 +1,4 @@
+import { protectedGuide } from "../extension/guide-boundary.ts";
 import { OUTCOME_OF_A_BUILDER_THAT_ASKS_FOR_NO_REVIEW, ROLE_THAT_CHANGES_THE_GUIDES } from "../extension/roles.ts";
 import { RULE_FILE } from "../github/repository-rule.ts";
 import { isAReview } from "./budget.ts";
@@ -68,7 +69,7 @@ export const mustGetAReview = (rule: RepositoryRule, pullRequest: PullRequestVie
 	rule.review === "always" || (rule.review === "label" && pullRequest.reviewLabel);
 
 export const changesTheProjectText = (landing: Landing, pullRequest: PullRequestView) =>
-	pullRequest.changedPaths.some((path) => landing.projectText.includes(path));
+	pullRequest.changedPaths.some((path) => protectedGuide(landing.projectText, path));
 
 export const isTheWorkOfAMaintainer = ({ role, runs }: IssueView) =>
 	[role, ...runs.map((mark) => mark.role)].includes(ROLE_THAT_CHANGES_THE_GUIDES);
@@ -80,8 +81,9 @@ export function pathsThatCodeNeverMerges(issue: IssueView, landing: Landing, pul
 		return [...pullRequest.changedPaths].sort();
 	}
 	const ofTheRule = pullRequest.changesTheRule ? [RULE_FILE] : [];
-	const guarded = [...landing.projectText, SCRIPT_THAT_HOLDS_THE_SECRETS_OF_BOTS];
-	const changed = pullRequest.changedPaths.filter((path) => guarded.includes(path));
+	const changed = pullRequest.changedPaths.filter(
+		(path) => path === SCRIPT_THAT_HOLDS_THE_SECRETS_OF_BOTS || protectedGuide(landing.projectText, path),
+	);
 	return [...new Set([...ofTheRule, ...changed])].sort();
 }
 

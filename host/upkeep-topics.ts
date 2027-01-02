@@ -1,5 +1,6 @@
 import { isAGuide } from "../extension/guide-boundary.ts";
 import { isFreeText } from "../extension/knowledge-proposal.ts";
+import { isProjectSkill } from "../extension/skills.ts";
 import {
 	commitNamed,
 	fileNamed,
@@ -144,12 +145,12 @@ function thatFit(texts: readonly string[]): readonly string[] {
 function guideLines(topic: string, packet: LessonPacket): string {
 	const main = isAMainGuideOf(packet);
 	const link = (path: string) => fileNamed(packet.repository, packet.current, path);
-	const everyRun = packet.guides
+	const guides = packet.guides
 		.filter(({ path }) => main(path))
-		.map(({ path }) => `- ${link(path)}: every run loads it`);
+		.map(({ path }) => `- ${link(path)}: ${isProjectSkill(path) ? "project skill" : "every run loads it"}`);
 	return topic === TOPIC_OF_THE_MAIN_GUIDES
-		? everyRun.join("\n")
-		: [`- ${link(topic)}: the topic of this issue`, ...everyRun].join("\n");
+		? guides.join("\n")
+		: [`- ${link(topic)}: the topic of this issue`, ...guides].join("\n");
 }
 
 const titleOf = (topic: string) =>

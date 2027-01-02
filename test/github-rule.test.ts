@@ -40,6 +40,27 @@ test("each field of the rule file takes each of its values, and a field that is 
 	});
 });
 
+test("a project requests extensions by distinct names, never by path or package source", () => {
+	const names = ["audit", "notes.v2", "art-tools"];
+	const request = (extensions: unknown) => ruleOfFile(JSON.stringify({ extensions }));
+	assert.deepEqual(request(names).extensions, names);
+	assert.deepEqual(request([]).extensions, []);
+	for (const value of [
+		"audit",
+		null,
+		[3],
+		[{}],
+		["audit", "Audit"],
+		...["", ".", "..", "./a", "/a", "a/b", "a\\b", "npm:a", "-e"].map((name) => [name]),
+	]) {
+		const read = request(value);
+		assert.match(read.problem ?? "", /extensions/);
+		assert.deepEqual(read.rule, OWNER_RULE);
+		assert.equal(read.extensions, undefined);
+	}
+	assert.match(ruleOfFile('{"extensions":[],"extensions":["audit"]}').problem ?? "", /duplicate/);
+});
+
 test("a file that does not parse, is not one object, has an unknown field or an unknown value gives merge: owner, with the reason", () => {
 	const cases: [string, string][] = [
 		["{ merge: ready", "is not JSON"],
@@ -47,11 +68,11 @@ test("a file that does not parse, is not one object, has an unknown field or an 
 		["null", "does not hold one JSON object"],
 		[
 			'{ "merge": "ready", "auto": true }',
-			'has the field "auto", which is not known; the known fields are review, merge, method, context, knowledge, maintainer',
+			'has the field "auto", which is not known; the known fields are review, merge, method, context, knowledge, maintainer, extensions',
 		],
 		[
 			'{ "merge": "ready", "busy": ["contract/index.json"] }',
-			'has the field "busy", which is not known; the known fields are review, merge, method, context, knowledge, maintainer',
+			'has the field "busy", which is not known; the known fields are review, merge, method, context, knowledge, maintainer, extensions',
 		],
 		['{ "merge": "always" }', 'has "always" in the field "merge", which is not one of owner, approved, ready'],
 		['{ "review": true }', 'has true in the field "review", which is not one of label, always, never'],

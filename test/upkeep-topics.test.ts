@@ -67,6 +67,16 @@ test("the issue names the guides at one commit, and for each report its source, 
 	assert.equal(draft?.readAt, later);
 });
 
+test("a named skill goes to the maintainer with the main guides, not as a file every run loads", () => {
+	const path = ".agents/skills/tides/SKILL.md";
+	const world = lessonWorld({ [path]: "Tides\n" });
+	const landed = world.mergeTask(7, { "src/a.ts": "export {};\n" });
+	world.publish({ ...landed, proposal: `${path} needs a new example.` });
+	const [draft] = draftsOf(world);
+	assert.equal(draft?.topic, TOPIC_OF_THE_MAIN_GUIDES);
+	assert.ok(draft.body.includes(`/${path}): project skill`), draft.body);
+});
+
 test("a file that a report names and that is gone now has no link", () => {
 	const world = lessonWorld();
 	reportOn(world, 7, "src/tides.ts has no test.");

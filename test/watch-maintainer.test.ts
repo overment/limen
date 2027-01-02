@@ -62,8 +62,13 @@ test(
 		github.checks.set(tip, [{ name: "test", status: "completed", conclusion: "success" }]);
 		assert.equal(await world.watch(), 0, world.lines.join("\n"));
 		const said = world.lines.join("\n");
-		assert.equal(JSON.parse(recordOf(RUN, "engine-call.json")).role, "maintainer", said);
-		assert.match(recordOf(RUN, "task.md"), /every run loads: "AGENTS\.md"\. You may change them and other Markdown/);
+		const call = JSON.parse(recordOf(RUN, "engine-call.json"));
+		assert.equal(call.role, "maintainer", said);
+		assert.ok(call.argv.includes("--no-skills") && !call.argv.includes("--skill"));
+		assert.match(
+			recordOf(RUN, "task.md"),
+			/every run loads: "AGENTS\.md"\. You may change them, project skills under \.agents\/skills\/ and other Markdown/,
+		);
 		const works = `- State of main: works at its commit ${tip}, the base of this run.\n- Passed there: test. `;
 		assert.ok(recordOf(RUN, "task.md").includes(works), recordOf(RUN, "task.md"));
 		const boundary = JSON.parse(recordOf(RUN, "boundary.json"));
@@ -145,6 +150,8 @@ test(
 		const { world, github, recordOf } = worldOf("nothing-to-do", needsOwner, []);
 		assert.equal(await world.watch(), 0, world.lines.join("\n"));
 		assert.equal(github.issues.get(7)?.state, "open");
+		const { argv } = JSON.parse(recordOf(BUILDER_RUN, "engine-call.json"));
+		assert.equal(argv[argv.indexOf("--skill") + 1], join(world.folderOf(BUILDER_RUN).work, "skills"));
 		assert.doesNotMatch(recordOf(BUILDER_RUN, "task.md"), /guides that every run loads/);
 		assert.equal(existsSync(join(world.folderOf(BUILDER_RUN).record, "boundary.json")), false);
 	},
@@ -155,7 +162,15 @@ test(
 	TEST_THAT_STARTS_PROCESSES,
 	async () => {
 		const { world, bare, recordOf } = worldOf("nothing-to-do", needsOwner, []);
+		world.writeConfig({
+			repositories: [ALPHA],
+			places: ["mac"],
+			limits: TIMES_LONGER_THAN_A_TEST,
+			engine: FAKE_MODEL,
+			skills: { [ALPHA]: { project: true } },
+		});
 		const base = pushCommit(bare, {
+			".agents/skills/tides/SKILL.md": "---\nname: tides\ndescription: Tides\n---\nBase.",
 			[RULE_FILE]: '{ "maintainer": "linux", "context": ["rules.txt"] }',
 			"rules.txt": "One.\n",
 		});
@@ -164,6 +179,16 @@ test(
 			recordOf(BUILDER_RUN, "task.md"),
 			/every run loads: "AGENTS\.md", "rules\.txt"\. A run with the role maintainer changes them\. Change one only where your own change makes it wrong/,
 		);
+		const { argv } = JSON.parse(recordOf(BUILDER_RUN, "engine-call.json"));
+		const { work, code } = world.folderOf(BUILDER_RUN);
+		assert.ok(argv.includes("--no-skills"));
+		const first = argv.indexOf("--skill");
+		assert.deepEqual(argv.slice(first, first + 4), [
+			"--skill",
+			join(work, "skills"),
+			"--skill",
+			join(code, ".agents/skills"),
+		]);
 		const { guidesOfEveryRun, base: ofTheRecord } = JSON.parse(recordOf(BUILDER_RUN, "boundary.json"));
 		assert.deepEqual([guidesOfEveryRun, ofTheRecord], [["AGENTS.md", "rules.txt"], base]);
 	},

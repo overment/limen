@@ -219,7 +219,7 @@ function watch() {
 		);
 		const [candidate] = result.ready;
 		if (candidate && candidate.action.head === verifiedHead) {
-			lines.push(merge(candidate.state, candidate.action, verified));
+			lines.push(merge(candidate.state, candidate.action, verified).line);
 		}
 		const writes = github.calls
 			.slice(before)

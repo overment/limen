@@ -1,6 +1,16 @@
 import { FULL_COMMIT } from "../host/build.ts";
 import type { Exec } from "../host/exec.ts";
-import { type Fields, fieldsOf, labelNamesOf, loginOf, numberIn, readObject, readPages, textIn } from "./api-json.ts";
+import {
+	type Fields,
+	fieldsOf,
+	labelNamesOf,
+	loginOf,
+	numberIn,
+	readObject,
+	readPages,
+	textIn,
+	textOrEmpty,
+} from "./api-json.ts";
 import { branchName, REVIEW_LABEL, sameName } from "./names.ts";
 
 export type ListedPullRequest = {
@@ -192,6 +202,35 @@ function confirmLandingBase(
 	}
 }
 
+export function pullRequestText(
+	gh: Exec,
+	repository: string,
+	number: number,
+	expected?: RunOfAnIssue & { head: string; branch: string },
+) {
+	const what = `the pull request #${number}`;
+	const fields = readObject(gh, `repos/${repository}/pulls/${number}`, what);
+	const base = partOf(fields, "base", what);
+	if (expected) {
+		const pull = listedPullRequestOf(fields, repository);
+		if (
+			pull.number !== number ||
+			pull.head !== expected.head ||
+			pull.base !== expected.branch ||
+			pull.state !== "open" ||
+			!sameName(pull.target, repository) ||
+			!isThePullRequestOfTheRun(pull, expected)
+		) {
+			throw Error(`Changed ${what} while reading landing context`);
+		}
+	}
+	return {
+		title: textIn(fields, "title", what),
+		body: textOrEmpty(fields, "body").trim(),
+		base: `${textIn(base, "ref", what)} at commit ${textIn(base, "sha", what)}`,
+	};
+}
+
 export function readPullRequest(
 	gh: Exec,
 	repository: string,
@@ -214,7 +253,6 @@ export function readPullRequest(
 			throw new Error(`cannot confirm ${what} belongs to issue #${run.issue}`);
 		}
 	}
-	const computed = fields.mergeable !== null && typeof fields.mergeable_state === "string";
 	const base = fields.base;
 	const sha = base && typeof base === "object" && "sha" in base && typeof base.sha === "string" ? base.sha : undefined;
 	return {
@@ -223,7 +261,7 @@ export function readPullRequest(
 		open: fields.state === "open",
 		merged: fields.merged === true,
 		head: textIn(partOf(fields, "head", what), "sha", what),
-		mergeState: computed ? computedState(fields, what) : STATE_BEFORE_GITHUB_COMPUTED_IT,
+		mergeState: computedState(fields, what),
 	};
 }
 
@@ -237,6 +275,12 @@ function isDefaultBase(value: unknown, repository: string): boolean {
 }
 
 function computedState(fields: Fields, what: string): string {
+	if (fields.draft === true) {
+		return "draft";
+	}
+	if (fields.mergeable === null || typeof fields.mergeable_state !== "string") {
+		return STATE_BEFORE_GITHUB_COMPUTED_IT;
+	}
 	const state = textIn(fields, "mergeable_state", what);
 	return state === "behind" && fields.mergeable !== true ? STATE_BEFORE_GITHUB_COMPUTED_IT : state;
 }

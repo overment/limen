@@ -1,5 +1,5 @@
 import { type Reference, referenceList, repeatedKeys } from "../extension/references.ts";
-import { NAME_IN_A_LABEL } from "../host/config-fields.ts";
+import { EXTENSION_NAME, listAt, NAME_IN_A_LABEL } from "../host/config-fields.ts";
 import { type Exec, succeeded } from "../host/exec.ts";
 import { MERGE_METHODS, MERGE_RULES, REVIEW_RULES, type RepositoryRule } from "../loop/world.ts";
 import { type Fields, fieldsOf, oneObjectOrItsFault, parseJson } from "./api-json.ts";
@@ -65,11 +65,15 @@ function contextOf(value: unknown): ContextRead {
 	return { paths, problem: undefined };
 }
 
-export type RuleRead = {
-	readonly rule: RepositoryRule;
-	readonly context: readonly string[];
+export type RunFields = {
 	readonly knowledge?: readonly Reference[];
 	readonly maintainer?: string;
+	readonly extensions?: readonly string[];
+};
+
+export type RuleRead = RunFields & {
+	readonly rule: RepositoryRule;
+	readonly context: readonly string[];
 	readonly problem: string | undefined;
 	readonly found: boolean;
 };
@@ -80,7 +84,7 @@ export const DEFAULT_RULE: RepositoryRule = { review: "label", merge: "approved"
 const RULE_OF_A_WRONG_FILE: RepositoryRule = { ...DEFAULT_RULE, merge: "owner" };
 const CHOICES = { review: REVIEW_RULES, merge: MERGE_RULES, method: MERGE_METHODS } as const;
 export const MAINTAINER_FIELD = "maintainer";
-const FIELDS = [...Object.keys(CHOICES), CONTEXT_FIELD, "knowledge", MAINTAINER_FIELD];
+export const RULE_FIELDS = [...Object.keys(CHOICES), CONTEXT_FIELD, "knowledge", MAINTAINER_FIELD, "extensions"];
 
 const wrong = (problem: string): RuleRead => ({ rule: RULE_OF_A_WRONG_FILE, context: [], problem, found: true });
 
@@ -105,6 +109,15 @@ function placeOf(value: unknown, field: string): Choice<string> {
 		: { problem: `has ${JSON.stringify(value)} in the field "${field}", which is not the name of a place` };
 }
 
+function requestsOf(fields: Fields): Pick<RunFields, "knowledge" | "extensions"> {
+	const names = fields.extensions;
+	const extensions = () => (Array.isArray(names) && !names.length ? [] : listAt(names, "extensions", EXTENSION_NAME));
+	return {
+		...("knowledge" in fields ? { knowledge: referenceList(fields.knowledge, "knowledge") } : {}),
+		...("extensions" in fields ? { extensions: extensions() } : {}),
+	};
+}
+
 export function ruleOfFile(text: string | undefined): RuleRead {
 	if (text === undefined) {
 		return { rule: DEFAULT_RULE, context: [], problem: undefined, found: false };
@@ -113,20 +126,19 @@ export function ruleOfFile(text: string | undefined): RuleRead {
 	if (typeof fields === "string") {
 		return wrong(fields);
 	}
-	const unknown = Object.keys(fields).find((name) => !FIELDS.includes(name));
+	const unknown = Object.keys(fields).find((name) => !RULE_FIELDS.includes(name));
 	if (unknown !== undefined) {
-		return wrong(`has the field "${unknown}", which is not known; the known fields are ${FIELDS.join(", ")}`);
+		return wrong(`has the field "${unknown}", which is not known; the known fields are ${RULE_FIELDS.join(", ")}`);
 	}
-	let knowledge: readonly Reference[] | undefined;
-	if ("knowledge" in fields) {
-		if (repeatedKeys(text, fields)) {
-			return wrong("has duplicate JSON keys with knowledge");
-		}
-		try {
-			knowledge = referenceList(fields.knowledge, "knowledge");
-		} catch (error) {
-			return wrong(error instanceof Error ? error.message : "has invalid knowledge pins");
-		}
+	const requested = ["knowledge", "extensions"].find((key) => key in fields);
+	if (requested && repeatedKeys(text, fields)) {
+		return wrong(`has duplicate JSON keys with ${requested}`);
+	}
+	let requests: RunFields;
+	try {
+		requests = requestsOf(fields);
+	} catch (error) {
+		return wrong(error instanceof Error ? error.message : "has an invalid request");
 	}
 	const review = choiceOf(fields, "review", CHOICES.review);
 	const merge = choiceOf(fields, "merge", CHOICES.merge);
@@ -144,7 +156,7 @@ export function ruleOfFile(text: string | undefined): RuleRead {
 			method: method.value ?? DEFAULT_RULE.method,
 		},
 		context: context.paths,
-		...(knowledge ? { knowledge } : {}),
+		...requests,
 		...(maintainer.value ? { maintainer: maintainer.value } : {}),
 		problem: undefined,
 		found: true,

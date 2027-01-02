@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
 	copyFileSync,
 	existsSync,
@@ -17,6 +17,7 @@ import { COMMAND_BEFORE_THE_RENAME } from "../host/command-name.ts";
 import { releasePaths } from "../host/release-path.ts";
 import { remoteWithAnOlderAndThisLimen, updateWorld } from "./update-world.ts";
 
+const git = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
 const source = remoteWithAnOlderAndThisLimen();
 const root = dirname(import.meta.dirname);
 const migration = readFileSync(join(root, "MIGRATION.md"), "utf8");
@@ -30,6 +31,7 @@ function previousSet(home: string, selected: boolean) {
 	const entry = `bin/${COMMAND_BEFORE_THE_RENAME}.ts`;
 	const paths = [service, launcher, anchor];
 	mkdirSync(bin, { recursive: true });
+	symlinkSync(git, join(bin, "git"));
 	mkdirSync(join(anchor, "bin"), { recursive: true });
 	writeFileSync(join(anchor, entry), 'console.log("anchor")');
 	writeFileSync(

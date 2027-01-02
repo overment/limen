@@ -84,7 +84,7 @@ const TRANSCRIPT_OF_TWO_REPOSITORIES = [
 	"  ✓ pass     Merge method   The repository allows squash, the method of the",
 	"                            rule.",
 	"  ✓ pass     Secrets        The repository has no Actions secret.",
-	"  ✓ pass     Instructions   .github/limen.md is version 25.",
+	"  ✓ pass     Instructions   .github/limen.md is version 27.",
 	"  ✓ pass     Base checks    main has check results, the newest at commit",
 	"                            cccccccccccccccccccccccccccccccccccccccc. Each run",
 	"                            is told what they say.",

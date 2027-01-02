@@ -93,6 +93,14 @@ test("a pull request whose mergeable is null reads as unknown, so GitHub compute
 				...fields,
 			}),
 		});
+	for (const state of ["clean", "behind", "dirty", "unknown"]) {
+		const draft = pull({
+			draft: true,
+			mergeable: state === "unknown" ? null : state !== "dirty",
+			mergeable_state: state,
+		});
+		assert.equal(readPullRequest(draft, R, 64).mergeState, "draft");
+	}
 	assert.equal(readPullRequest(pull({ mergeable: null, mergeable_state: "unknown" }), R, 64).mergeState, "unknown");
 	assert.equal(readPullRequest(pull({ mergeable: null, mergeable_state: "clean" }), R, 64).mergeState, "unknown");
 	assert.equal(readPullRequest(pull({ mergeable: false, mergeable_state: "behind" }), R, 64).mergeState, "unknown");

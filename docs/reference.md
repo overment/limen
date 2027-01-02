@@ -125,6 +125,10 @@ Don't combine it with `--pin`. Both commands require clean `main` (including no 
 
 To stop new runs with no update, drain the machine by hand: `touch <runs folder>/.drain` (the default runs folder is `~/.local/share/limen/runs`). From its next tick the watch starts no new run, takes over no lock of another machine and writes nothing to an issue that waits; its live runs go on and end as usual. To end the drain, delete the file. A watch that starts normally deletes it too. During a guarded Mac release switch the starting watch clears only a drain matching the updater’s private receipt. During a guarded system service update the starting Linux watch leaves the drain for the updater to clear. Do not edit markers concurrently with a switch.
 
+**Interrupted starts.** If a run folder holds only `record/` and `work/` and both are empty, there is no local work to hand over. The watch logs the folder once and leaves it in place. It does not block handover or make [capacity](#inspect-local-capacity) uncertain. No cleanup is needed.
+
+A missing `record/local.json` alone proves nothing. A hidden file, a checkout, a link or a missing directory still prevents verification. Before moving anything by hand, stop the watch and verify no run process is using the folder. For an empty start you can use `rmdir` on the two empty directories and then their parent. If there is any doubt, preserve the entire folder and check the issue lock, end comment and remote branch before recovery.
+
 **If a repository left the watch with unfinished work**, keep the entire run folder. Removal stops lock renewals, not the engine. Check App access, the issue's lock, end comment and remote branch. A local `result.json` or `over` does not prove publication.
 
 - A legacy folder starting with a dot, such as `.github-7-builder-1`, needs manual recovery. The watch skips it even if the repository is listed. If the update flags one, verify the record, lock and end comment. After its processes stop, preserve the entire folder outside the runs folder. Re-adding the repository will not recover this layout.
@@ -185,7 +189,7 @@ Two inventories must agree within two minutes. This is not an atomic snapshot. E
 - `liveBuilders` and `liveReviewers` count unfinished records whose PID responds. `liveMaintainers` does the same, and is there only when it is not zero. `unfinishedWithoutLiveEngine` counts those whose PID is gone. They may await publication. A local end marker excludes a record but proves nothing about GitHub.
 - `physicalHeadroom` is the configured ceiling minus the live counts, never below zero. It can be positive during a drain or with no watch. `eligibility` is always `not-checked`: the report knows neither the queue nor a pause in watch memory.
 
-Exit 0 means the read was complete, not that a run can start. Exit 1 means evidence was uncertain: see `diagnostics`. Unknown numbers are `null` in JSON. With an interrupted start (run folder with a record directory but no `local.json`) or a truncated scan, the reported counts are lower bounds only. Other unreadable evidence withholds the counts. Any uncertainty withholds headroom. Only `--json` goes with `--capacity`; other combinations exit 2. The scan covers at most 2,000 entries in the runs folder, including hidden entries. A missing or unreadable run record makes the inventory incomplete.
+Exit 0 means the read was complete, not that a run can start. Exit 1 means evidence was uncertain: see `diagnostics`. Unknown numbers are `null` in JSON. With an interrupted start (`record/` but no `local.json`) the scan skips a verified empty start. Otherwise it increments `interrupted` and the counts are lower bounds only, as for a truncated scan. Other unreadable evidence withholds the counts. Any uncertainty withholds headroom. Only `--json` goes with `--capacity`; other combinations exit 2. The scan covers at most 2,000 entries in the runs folder, including hidden entries and empty starts.
 
 ### Explain a job's prerequisites offline
 
@@ -308,7 +312,7 @@ From the checkout, point this standalone diagnostic at the watch's runs folder. 
 LIMEN_RUNS_DIR=/absolute/path/to/runs node bin/retention-preview.ts
 ```
 
-Add `--inventory-only` to skip tree sizing and prioritize coverage. `coverage` counts recognized names, unmatched visible entries and hidden entries visited. `unmatched` contains only opaque IDs and reasons; do not assume these entries are disposable. Check `truncated` and `rootChanged` before reconciling counts. `absent` means `work/` was missing at inspection, not that the record was missing.
+Add `--inventory-only` to skip tree sizing and prioritize coverage. `coverage` counts recognized runs, unmatched visible entries and hidden entries visited. Verified empty starts are not runs. `unmatched` contains only opaque IDs and reasons; do not assume these entries are disposable. Check `truncated` and `rootChanged` before reconciling counts. `absent` means `work/` was missing at inspection, not that the record was missing.
 
 The JSON separates estimated `work` bytes from `record` bytes. `partial` means the estimate is incomplete, `null` means unknown. Totals count regular file lengths, not space you could reclaim: hard links, sparse files and copy-on-write can share or avoid storage. Each row identifies the issue, role and attempt. `id` is the first 12 hex digits of SHA-256 of the run folder name.
 
@@ -345,11 +349,13 @@ The JSON separates estimated `work` bytes from `record` bytes. `partial` means t
 | `places` | The places that this machine serves. An issue with `run:<place>` runs on a machine with that place. | the machine name, and `mac` or `linux` |
 | `engine` | The provider, model and thinking of a run. Also, when the Claude bridge is not where Limen looks for it: `bridge`, the absolute path of the folder of its package, and `bridgeProviders`, the list of the providers that need it. `extensions` lists absolute paths of Pi packages to load, for a provider that comes from a package. | `pi-claude`, `claude-opus-5-5`, `high`; the package `pi-claude-bridge` in `~/.pi/agent/npm/node_modules`, for the provider `pi-claude`. Install it once with `pi install npm:@vanillagreen/pi-claude-bridge` |
 | `engines` | Named engine profiles that an issue can [choose with a label](#choose-an-engine-for-one-issue). | none |
+| `extensionGrants` | [Named Pi extensions](#named-pi-extensions) available to specific repositories and roles, separate from provider packages. | none |
 | `limits` | The budgets of the loop. `stallMs`: a run whose engine writes nothing for this time ends as died. `mostRunMs`: a run older than this ends as died. `leaseMs`: after this time with no renew, another machine takes a run over. A file that still names `accountWaitMs` or `mostDeathsInARow` is wrong: both fields are gone. | tick 15 s, lease 5 min, stall 15 min, run time 60 min, 2 runs at one time, 2 review rounds, 8 runs for one request on an issue |
 | `pushOnEvents` | Repositories whose run branch is pushed when it moves, not at each renew. | none |
 | `taskOwnerIds` | The one person whose issues can start runs in a repository, as a numeric GitHub id: `{"octo/site": 4711}`. Get it with `gh api users/THEIR_LOGIN --jq .id`. Keys must match the full entries in `repositories`. A repository that is not private [needs it](limitations.md#reports-and-tasks). | none: in a private repository, each person with write access |
 | `targetBranches` | [Separate development branches](#a-separate-development-branch) for private repositories. Keys must match the full entries in `repositories`. | GitHub default |
 | `mergeCheck` | Optional sandboxed check of the combined tree before an automatic merge, for example `{"octo/alpha": {"command": "npm ci && npm run check", "timeoutMs": 600000}}`. Keys must name listed repositories. The timeout defaults to 10 minutes. Restart the watch after changes. | no extra command |
+| `skills` | [Select skills](#skills-of-a-run) by repository and role. | Limen skills for builders and reviewers; no project skills |
 | `traceProjects` | [Group repositories for attempt reporting](#optional-traces-for-langfuse). | lowercase `owner/repo` |
 | `sandbox` | `sandbox-exec` on macOS, `bwrap` on Linux, or `none`. | the sandbox of the platform |
 | `readOnlyFolders` | Folders in your home folder that a command of a run may read. When Node is installed in your home folder (nvm, fnm, asdf, mise, volta), list the folder of that install: `limen doctor` names it when `node` does not run in the sandbox. | none |
@@ -375,6 +381,31 @@ If `main` deploys production, leave it as GitHub's default and direct Limen to a
 4. First verify on a disposable project. A fresh builder branches from `staging`; a repair or reviewer checks out `run/N`. Both use project instructions from the selected base. Confirm the PR points to `staging`, the review matches the PR head, and the change waits for a human even after approval. Verify `main` did not move. A human merge to `staging` can trigger that branch's own deployment. Release to production separately.
 
 A missing target, a target that becomes the default or a missing or incompatible rule stops work rather than redirecting it. Inspect the watch output before retrying. This is not a GitHub access control: Apps with Contents write are still powerful, and GitHub can change between a read and a write. If a target is retired, remove the repository and mapping together after draining it.
+
+### Skills of a run
+
+A skill gives the model instructions for one kind of task. Pi shows its name, description and path; the model decides when to read `SKILL.md`. Keep rules that every run needs in `AGENTS.md` or `context`.
+
+- **Limen skills** come from the installed `skills/` folder, copied into `work/skills/` for the run. Builders and reviewers get them by default.
+- **Project skills** live in `.agents/skills/<name>/SKILL.md` with their supporting files. Review them before granting access. They come from the run's base commit, not a proposed change. Without a grant, none are advertised.
+
+In the machine's `config.json`, name a repository exactly as in `repositories`. For example:
+
+```json
+{
+  "repositories": ["octo/alpha", "octo/beta"],
+  "skills": {
+    "octo/alpha": { "project": true },
+    "octo/beta": { "limen": [], "project": ["reviewer", "maintainer"] }
+  }
+}
+```
+
+For either level, `true` means builder and reviewer. A list replaces those roles; `[]` turns that level off. Only an explicit `maintainer` includes that role. Here builders and reviewers on `octo/alpha` get both levels. On `octo/beta`, only reviewers and maintainers get skills, and only the project's. Landing gets neither. A grant adds no tools or permissions.
+
+Limen keeps `--no-skills` and passes each selected directory with `--skill`, Limen first. Pi keeps the first skill of a given name. The private `record/log` names each collision and both paths. Limen passes the checkout path only when its files match the base; otherwise it passes `work/project-skills/` without changing the branch. Use regular files. Links, submodules or a failed snapshot disable project skills for the run, with a reason in the same log.
+
+The guarded `read` tool opens the selected skills at their startup versions. It otherwise refuses dot paths, including `.git/` and other files under `.agents/`. **This is not secrecy.** A worker can still read any project skill by checkout path in the shell, even without the grant. Use Git to inspect proposed changes. Only the owner merges changes anywhere under `.agents/skills/`, even on a machine that loads none. Use the same [guide upkeep](#keep-the-guides-true) as for `AGENTS.md`. Update every watch before relying on this protection.
 
 ### Choose an engine for one issue
 
@@ -431,11 +462,43 @@ If a provider still makes a tool call outside Pi, the record of the run shows it
 After an approved edit, check the startup line and later `config:` lines locally for the same watch. Report only field names and conclusions, not log lines, paths or values.
 
 - **Accepted at a tick.** `now watching` and `no longer watching` show changes to `repositories`, not successful polls or access. A rejected edit leaves the last accepted list in place. `holds a configuration again` means the file parsed, not that every change took effect.
-- **Current at each start.** The watch rechecks membership, reference grants and [knowledge grants](knowledge.md) before claiming and again before launch. The last read selects the grants. An invalid file cannot authorize a start. Live runs keep their snapshots.
-- **Restart required.** Other settings keep their startup values. The warning compares file fields and repeats only when the set changes. Reverting those fields clears it. `--machine` and `--places` override the file; `LIMEN_RUNS_DIR` overrides `runsFolder`.
+- **Current at each start.** The watch rechecks membership, reference grants, [knowledge grants](knowledge.md) and [skill grants](#skills-of-a-run) before claiming and again before launch. The last read selects the grants. An invalid file cannot authorize a start. Live runs keep their snapshots.
+- **Restart required.** Adding or changing an extension grant needs a restart. A withdrawn grant stops authorizing new starts before restart. Other settings keep their startup values. The warning compares file fields and repeats only when the set changes. Reverting those fields clears it. `--machine` and `--places` override the file; `LIMEN_RUNS_DIR` overrides `runsFolder`.
 - **Unknown.** A matching `watchCommit` identifies startup code, not settings. [Capacity](#inspect-local-capacity) can show spare room under the new ceiling while the watch enforces the old one. Neither a file hash nor silence proves a match.
 
 After a restart, replacement or rollback, check the new lock holder from its own startup, even on the same build. If evidence is missing, stale or partial, including on older installations, leave the result unknown. Verifying more would require that watch to compare its effective settings with the approved change and report only differences by field. Check grants for the particular start.
+
+### Named Pi extensions
+
+**An extension runs inside Pi, outside the command sandbox, with the rights of the machine account.** It can read credentials, run commands and change how tools work. Review the code and its dependencies first. The hash checks local files at launch, not what the extension imports from elsewhere or what it does. Keep the configuration and packages under operator control and don't replace files while Pi loads them.
+
+1. Update every machine that serves the project **before** adding a request. Older watches reject an unknown rule field, start no run and merge nothing.
+2. Install a self-contained extension file or package in a private folder outside Git checkouts, the runs folder and `writableFolders`. Use its absolute, real path. From the root of a trusted Limen installation, calculate the pin without running the extension:
+
+```sh
+node --input-type=module -e 'import { extensionFingerprint } from "./host/run-extensions.ts"; console.log(extensionFingerprint(process.argv[1]))' /opt/limen-tools/audit
+```
+
+3. In the machine's `config.json`, add `extensionGrants` at the top level, replacing the example hash. Restart the watch.
+
+```json
+{
+  "repositories": ["octo/alpha"],
+  "extensionGrants": [{
+    "name": "audit",
+    "path": "/opt/limen-tools/audit",
+    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "repositories": ["octo/alpha"],
+    "roles": ["reviewer"]
+  }]
+}
+```
+
+4. In the project's `.github/limen.json`, add `"extensions": ["audit"]`. Only names are accepted, never paths. Start each name with an ASCII letter or digit; the rest may also include `.`, `_` and `-`. Use the exact spelling and don't repeat a name, even in another case.
+
+Only the reviewer of `octo/alpha` gets `audit` in this example. List full repositories exactly as in the machine's `repositories`. Omitting `roles` grants **builder and reviewer**; include `maintainer` explicitly to allow it. The request comes from the run's base commit. Landing gets none. Provider packages in `engine.extensions` or a profile and the Claude bridge remain independent: don't put a restricted package there.
+
+A file pin is SHA-256 of its bytes. For a folder, the command hashes a sorted inventory of relative paths, modes and file hashes. Use a small bundle without links, empty directories or special files (up to 256 files, 2 MiB each, 8 MiB total). A `pi.extensions` manifest must name files or directories in the bundle, not globs. A missing, unsafe or changed package is skipped with the reason in the watch log. Removing a grant does not unload code in an existing run.
 
 ### Optional native web research on macOS
 
@@ -529,13 +592,15 @@ An unknown field, a wrong value, another repository or another role gives no too
 
 **Updating a machine with scouts.** Drain old runs before switching across this change in either direction. An older client can mistake a long-running scout's slot for an abandoned one and refuses a grant above 120000 ms. Leave `timeoutMs` absent for the default. A scout normally releases its slot as soon as it ends. After a crash allow ten minutes plus 15 seconds from acquisition before another scout can reclaim it.
 
-**Output and context.** The scout calls the server directly, not through the personal model profile. Each request allows up to 131,072 output tokens, including reasoning. The server applies its context window (1,048,576 tokens on the intended model) and can reduce the output to fit the remaining space. The token allowance is not a promise of time to generate that many tokens.
+**Isolation.** Each scout is a separate Pi session. It starts in a fresh private directory in the run record, without personal or project settings, skills, context files or built-in tools. Only Limen’s scout extension loads. Its `models.json` names the granted model and refers to a key in the child environment. The lead supplies that key from the private grant, checks file access and makes the pinned HTTPS requests. Stop and timeout kill the child before releasing its slot.
+
+**Output and context.** Each request allows up to 131,072 output tokens, including reasoning. The server applies its context window (1,048,576 tokens on the intended model) and can reduce the output to fit the remaining space. The token allowance is not a promise of time to generate that many tokens.
 
 Limen accepts at most 2 MiB of JSON per response. It does not forward separate reasoning fields. An assistant message with tool calls must fit in 256 KiB to go into the next request. The lead gets at most 8,192 bytes of the final answer and the record keeps at most 2,048.
 
 **What crosses the boundary:** the server gets the question and the text that a scout reads in the checkout, also from files that Git ignores. A scout has no shell, no network tool and no write. It cannot leave the checkout, and it says when a search skipped a file. The report goes to the engine and its provider. A failed, busy or late scout gives no report, and the run goes on.
 
-The record of the run keeps the counts, the question and the report in `local-scout.jsonl`. With Langfuse on, each scout is a `limen.local-scout` generation under its attempt, with the local model, its tokens and no cost. The tokens of the engine stay apart.
+The record of the run keeps the counts, the question and the report in `local-scout.jsonl`. With Langfuse on, each scout is a `limen.local-scout` generation under its attempt, with the local model, its tokens and no cost. The lead’s tokens stay separate. Compare the `engine` field in the record and generation metadata: `pi` for child sessions and `custom` for the previous loop. Older records lack the field and the trace reader treats them as `custom`.
 
 #### Pause ordinary scouts or allow pattern search
 
@@ -713,26 +778,31 @@ Use compact UTF-8 JSON objects, one per line as produced by `JSON.stringify`, LF
 | `context` | Files that each run gets in its fixed prompt, beside the `AGENTS.md` at the root. At most 128 KB together with that `AGENTS.md`. |
 | `maintainer` | The place where a maintainer [keeps the guides true](#keep-the-guides-true). With no such field no upkeep starts by itself, and builders may change each guide. |
 | `knowledge` | Optional [pinned libraries](knowledge.md) for each role. Each also needs an exact grant on the machine. Knowledge is evidence, not a second fixed prompt. |
+| `extensions` | Optional list of [Pi extension names](#named-pi-extensions) to request. Only the machine can grant them. |
 
 With no file, the defaults are `review: label`, `merge: approved` and `method: squash`. `limen repo add` offers `review: always` and `merge: owner` for a new file. A file that is wrong makes the rule `merge: owner`. The watch can reuse a rule for up to 4 minutes on the same base. It reads the file again before each automatic merge. When it reads other values, it prints one line with the new rule.
 
 An approval must come from the reviewer App or a person with write access who did not write the pull request. A later request for changes from either cancels it.
 
-Code never merges a pull request that changes `.github/limen.json`, `.github/limen-wake.mjs`, the `AGENTS.md` at the root or a file of `context`. Such a pull request waits for a person. When only these files hold the merge and GitHub reports the pull request clean, code sets `needs-owner` and asks you one time to merge it by hand. The comment names the files. Before that question, builder runs fix conflicts and failed checks. After it, `needs-owner` stops each run, as after each question: when the pull request gets a conflict later, comment on the issue or remove the label, and a builder run fixes it. A new head with the same files gets no second comment. This rule has tests only. It has not run on GitHub yet.
+Code never merges a pull request that changes `.github/limen.json`, `.github/limen-wake.mjs`, the `AGENTS.md` at the root, a file of `context` or anything under `.agents/skills/`. Such a pull request waits for a person. When only these files hold the merge and GitHub reports the pull request clean, code sets `needs-owner` and asks you one time to merge it by hand. The comment names the files. Before that question, builder runs fix conflicts and failed checks. After it, `needs-owner` stops each run, as after each question: when the pull request gets a conflict later, comment on the issue or remove the label, and a builder run fixes it. A new head with the same files gets no second comment. This rule has tests only. It has not run on GitHub yet.
 
 A new head needs a new review when the rule calls for one, with one exception. Limen can keep an earlier approval if Git proves that only clean merges of the default branch followed it and the patch stayed identical. It checks every merge, not just the final diff. A conflict resolution, an extra commit or missing proof gets the ordinary review decision. Limen never posts a replacement approval. GitHub’s own review requirements still apply.
 
 One gate decides the next step of each open pull request of a run, under each rule and with or without an approval. It reads the merge state that GitHub reports and each check of the head commit: each check run and each status, also one that the branch does not require. Skipped and neutral checks do not block an ordinary merge, but neither counts as a success for skipping review. While GitHub computes the state, or a check runs, the gate waits. In a repository with a file in `.github/workflows` it also waits 60 seconds after it first read a new head, so that the checks of that head can appear. A head with no check after that time goes on. Limen does not read the rules of the branch.
 
-Every automatic merge goes through `refs/limen/landing`. One watch at a time combines ready pull requests across places, in pull request number order, on the default branch. This needs Git 2.38 or newer for `git merge-tree --write-tree`, even for one pull request. The retired `landing` field makes the rule invalid. Update all watches before removing it so an old watch cannot merge directly.
+Every automatic merge goes through `refs/limen/landing`. One watch at a time combines ready pull requests across places, in pull request number order, on the default branch. Draft pull requests stay out of the batch. This needs Git 2.38 or newer for `git merge-tree --write-tree`, even for one pull request. The retired `landing` field makes the rule invalid. Update all watches before removing it so an old watch cannot merge directly.
 
 **A local check is optional and machine-specific.** If the project needs `mergeCheck`, configure it on every watch of this repository. A watch without it still verifies the trees but runs no extra command. The command gets the machine's read-only paths, Mach services and sockets on macOS, non-secret command variables and `.shared` caches, not the machine's writable folders or the token used to clone. Grant only resources safe for code from the pull requests.
 
-Only a conflict or a failed command can trigger one model call per set of heads. The model can select a combination of Markdown additions on the run branch for fresh checks, or leave one pull request for repair with a diagnosis on its issue. Limen rebuilds the remaining set and runs the configured check on it before landing.
+Only a conflict or a failed command can trigger an investigation. Each set of PR heads gets at most one temporary session on the landing machine's default engine, with up to 15 model turns, 30 tool calls and five minutes. A clean batch starts none. The model sees the builder's standards and project guides from the verified base, any granted initial knowledge, the issues, owner input, prior work, PR descriptions, reviews, checks and diffs. For nested issues, it also sees the goals of same-repository parents and summaries of siblings and children when available. These links explain the goal; they don't change who may merge or what must wait. Missing or shortened information is marked. If the required guides or knowledge are unavailable or the combined input exceeds 192 KiB, Limen makes no call and does not pass the batch.
+
+The integrator can read and search the disposable checkout, look up approved knowledge, and ask for recent writer comments on the candidate issues and verified relatives. It can use Bash for read-only exploration, including `git show`, `git log` and `git diff`, when the operating system can enforce the restrictions. Commands get five seconds, no network, no normal worker folder grants and no permission to edit files. Without the sandbox there is no shell fallback. The checkout contains the heads that combined cleanly; inspect a conflicting head by its commit. The provider's own tools must stay off even on the final turn without tools. For the Claude bridge this requires version 5.5.0 or later.
+
+The integrator can abstain. It can select a combination of Markdown additions on the run branch for fresh checks, or leave one pull request for repair with a diagnosis on its issue. Limen rebuilds the remaining set and runs the configured check on it before landing.
 
 A passing result can be remembered while a PR waits. Before each merge, the watch rechecks the clean head, checks and statuses, branch tips, reviews, issue and comments. GitHub's preview can lag behind the default branch. A preview must name the current head. On the expected base its tree must also match the local result. With an older base or no preview, the watch relies on the local merge tree and the live Git branch tip. A pending, failed or unreadable check stops the merge request. A multi-commit rebase waits for a person. The request pins the head, not the base. The reads and writes are not atomic: some pull requests can land before a later one stops the batch.
 
-After three failed landing attempts, watches on the same build wait for a different batch, base or build. A new build can retry the checks, not repeat the model call for the same heads.
+After three failed landing attempts, watches on the same build wait for a different batch, base or build. A new build can retry the checks, not repeat the investigation for the same heads.
 
 When the branch is only `behind`, Limen asks GitHub to update it at the exact head it checked. This spends no run. If the head stays put, the watch retries with the same backoff as a refused merge. The new head gets its own checks.
 
@@ -750,14 +820,14 @@ Turn it on for one project:
 2. Add the field to `.github/limen.json`, with the name of a place that one of your machines serves, and merge that change: `"maintainer": "mac"`.
 3. Run `limen doctor --repo <owner/name>` on that machine. The line `Rule file` says if it serves the place.
 
-About 15 minutes later the watch reads what the runs of the last 30 days learned. If a guide may need a change, it opens one issue with the reports and the current guides, and a maintainer starts. After that it looks again every 6 hours. While any issue with the label `knowledge-maintenance` is open in the repository, the watch opens no more. After it closes, the next look can open an issue for the next topic. The main guides come first: the root `AGENTS.md` and the files of `context`. An issue holds at most 12 reports and says how many are left.
+About 15 minutes later the watch reads what the runs of the last 30 days learned. If a guide may need a change, it opens one issue with the reports and the current guides, and a maintainer starts. After that it looks again every 6 hours. While any issue with the label `knowledge-maintenance` is open in the repository, the watch opens no more. After it closes, the next look can open an issue for the next topic. The main guides come first: the root `AGENTS.md`, the files of `context` and any project skills named in reports. An issue holds at most 12 reports and says how many are left.
 
 - **You merge.** Code never merges what a maintainer wrote, also with the label `fast` or an approval. When its pull request is clean, Limen asks you once, but not under `merge: owner`. No person asked for an upkeep issue, so that question mentions nobody: look for `needs-owner`.
 - **Often nothing changes.** Someone may have corrected the guide already. The maintainer then says so and Limen closes the issue. To disagree, reopen it and comment.
 - **It waits its turn.** On one machine a maintainer starts after other waiting work, and only one works at a time. With `mostRunsAtOneTime: 1`, new work waits until a maintainer that already runs is done.
 - **It can have its own model.** Name an [engine profile](#choose-an-engine-for-one-issue) `maintainer` on the machine that serves the place. Each upkeep issue that it opens then gets `engine:maintainer`. With no such profile it uses the default engine.
 - **You can ask for it yourself**, also with the setting off: give an issue the labels `run:<place>` and `role:maintainer`.
-- **Builders then leave the main guides alone** and say in their summary what those should say. One exception: when a builder's own change makes a main guide wrong, for example it renames a page that `AGENTS.md` links, it corrects that place in the same pull request. Limen asks it once to put everything else back. With no `maintainer` in the rule file, builders change the main guides as before. Either way, only you merge such a change.
+- **Builders then leave the main guides and project skills alone** and say in their summary what those should say. One exception: when a builder's own change makes a main guide wrong, for example it renames a page that `AGENTS.md` links, it corrects that place in the same pull request. Limen asks it once to put everything else back. With no `maintainer` in the rule file, builders change the main guides as before. Either way, only you merge such a change.
 - **To stop**, remove the field. Close the upkeep issues that are still open, or add `stop`. Do both before you go back to an older Limen: on such an issue it asks you about a role that it does not know.
 
 The setting has no effect in a repository with `taskOwnerIds` or `targetBranches`. The machine keeps one more clone of the project beside its local copy, in `<runsFolder>/.repositories`. How it works: the maintainer.
@@ -855,7 +925,7 @@ The log of the watch says why an issue waits. Update each machine that serves th
 | `run:<place>` | Starts a run on a machine that serves the place. One at most for each issue. |
 | `engine:<name>` | Runs the issue with that [engine profile](#choose-an-engine-for-one-issue), on a machine that defines it. One at most for each issue. With none, the machine uses its default engine. |
 | `review` | Asks for a review, when the rule is `review: label`. |
-| `fast` | Only a person with write access adds it to an issue. Use it for a small, safe change. It skips review even under `review: always`. A builder can ask for the same shortcut with `ready-fast`, unless the issue or pull request has the `review` label. Neither shortcut overrides `merge: owner`, the protection of the rule file, `AGENTS.md` and files of `context`, or that only you merge the work of a maintainer. |
+| `fast` | Only a person with write access adds it to an issue. Use it for a small, safe change. It skips review even under `review: always`. A builder can ask for the same shortcut with `ready-fast`, unless the issue or pull request has the `review` label. Neither shortcut overrides `merge: owner`, the protection of the rule file, `AGENTS.md`, files of `context` and project skills, or that only you merge the work of a maintainer. |
 | `needs-owner` | No run starts and nothing merges until you answer on the issue or remove the label. Code never removes the label for another reason. |
 | `stop` | You stop the issue: its run ends, and nothing starts or merges for it until you remove the label. The issue stays open. |
 

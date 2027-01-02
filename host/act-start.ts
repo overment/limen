@@ -1,8 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { GuideBoundary } from "../extension/guide-boundary.ts";
-import { missingPin } from "../extension/knowledge.ts";
 import { BOUNDARY_FILE, type RunRecord, TASK_FILE } from "../extension/record.ts";
-import type { Reference } from "../extension/references.ts";
 import { ROLE_THAT_CHANGES_THE_GUIDES, type Role } from "../extension/roles.ts";
 import { createLock, deleteLock, type Lock, shaOfLock } from "../github/claim.ts";
 import { ensureLabels } from "../github/gh.ts";
@@ -41,7 +39,14 @@ import {
 	writeFixedPrompt,
 	writeLocalRun,
 } from "./run-folder.ts";
-import { commandVariablesLine, type SandboxChoice, sandboxLine, writeSandboxSettings } from "./sandbox-choice.ts";
+import {
+	commandVariablesLine,
+	type SandboxChoice,
+	sandboxLine,
+	sandboxWithTheKnowledge,
+	writeSandboxSettings,
+} from "./sandbox-choice.ts";
+import { prepareSkills } from "./skills.ts";
 import { stateOfTheBase } from "./state-of-the-base.ts";
 import { confirmTarget } from "./target-guard.ts";
 import {
@@ -128,15 +133,6 @@ function confirmedBase({ host, read }: TickState, claimed: Claimed, workspace: W
 const NO_GRANT_FOR_A_REQUIRED_SOURCE =
 	"A required knowledge source is not approved on this machine. Check the project pins and machine grants.";
 
-function sandboxWithTheKnowledge(host: Host, knowledge?: readonly Reference[]): SandboxChoice | undefined {
-	const current = host.sandboxAtStart?.() ?? host.sandbox;
-	if (!knowledge) {
-		return current;
-	}
-	const notGranted = current.name === "none" || missingPin(knowledge, current.knowledgeGrants);
-	return notGranted ? undefined : { ...current, knowledge };
-}
-
 type GuidesOfTheProject = { readonly guides: readonly string[]; readonly maintainer?: string };
 
 function guidesThatLimitTheRun(host: Host, role: Role, { guides, maintainer }: GuidesOfTheProject): readonly string[] {
@@ -154,11 +150,20 @@ function writeTheBoundaryOfTheRun(record: RunRecord, workspace: Workspace, guide
 	record.replaceWhole(BOUNDARY_FILE, `${JSON.stringify(boundary)}\n`);
 }
 
-function engineExit(host: Host, run: string) {
-	return (exit: number | null) => {
+function engineStart(
+	{ host, read }: TickState,
+	{ run, role }: RunMark,
+	sandbox: SandboxChoice,
+	requested: readonly string[] = [],
+) {
+	const name = `${host.repository}#${read.issue.number} ${role}`;
+	const onExit = (exit: number | null) => {
 		host.outage.engineExited({ repository: host.repository, run }, exit);
 		host.wake();
 	};
+	const seed = host.dependencyHome ? seedFor(host.dependencyHome, host.repository, sandbox) : undefined;
+	const runExtensions = host.extensionsForRun?.(role, requested) ?? [];
+	return { role, name, onExit, seed, runExtensions };
 }
 
 function startLocally(tick: TickState, claimed: Claimed): Started {
@@ -179,7 +184,8 @@ function startLocally(tick: TickState, claimed: Claimed): Started {
 		return { fault: NO_GRANT_FOR_A_REQUIRED_SOURCE };
 	}
 	const artifacts = artifactBaseOf(tick.nearby?.poll, workspace);
-	const granted = withBaseArtifacts(host, sandbox, artifacts, folder.work);
+	const skills = prepareSkills(host.git, folder, record, workspace.base, mark.role, sandbox.skillGrant);
+	const granted = withBaseArtifacts(host, { ...sandbox, skills }, artifacts, folder.work);
 	const guidesThatLimit = guidesThatLimitTheRun(host, mark.role, fixedPrompt);
 	const message = firstMessage({
 		run: mark.run,
@@ -202,14 +208,11 @@ function startLocally(tick: TickState, claimed: Claimed): Started {
 		writeTheIssueTextOfTheRun(record, read.issue);
 	}
 	writeTheBoundaryOfTheRun(record, workspace, guidesThatLimit);
-	const name = `${host.repository}#${read.issue.number} ${mark.role}`;
 	const builder = mark.role === "builder" ? host.repository : undefined;
 	writeSandboxSettings(record, granted, builder, host.repository, read.issue.number);
-	const onExit = engineExit(host, mark.run);
 	const telemetry = host.trace ? { startFacts: startFacts(tick, mark, claimed, fixedPrompt.text, workspace.head) } : {};
-	const seed = host.dependencyHome ? seedFor(host.dependencyHome, host.repository, sandbox) : undefined;
 	const scope = indexScopeAtStart(tick, workspace.defaultBranch);
-	const pid = startEngine(engine, { folder, role: mark.role, name, onExit, seed });
+	const pid = startEngine(engine, { folder, skills, ...engineStart(tick, mark, sandbox, fixedPrompt.extensions) });
 	const facts: LocalRunFacts = {
 		...telemetry,
 		repository: host.repository,

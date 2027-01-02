@@ -121,6 +121,10 @@ test("a merged pull request of a run wakes the owner of its issue, also when the
 		[body.jobId, body.url, body.reason],
 		[`${REPOSITORY}#7`, "https://github.com/acme/shop/pull/8", "Keep the items"],
 	);
+	assert.equal(
+		body.handoff,
+		"Verify the merge. Stay quiet unless the last review has worthwhile follow-ups. Check for duplicates. Open a separate issue only with your person's permission. Otherwise, ask your person.",
+	);
 	for (const change of [
 		{ merged: false },
 		{ head: { ref: "feature", repo: { full_name: REPOSITORY } } },

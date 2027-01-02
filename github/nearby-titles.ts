@@ -23,13 +23,7 @@ const LOGIN = /^[A-Za-z0-9_-]+$/;
 const HTTP_STATUS = /\(HTTP \d{3}\)/;
 const ACTOR = "actor { ...account }";
 
-const queryOf = (numbers: readonly number[]) => `query($owner: String!, $name: String!) {
-  repository(owner: $owner, name: $name) {
-    ${REPOSITORY_FIELDS}
-    ${numbers.map((number) => `issue${number}: issue(number: ${number}) { ...titled }`).join("\n    ")}
-  }
-}
-fragment titled on Issue {
+export const TITLE_PROOF = `fragment titled on Issue {
   number title repository { databaseId } author { ...account }
   timelineItems(last: 1, itemTypes: [${CHANGES}]) {
     nodes {
@@ -41,6 +35,14 @@ fragment titled on Issue {
   }
 }
 fragment account on Actor { __typename login }`;
+
+const queryOf = (numbers: readonly number[]) => `query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    ${REPOSITORY_FIELDS}
+    ${numbers.map((number) => `issue${number}: issue(number: ${number}) { ...titled }`).join("\n    ")}
+  }
+}
+${TITLE_PROOF}`;
 
 function idOf(value: unknown, type: "User" | "Organization") {
 	if (!value || typeof value !== "object" || !("__typename" in value) || value.__typename !== type) {
@@ -80,7 +82,7 @@ function faultOf(check: string, error: unknown) {
 
 type WhyNoWriter = (account: unknown, who: string) => string | undefined;
 
-function writersOf(gh: Exec, repository: string): WhyNoWriter {
+export function writersOf(gh: Exec, repository: string): WhyNoWriter {
 	const permissionOf = permissionsLookedUpOnce(gh, repository);
 	const faults = new Map<string, string>();
 	return (account, who) => {
@@ -104,13 +106,20 @@ function writersOf(gh: Exec, repository: string): WhyNoWriter {
 	};
 }
 
-function titleBy(whyNoWriter: WhyNoWriter, issue: Fields): Title {
+export function titleBy(whyNoWriter: WhyNoWriter, issue: Fields): Title {
 	const text = textIn(issue, "title", WHAT);
 	const changes = listOf(fieldsOf(issue.timelineItems, WHAT).nodes, WHAT);
 	const withheld =
 		whyNoWriter(issue.author, "author") ??
 		changes.map((change) => whyNoWriter(fieldsOf(change, WHAT).actor, "last title editor")).find(Boolean);
 	return withheld ? { withheld } : { text };
+}
+
+export function sameRepositoryOwner(polled: Fields, now: Fields) {
+	return (["User", "Organization"] as const).some((type) => {
+		const id = idOf(polled.owner, type);
+		return id !== undefined && idOf(now.owner, type) === id;
+	});
 }
 
 function repositoryNow(gh: Exec, polled: Fields, numbers: readonly number[]) {
@@ -120,13 +129,9 @@ function repositoryNow(gh: Exec, polled: Fields, numbers: readonly number[]) {
 	const response = fieldsOf(parseJson(succeeded(gh({ argv }), WHAT), WHAT), WHAT);
 	const complete = response.errors === undefined || (Array.isArray(response.errors) && response.errors.length === 0);
 	const now = fieldsOf(fieldsOf(response.data, WHAT).repository, WHAT);
-	const sameOwner = (["User", "Organization"] as const).some((type) => {
-		const id = idOf(polled.owner, type);
-		return id !== undefined && idOf(now.owner, type) === id;
-	});
 	if (
 		!complete ||
-		!sameOwner ||
+		!sameRepositoryOwner(polled, now) ||
 		now.databaseId !== polled.databaseId ||
 		!sameName(textIn(now, "nameWithOwner", WHAT), repository) ||
 		now.visibility !== "PRIVATE"

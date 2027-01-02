@@ -354,9 +354,8 @@ export function readForTheGate(host: Host, remembered: RememberedPullRequests, v
 		return { view: withTheState(view, STATE_OF_A_HEAD_IN_ITS_GRACE) };
 	}
 	const before = known.headContradicted ? undefined : known.facts.stateOfAWait;
-	const readNotLongAgo =
-		before !== undefined && host.now() - before.readAt < STATE_OF_A_WAIT_FOR_A_PERSON_IS_READ_AGAIN_AFTER_MS;
-	if (before && readNotLongAgo && waitsInTheState(view, before.state)) {
+	const maxAge = STATE_OF_A_WAIT_FOR_A_PERSON_IS_READ_AGAIN_AFTER_MS;
+	if (before && host.now() - before.readAt < maxAge && waitsInTheState(view, before.state)) {
 		return { view: withTheState(view, before.state) };
 	}
 	const { listed } = known;
@@ -367,6 +366,9 @@ export function readForTheGate(host: Host, remembered: RememberedPullRequests, v
 		const pull = `REST reports ${reported} for pull request #${listed.number}`;
 		const poll = `the poll reports ${listed.head} on ${listed.branch}`;
 		return { whyWait: `${pull}, but ${poll}; waiting for the heads to match` };
+	}
+	if (listed.isDraft || now.mergeState === "draft") {
+		return { view: withTheState(view, { mergeState: "waits" }) };
 	}
 	const current = known.headContradicted ? factsOf(host, listed, view.number, undefined) : known.facts;
 	const changedPaths = current.changedPaths ?? changedPathsOf(host.gh, host.repository, listed.number, now.base);

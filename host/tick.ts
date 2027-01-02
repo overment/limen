@@ -20,8 +20,7 @@ import {
 	type LocalRunHere,
 	localRunsHere,
 	machineViewFor,
-	readRunsFolder,
-	type SayNotARun,
+	type RunsFolder,
 } from "./machine.ts";
 import { MOST_MS_FOR_THE_BASES_OF_A_TICK } from "./newest-base.ts";
 import { noteWhatIsNew } from "./notes.ts";
@@ -142,8 +141,9 @@ export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, s
 		const newestBase = repository.nearby?.poll.newestBase;
 		const state = states.get(action.issue) ?? { ...tickStateOf(host, read, runsHere), newestBase };
 		states.set(action.issue, state);
+		const withNearby = repository.nearby ? { ...state, nearby: repository.nearby } : state;
 		if (action.kind === "merge") {
-			collectForLanding(ready, state, action);
+			collectForLanding(ready, withNearby, action);
 			continue;
 		}
 		if (repository.landingOnly?.has(action.issue)) {
@@ -152,8 +152,7 @@ export function decideAndAct(repository: Repository, issues: IssuesOfThisTick, s
 		if (action.kind === "claim-and-start") {
 			const wants = startOrReview(read.view, machine, settings.limits, now);
 			const oldestUnseen = wants.kind === "wants-a-start" ? wants.oldestUnseen : now;
-			const start = repository.nearby ? { ...state, nearby: repository.nearby } : state;
-			starts.push({ order, oldestUnseen, state: start, action });
+			starts.push({ order, oldestUnseen, state: withNearby, action });
 			continue;
 		}
 		const line = applyOne(state, action);
@@ -223,11 +222,11 @@ function tickOfARepository(
 	{ host, order }: Omit<Repository, "runsHere">,
 	memory: WatchMemory,
 	settings: Settings,
-	{ print, sayNotARun }: { readonly print: Print; readonly sayNotARun: SayNotARun },
+	print: Print,
 	send: SendTrace | undefined,
-	folder = readRunsFolder(host.runsRoot),
+	folder: RunsFolder,
 ): OfARepository {
-	const runsHere = activeRunsIn(folder, sayNotARun);
+	const runsHere = activeRunsIn(folder);
 	const reads = readsOfRepository(host, runsHere, memory, settings, print);
 	const { issues, roleQuestions, anIssueChanged, repositoryId, nearby } = reads;
 	for (const [issue, place] of roleQuestions) {
@@ -263,10 +262,9 @@ export function watchTick(
 	memory: WatchMemory,
 	settings: Settings,
 	print: Print,
-	sayNotARun: SayNotARun,
+	inventory: RunsFolder,
 	send: SendTrace | undefined,
 	hasSpace?: () => boolean,
-	inventory?: ReturnType<typeof readRunsFolder>,
 ) {
 	const hostOfThisMachine = repositories
 		.map((repository) => hosts.get(repository))
@@ -283,14 +281,7 @@ export function watchTick(
 			return NOT_READ;
 		}
 		try {
-			return tickOfARepository(
-				{ host: { ...host, timeForBases }, order },
-				memory,
-				settings,
-				{ print, sayNotARun },
-				send,
-				inventory,
-			);
+			return tickOfARepository({ host: { ...host, timeForBases }, order }, memory, settings, print, send, inventory);
 		} catch (error) {
 			print(`${repository}: skipped in this tick: ${messageOf(error)}`);
 			return NOT_READ;

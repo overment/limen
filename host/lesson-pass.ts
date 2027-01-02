@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { isAGuide } from "../extension/guide-boundary.ts";
 import type { KnowledgeProposal } from "../extension/knowledge-proposal.ts";
 import { isFreeText } from "../extension/knowledge-proposal.ts";
+import { isProjectSkill } from "../extension/skills.ts";
 import type { GuideTask } from "../github/guide-tasks.ts";
 import { entriesAtCommit, projectFilesOf, projectTextCannotBeBuilt } from "../github/project-text.ts";
 import type { Exec } from "./exec.ts";
@@ -148,7 +149,7 @@ function guidesFor(clone: Clone, place: Place, scope: LessonPacketScope, reports
 			const fits = bytes <= Math.min(MOST_BYTES_OF_A_TOPIC_GUIDE, room);
 			room -= fits ? bytes : 0;
 			const shown = fits ? { text } : { textIsLeftOut: `Read it with git show ${place.current}:${path}` };
-			return [{ path, onlyTheOwnerMerges: false, bytes, latestCommits: latestCommits(path), ...shown }];
+			return [{ path, onlyTheOwnerMerges: isProjectSkill(path), bytes, latestCommits: latestCommits(path), ...shown }];
 		});
 	return [...foundation, ...topics];
 }

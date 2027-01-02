@@ -4,8 +4,8 @@ import { NO_SANDBOX, sandboxOfThePlatform } from "../../extension/sandbox-settin
 import { configOfContent, parseMachineConfig } from "../../host/config.ts";
 import { codeOf } from "../../host/error-facts.ts";
 import { KEYS_FOLDER, limenPlacesOf } from "../../host/limen-home.ts";
+import { inRunsRoot, smallText } from "../../host/preview-tree.ts";
 import type { WatchParts } from "../../host/watch-hosts.ts";
-import { inRunsRoot, smallText } from "../preview-tree.ts";
 
 export type SetupFacts = Pick<WatchParts, "home" | "environment" | "platform">;
 

@@ -81,6 +81,23 @@ test("review always and merge approved: a pull request whose issue a person with
 	assert.deepEqual(third.slice(-3), [`${R}/pulls/1/merge`, `${R}/git/ref/heads/run/7`, `${R}/git/refs/heads/run/7`]);
 });
 
+test("a clean draft on the fast track asks no question about missing checks and never updates its branch", async () => {
+	const fast = worldWithNoReviewerApp();
+	addFast(fast);
+	fast.pull.draft = true;
+	fast.pull.mergeableState = "clean";
+	fast.world.afterEachTick.push(({ number }) => {
+		if (number === 2) {
+			fast.pull.mergeableState = "behind";
+		}
+	});
+	fast.stopAfter(4);
+	assert.equal(await fast.world.watch(), 0);
+	assert.deepEqual(fast.actionLines(), []);
+	assert.deepEqual(mergeCalls(fast.world.calls), []);
+	assert.ok(!fast.github.issues.get(7)?.labels.includes("needs-owner"));
+});
+
 test("the label fast cannot merge a stale head with green checks; the new head waits for its own checks", async () => {
 	const fast = worldWithNoReviewerApp();
 	addFast(fast);

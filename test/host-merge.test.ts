@@ -26,7 +26,7 @@ const OLDER = "0000000000000000000000000000000000000000";
 const TOKEN = "ghs_writerOfTheTree";
 
 const START_OF_THE_TEST_CLOCK = Date.parse("2026-12-11T12:00:00Z");
-const merge = (tick: TickState, action: ActionOf<"merge">) => mergeVerified(tick, action, verified);
+const merge = (tick: TickState, action: ActionOf<"merge">) => mergeVerified(tick, action, verified).line;
 const MINUTE_MS = 60_000;
 const HALF_A_MINUTE = 0.5;
 
@@ -208,6 +208,15 @@ test("the host reads the pull request again before the merge: a head that moved 
 	}
 	assert.match(merge(tick, action()), /^GitHub now reports #1 as blocked, so it is not merged/);
 	assert.equal(puts(github), 0);
+});
+
+test("a draft conversion after the decision stops before the final checks", () => {
+	const { github, tick } = world();
+	const pull = github.pullRequests[0];
+	assert.ok(pull);
+	pull.draft = true;
+	assert.match(merge(tick, action()), /reports #1 as draft/);
+	noMergeOrDelete(github);
 });
 
 test("the branch moved after the decision but the pull request still reports the approved head: no merge or delete", () => {

@@ -67,6 +67,7 @@ function pullJsonOf(github: FakeGitHub, pull: FakePullRequest, bare: string) {
 		number: pull.number,
 		state: pull.state,
 		merged: pull.mergedHead !== undefined,
+		draft: pull.draft === true,
 		mergeable: computed ? pull.mergeableState !== "dirty" : null,
 		mergeable_state: pull.mergeableState,
 		...(github.previewTree && { merge_commit_sha: previewOf(pull), commits: pull.commitCount ?? 1 }),
@@ -88,7 +89,7 @@ const slurped = (call: Call, items: unknown[]) => ok(call.argv.includes("--slurp
 
 function merge(api: Api, pull: FakePullRequest, bare: string): Answer {
 	const { call, github } = api;
-	if (pull.state !== "open" || pull.mergeableState !== "clean") {
+	if (pull.state !== "open" || pull.draft || pull.mergeableState !== "clean") {
 		return failed(NOT_MERGEABLE, 405);
 	}
 	const head = headOf(pull, bare);

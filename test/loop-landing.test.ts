@@ -130,6 +130,10 @@ test("a pull request that changes the project text is never merged by code, unde
 		assert.deepEqual(kindsOf(issue(landing(rule, changes("src/a.ts", "spec/vision.md")))), ["ask-owner"]);
 		assert.deepEqual(kindsOf(issue(landing(rule, changes("spec/principles.md", "spec/vision.md")))), ["ask-owner"]);
 		assert.deepEqual(kindsOf(issue(landing(rule, changes("AGENTS.md")))), ["ask-owner"]);
+		for (const path of [".agents/skills/tides/SKILL.md", ".agents/skills/tides/data.txt", ".agents/skills"]) {
+			assert.deepEqual(kindsOf(issue(landing(rule, changes(path, "docs/old.md")))), ["ask-owner"]);
+		}
+		assert.deepEqual(decided(issue(landing(rule, changes(".agents/skills-old/a.md")))), [mergeOf()]);
 		assert.deepEqual(decided(issue(landing(rule, changes("spec/contract.md", "docs/AGENTS.md")))), [mergeOf()]);
 	}
 	const withNoApproval = { changedPaths: ["spec/vision.md"], approvedOnHead: false };

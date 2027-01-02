@@ -132,6 +132,7 @@ export function scoutSpans(
 				attribute("langfuse.observation.cost_details", JSON.stringify(NO_COST)),
 				attribute("langfuse.observation.metadata.costSource", "local"),
 				...metadata({
+					engine: scout.engine,
 					scoutVariant: scout.variant ?? "unknown",
 					trial: scout.variant === "guided" ? "brief" : undefined,
 					leadModel: clean(leadModel ?? "unknown"),

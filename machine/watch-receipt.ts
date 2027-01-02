@@ -1,8 +1,8 @@
 import { codeOf } from "../host/error-facts.ts";
 import { sameBoot, WATCH_LOCK_FILE } from "../host/lock-file.ts";
+import { type Folder, smallText } from "../host/preview-tree.ts";
 import { processPresence } from "../host/process.ts";
 import { WATCH_BUILD_FILE, watchCommit } from "../host/watch-build.ts";
-import { type Folder, smallText } from "./preview-tree.ts";
 
 const MOST_LOCK_BYTES = 128;
 const MOST_RECEIPT_BYTES = 1024;

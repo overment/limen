@@ -3,7 +3,9 @@ import { oneObjectOrItsFault } from "../github/api-json.ts";
 import { hasRunIdShape, sameName } from "../github/names.ts";
 import { REPOSITORY_NAME } from "../host/config.ts";
 import { FRICTION_FILE } from "../host/friction.ts";
+import { eachLine, type Folder, inFolder, inRunsRoot, namesIn, smallText } from "../host/preview-tree.ts";
 import {
+	emptyStart,
 	type LocalRunFacts,
 	localRunFrom,
 	MOST_LOCAL_BYTES,
@@ -13,7 +15,6 @@ import {
 } from "../host/run-folder.ts";
 import { MOST_BYTES, selectionFault } from "./friction-summary.ts";
 import { optionalFile } from "./local-friction.ts";
-import { eachLine, type Folder, inFolder, inRunsRoot, namesIn, smallText } from "./preview-tree.ts";
 import { GENERAL_TEST_PATTERN, openSession, type SessionTime, type TimeByKind, timeByKind } from "./session-time.ts";
 
 type Selection = {
@@ -110,7 +111,7 @@ function readingOf(root: Folder, name: string, selection: Selection): Reading {
 	try {
 		return inFolder(root, name, (run) => inFolder(run, RECORD_FOLDER, read));
 	} catch {
-		return whenTheReadFails;
+		return emptyStart(root, name) ? "outside" : whenTheReadFails;
 	}
 }
 

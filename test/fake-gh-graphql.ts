@@ -37,6 +37,7 @@ function pullNodeOf(github: FakeGitHub, pull: FakePullRequest, bare: string) {
 	const ofAnApp = SUFFIX_THAT_GRAPHQL_LEAVES_OUT.test(pull.author);
 	return {
 		number: pull.number,
+		isDraft: pull.draft === true,
 		headRefOid: pull.polledHead ?? headOf(pull, bare),
 		headRef: tip ? { target: { oid: tip } } : null,
 		headRefName: pull.head,
@@ -58,6 +59,37 @@ function pageOf<T>(all: readonly T[], after: string | undefined, size: number) {
 	const end = start + size;
 	const pageInfo = { hasNextPage: end < all.length, endCursor: end < all.length ? String(end) : null };
 	return { pageInfo, nodes: all.slice(start, end) };
+}
+
+function landingFamilyNode(github: FakeGitHub, number: number, query: string, depth = 0): object | undefined {
+	const issue = github.issues.get(number);
+	if (!issue) {
+		return undefined;
+	}
+	const identity = (n: number) => ({ number: n, id: `issue-${n}`, repository: { databaseId: github.databaseId } });
+	if (!query.includes("subIssues(")) {
+		const fields = query.split(`issue${number}: issue(number: ${number})`)[1]?.split("\n")[0];
+		const body = fields?.includes(" body") ? issue.body : undefined;
+		const author = { __typename: issue.user.type, login: issue.user.login };
+		return {
+			...identity(number),
+			title: issue.title,
+			state: issue.state.toUpperCase(),
+			body,
+			author,
+			timelineItems: { nodes: [] },
+			lastEditedAt: null,
+			editor: null,
+		};
+	}
+	if (depth === 5) {
+		return { id: identity(number).id };
+	}
+	const parent = issue.parent === undefined ? null : landingFamilyNode(github, issue.parent, query, depth + 1);
+	const children = [...github.issues.values()].filter((child) => child.parent === number);
+	const limit = Number(/subIssues\(first: (\d+)\)/.exec(query)?.[1]);
+	const nodes = children.slice(0, limit).map((child) => identity(child.number));
+	return { ...identity(number), parent, subIssues: { totalCount: children.length, nodes } };
 }
 
 export function graphqlApi({ path, call, github }: Api, bare: string): Answer | undefined {
@@ -92,10 +124,14 @@ export function graphqlApi({ path, call, github }: Api, bare: string): Answer | 
 			: { __typename: "User", id: field("owner") },
 		visibility: "PRIVATE",
 	};
-	const issuesInTheQuery = [...(field("query") ?? "").matchAll(ISSUE_THAT_THE_QUERY_NAMES)];
+	const query = field("query") ?? "";
+	const issuesInTheQuery = [...query.matchAll(ISSUE_THAT_THE_QUERY_NAMES)];
 	if (issuesInTheQuery.length > 0) {
 		const repository = Object.fromEntries(
 			issuesInTheQuery.map(([, alias, number]) => {
+				if (query.startsWith("query LandingFamily(")) {
+					return [alias, landingFamilyNode(github, Number(number), query)];
+				}
 				const issue = issues.find((each) => each.number === Number(number));
 				return [alias, issue && { ...issue, repository: scope, timelineItems: { nodes: [] } }];
 			}),

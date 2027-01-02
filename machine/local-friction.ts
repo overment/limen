@@ -4,7 +4,8 @@ import { oneObjectOrItsFault } from "../github/api-json.ts";
 import { hasRunIdShape } from "../github/names.ts";
 import { codeOf } from "../host/error-facts.ts";
 import { FRICTION_FILE, frictionIdentity } from "../host/friction.ts";
-import { localRunFrom, MOST_LOCAL_BYTES, RECORD_FOLDER } from "../host/run-folder.ts";
+import { type Folder, inFolder, inRunsRoot, namesIn, smallText } from "../host/preview-tree.ts";
+import { emptyStart, localRunFrom, MOST_LOCAL_BYTES, RECORD_FOLDER } from "../host/run-folder.ts";
 import {
 	type BuildPair,
 	frictionSummary,
@@ -13,7 +14,6 @@ import {
 	parseFriction,
 	selectionFault,
 } from "./friction-summary.ts";
-import { type Folder, inFolder, inRunsRoot, namesIn, smallText } from "./preview-tree.ts";
 
 export function optionalFile(record: Folder, name: string, limit: number) {
 	try {
@@ -107,7 +107,9 @@ function recordsIn(root: Folder) {
 				unavailable++;
 			}
 		} catch {
-			invalid++;
+			if (!emptyStart(root, name)) {
+				invalid++;
+			}
 		}
 	}
 	return { records, unavailable, invalid };

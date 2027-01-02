@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import { notesGotIn } from "../extension/notes.ts";
 import { ENGINE_OUTPUT_FILE, LOCAL_RUN_FILE, OVER_FILE, RESULT_FILE } from "../extension/record.ts";
 import { readHandoff } from "../github/handoff.ts";
-import { branchName, runId } from "../github/names.ts";
+import { branchName, parseRunId, runId } from "../github/names.ts";
 import { opensAPullRequest } from "../github/publication.ts";
 import type { MachineView } from "../loop/world.ts";
 import { COMMAND_NAME } from "./command-name.ts";
@@ -12,6 +12,7 @@ import { messageOf } from "./error-facts.ts";
 import { processAlive, processPresence, processStartedAt } from "./process.ts";
 import { mayClearDrain, type ReleaseHome } from "./release-path.ts";
 import {
+	emptyStart,
 	isOver,
 	type LocalRunFacts,
 	localRunText,
@@ -30,12 +31,15 @@ export type RunInTheFolder = {
 	readonly facts: LocalRunFacts;
 };
 type NotARun = { readonly name: string; readonly why: string };
-type RunsFolder = { readonly runs: readonly RunInTheFolder[]; readonly others: readonly NotARun[] };
-export type SayNotARun = (other: NotARun) => void;
+export type RunsFolder = { readonly runs: readonly RunInTheFolder[]; readonly others: readonly NotARun[] };
+type Print = (line: string) => void;
 
-const NAME_OF_A_FILE_OF_THE_LOOP = /^\./;
+const SAY_NOTHING: Print = () => undefined;
 
-function oneEntry(runsRoot: string, name: string): RunInTheFolder | NotARun {
+function oneEntry(runsRoot: string, name: string): RunInTheFolder | NotARun | "empty" | undefined {
+	if (name.startsWith(".")) {
+		return parseRunId(name) && emptyStart(runsRoot, name) ? "empty" : undefined;
+	}
 	const entry = lstatSync(join(runsRoot, name));
 	if (entry.isSymbolicLink()) {
 		return { name, why: "it is a link, and Limen never follows one" };
@@ -56,6 +60,9 @@ function oneEntry(runsRoot: string, name: string): RunInTheFolder | NotARun {
 		}
 		const facts = readLocalRun(folder.record);
 		if (!facts) {
+			if (record && !info && emptyStart(runsRoot, name)) {
+				return "empty";
+			}
 			return { name, why: `it has no record/${LOCAL_RUN_FILE}` };
 		}
 		if (runFolderScope(name, facts) === "mismatch") {
@@ -67,28 +74,36 @@ function oneEntry(runsRoot: string, name: string): RunInTheFolder | NotARun {
 	}
 }
 
-export function readRunsFolder(runsRoot: string): RunsFolder {
-	if (!existsSync(runsRoot)) {
-		return { runs: [], others: [] };
+export function readRunsFolder(runsRoot: string, sayNotARun = SAY_NOTHING): RunsFolder {
+	const runs: RunInTheFolder[] = [];
+	const others: NotARun[] = [];
+	const names = existsSync(runsRoot) ? readdirSync(runsRoot) : [];
+	for (const name of names.sort()) {
+		const entry = oneEntry(runsRoot, name);
+		if (!entry) {
+			continue;
+		}
+		if (entry === "empty") {
+			sayNotARun(`Skipping ${name}: it holds only record/ and work/, both empty. Leaving it in place.`);
+		} else if ("facts" in entry) {
+			runs.push(entry);
+		} else {
+			others.push(entry);
+			sayNotARun(
+				`The runs folder holds ${name}, which is not a run that this machine can read, so the loop leaves it alone: ${entry.why}.`,
+			);
+		}
 	}
-	const names = readdirSync(runsRoot).filter((name) => !NAME_OF_A_FILE_OF_THE_LOOP.test(name));
-	const entries = names.sort().map((name) => oneEntry(runsRoot, name));
-	return {
-		runs: entries.filter((entry): entry is RunInTheFolder => "facts" in entry),
-		others: entries.filter((entry): entry is NotARun => "why" in entry),
-	};
+	return { runs, others };
 }
 
-export function sayEachNotARunOnce(print: (line: string) => void): SayNotARun {
+export function sayEachNotARunOnce(print: Print): Print {
 	const said = new Set<string>();
-	return ({ name, why }) => {
-		if (said.has(`${name}\n${why}`)) {
-			return;
+	return (line) => {
+		if (!said.has(line)) {
+			said.add(line);
+			print(line);
 		}
-		said.add(`${name}\n${why}`);
-		print(
-			`The runs folder holds ${name}, which is not a run that this machine can read, so the loop leaves it alone: ${why}.`,
-		);
 	};
 }
 
@@ -109,19 +124,14 @@ export function placesOf(machine: string, platform: string): string[] {
 	return place ? [machine, place] : [machine];
 }
 
-const SAY_NOTHING: SayNotARun = () => undefined;
-
 const lastOutputOf = (recordDir: string, started: number) =>
 	statSync(join(recordDir, ENGINE_OUTPUT_FILE), { throwIfNoEntry: false })?.mtimeMs ?? started;
 
 export function localRunsHere(runsRoot: string, sayNotARun = SAY_NOTHING): LocalRunHere[] {
-	return activeRunsIn(readRunsFolder(runsRoot), sayNotARun);
+	return activeRunsIn(readRunsFolder(runsRoot, sayNotARun));
 }
 
-export function activeRunsIn({ runs, others }: RunsFolder, sayNotARun: SayNotARun): LocalRunHere[] {
-	for (const other of others) {
-		sayNotARun(other);
-	}
+export function activeRunsIn({ runs }: RunsFolder): LocalRunHere[] {
 	return runs
 		.filter(({ folder }) => existsSync(folder.record) && !isOver(folder.record))
 		.map(({ name, ...local }) => {
@@ -159,8 +169,6 @@ export function machineViewFor(
 		})),
 	};
 }
-
-type Print = (line: string) => void;
 
 export const DRAIN_FILE = ".drain";
 

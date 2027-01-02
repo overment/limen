@@ -31,7 +31,7 @@ const WHY_IN_THE_LOG = {
 	files: "the checkout has files that are not committed",
 	prerequisites: "its prerequisites cannot be used",
 	guides: "the run changed files that its role may not change",
-	corrections: "the run changed a guide that every run loads, and finish asks once if its own change needs that",
+	corrections: "the run changed a protected guide, and finish asks once if its own change needs that",
 } as const;
 const AFTER_THE_REFUSAL =
 	"Commit what belongs to the task and delete the rest, then call finish again. If you cannot, call finish with the outcome blocked.";

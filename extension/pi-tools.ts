@@ -15,7 +15,13 @@ export type ShellOptions = {
 	readonly exposeSessionEnvironment: false;
 	readonly spawnHook: (spawn: ShellSpawn) => ShellSpawn;
 };
+type SkillDiagnostic = {
+	readonly collision?: { readonly name: string; readonly winnerPath: string; readonly loserPath: string };
+};
 export type PiToolFactories = {
+	loadSkills?(options: { cwd: string; agentDir: string; skillPaths: string[]; includeDefaults: false }): {
+		readonly diagnostics: readonly SkillDiagnostic[];
+	};
 	createBashToolDefinition(cwd: string, options?: ShellOptions): ToolOfPi;
 	createReadToolDefinition(cwd: string, options?: { readonly operations: ReadOperations }): ToolOfPi;
 	createWriteToolDefinition(cwd: string, options?: { readonly operations: WriteOperations }): ToolOfPi;

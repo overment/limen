@@ -1,15 +1,14 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LOCAL_RUN_FILE, OVER_FILE, openRunRecord, type RunRecord } from "../extension/record.ts";
-import type { Reference } from "../extension/references.ts";
+import { inPrivateRecord, LOCAL_RUN_FILE, OVER_FILE, openRunRecord, type RunRecord } from "../extension/record.ts";
 import { isARoleOfAnIssue, ROLE_WHEN_NONE_IS_NAMED, type Role } from "../extension/roles.ts";
 import { NO_SANDBOX } from "../extension/sandbox-settings.ts";
 import { checkoutOf, FIXED_PROMPT_FILE } from "../extension/work-folder.ts";
 import { fieldsOf, numberIn, parseJson, textIn, textOrEmpty } from "../github/api-json.ts";
 import { commitNamed, fileNamed } from "../github/documents.ts";
-import { parseRunId } from "../github/names.ts";
+import { hasRunIdShape, parseRunId } from "../github/names.ts";
 import {
 	entriesAtCommit,
 	type ProjectFile,
@@ -17,10 +16,11 @@ import {
 	projectTextCannotBeBuilt,
 	withThousands,
 } from "../github/project-text.ts";
-import { FIRST_FILE_OF_THE_PROJECT_TEXT } from "../github/repository-rule.ts";
+import { FIRST_FILE_OF_THE_PROJECT_TEXT, type RunFields } from "../github/repository-rule.ts";
 import { type ChecksRepair, checksRepairIn } from "../github/run-mark.ts";
 import { FULL_COMMIT } from "./build.ts";
 import type { Exec } from "./exec.ts";
+import { type Folder, inFolder, namesIn } from "./preview-tree.ts";
 
 export type RunFolder = {
 	readonly root: string;
@@ -112,13 +112,42 @@ export function createRunFolder(runsRoot: string, name: string): { folder: RunFo
 	return { folder, record: openRunRecord(folder.record) };
 }
 
+function containsOnly(folder: Folder, ...expected: string[]) {
+	const remaining = new Set(expected);
+	for (const name of namesIn(folder)) {
+		if (!remaining.delete(name)) {
+			return false;
+		}
+	}
+	return remaining.size === 0;
+}
+
+function onlyEmptyRunFolders(run: Folder) {
+	if (!containsOnly(run, RECORD_FOLDER, WORK_FOLDER)) {
+		return false;
+	}
+	return inFolder(run, RECORD_FOLDER, (record) => {
+		return containsOnly(record) && inFolder(run, WORK_FOLDER, (work) => containsOnly(work));
+	});
+}
+
+export function emptyStart(root: string | Folder, name: string): boolean {
+	if (!hasRunIdShape(name)) {
+		return false;
+	}
+	const inspect = (parent: Folder) => inFolder(parent, name, onlyEmptyRunFolders);
+	try {
+		if (typeof root !== "string") {
+			return inspect(root);
+		}
+		return inPrivateRecord(root, (path) => inspect({ path, device: statSync(path, { bigint: true }).dev })) ?? false;
+	} catch {
+		return false;
+	}
+}
+
 type FixedPromptOfTheRun =
-	| {
-			readonly text: string;
-			readonly guides: readonly string[];
-			readonly knowledge?: readonly Reference[];
-			readonly maintainer?: string;
-	  }
+	| (RunFields & { readonly text: string; readonly guides: readonly string[] })
 	| { readonly fault: string };
 type Base = Omit<ProjectOfTheRun, "files">;
 
@@ -132,16 +161,16 @@ export function fixedPromptOfTheRun(git: Exec, code: string, role: Role, base: B
 	if ("fault" in read) {
 		return cannotBeBuilt(read.fault);
 	}
-	const project = { ...base, files: read.files };
+	const { files, ...fields } = read;
+	const project = { ...base, files };
 	const text = fixedPromptOf(role, project);
 	const ofLimen = bytesOfTheTextOfLimen(text, project);
 	if (ofLimen > MOST_BYTES_OF_THE_TEXT_OF_LIMEN) {
 		const limit = withThousands(MOST_BYTES_OF_THE_TEXT_OF_LIMEN);
 		return cannotBeBuilt(`the text that Limen writes is ${withThousands(ofLimen)} bytes, and the limit is ${limit}`);
 	}
-	const guides = [...new Set([FIRST_FILE_OF_THE_PROJECT_TEXT, ...read.files.map(({ path }) => path)])];
-	const { knowledge, maintainer } = read;
-	return { text, guides, ...(knowledge ? { knowledge } : {}), ...(maintainer ? { maintainer } : {}) };
+	const guides = [...new Set([FIRST_FILE_OF_THE_PROJECT_TEXT, ...files.map(({ path }) => path)])];
+	return { text, guides, ...fields };
 }
 
 import { type StartFacts, savedFacts } from "./attempt-facts.ts";

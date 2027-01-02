@@ -1,7 +1,7 @@
 import { basename, dirname } from "node:path";
 import { fieldsOf, listOf } from "../github/api-json.ts";
+import { inRunsRoot, smallText } from "../host/preview-tree.ts";
 import { MOST_PRIVATE_FILES } from "../host/private-paths.ts";
-import { inRunsRoot, smallText } from "./preview-tree.ts";
 import type { Observation } from "./workspace-compatibility.ts";
 import type { DefaultBranchDeclaration } from "./workspace-declaration.ts";
 

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { hash } from "node:crypto";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { originOfDocument } from "../github/origin.ts";
@@ -8,6 +9,7 @@ import { localRunText, readLocalRunFile } from "../host/run-folder.ts";
 import { fakeGitHubOfThisFile } from "./fake-github-of-this-file.ts";
 import { listen } from "./langfuse-receiver.ts";
 import { lockIn } from "./locks-in-a-remote.ts";
+import { pushCommit } from "./project-repository.ts";
 import { packageOnTheDisk } from "./provider-packages.ts";
 import { ISSUE, reviewWorld } from "./review-world.ts";
 import { TEST_THAT_STARTS_PROCESSES } from "./session.ts";
@@ -25,20 +27,21 @@ function engineWorld({ labels, body = "", engines }: Choices) {
 	const review = reviewWorld(api, body, { labels });
 	const extension = tempFolderOfATest("limen-package-");
 	const deep = { ...DEEP, extensions: [extension] };
-	review.world.writeConfig({
+	const config = {
 		repositories: [ALPHA],
 		places: ["mac"],
 		limits: TIMES_LONGER_THAN_A_TEST,
 		engine: FAKE_MODEL,
 		engines: engines ?? { deep, quick: QUICK },
-	});
+	};
+	review.world.writeConfig(config);
 	const argvOf = (run: string): string[] =>
 		JSON.parse(readFileSync(join(review.world.folderOf(run).record, "engine-call.json"), "utf8")).argv;
 	const modelsInTheComments = () =>
 		review.github.comments
 			.filter(({ issue }) => issue === ISSUE)
 			.map(({ body: text }) => originOfDocument(text)?.model);
-	return { ...review, extension, argvOf, modelsInTheComments };
+	return { ...review, config, extension, argvOf, modelsInTheComments };
 }
 
 const valueAfter = (argv: readonly string[], flag: string) => argv[argv.indexOf(flag) + 1];
@@ -54,11 +57,20 @@ function engineInTheTrace(body: string) {
 }
 
 test(
-	"the builder and the reviewer of an issue with an engine label both start with its profile, and their comments, their records, their traces and the pull request name it",
+	"the builder and reviewer share the named engine profile and report it, but only the reviewer gets its granted extension",
 	TEST_THAT_STARTS_PROCESSES,
 	async (t) => {
 		const { posts, environment } = await listen(t);
 		const review = engineWorld({ labels: ["run:mac", "review", "engine:deep"], body: "Fake reviewer: approve" });
+		const path = join(realpathSync(review.world.parts.home), "audit.ts");
+		const code = "export default function audit() {}";
+		writeFileSync(path, code);
+		pushCommit(review.bare, { ".github/limen.json": JSON.stringify({ extensions: ["audit", "gone"] }) });
+		const grant = { name: "audit", path, repositories: [ALPHA], roles: ["reviewer"], sha256: hash("sha256", code) };
+		review.world.writeConfig({
+			...review.config,
+			extensionGrants: [grant, { ...grant, name: "gone", path: `${path}.missing` }],
+		});
 		Object.assign(review.world.parts.environment, environment);
 		const bothTracesArrived = () => posts.length === 2;
 		review.stopWhen(() => review.endedOrAsked() && bothTracesArrived());
@@ -71,9 +83,12 @@ test(
 				assert.deepEqual(chosenIn(argv), Object.values(DEEP));
 				assert.ok(argv.includes("--no-extensions"));
 				assert.equal(argv[argv.indexOf(review.extension) - 1], "-e");
+				assert.equal(argv.includes(path), run.includes("reviewer"));
+				assert.ok(!argv.includes(`${path}.missing`));
 				const local = readLocalRunFile(review.world.folderOf(run).record);
 				assert.deepEqual([local?.facts.model, local?.facts.engineProfile], ["one/large-model high", "deep"]);
 			}
+			assert.match(review.world.lines.join("\n"), /gone.*missing/);
 			assert.deepEqual(review.modelsInTheComments(), [named, named]);
 			assert.equal(originOfDocument(review.github.pullRequests[0]?.body ?? "")?.model, named);
 			assert.match(review.world.lines[0] ?? "", /Engine profiles: deep, quick\./);

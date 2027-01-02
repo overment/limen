@@ -165,7 +165,7 @@ test("the first message holds the environment facts that code wrote, then the is
 			"A command can write only in /runs/alpha-7-builder-1/work/code, /runs/alpha-7-builder-1/work/home and /runs/alpha-7-builder-1/work/tmp. It has no general access to the owner's home and inherits no GitHub login.",
 			"PATH is filtered: host entries in the owner's home are kept only under a configured read-only folder. Git terminal prompts are disabled (GIT_TERMINAL_PROMPT=0).",
 			"The sandbox allows network access. Connectivity, tool availability and cache contents are unknown.",
-			"The tools read, write and edit work only in /runs/alpha-7-builder-1/work/code; read also opens /runs/alpha-7-builder-1/work/AGENTS.override.md.",
+			"Write and edit work only in /runs/alpha-7-builder-1/work/code. Read opens non-hidden checkout paths and /runs/alpha-7-builder-1/work/AGENTS.override.md.",
 		].join(" "),
 		"- Folders that you may work in: /runs/alpha-7-builder-1/work/code",
 		"- Branch: run/7. Base: main at commit abc123.",

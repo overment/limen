@@ -148,6 +148,7 @@ test(
 			"name",
 			"readOnly",
 			"shared",
+			"skills",
 			"writable",
 		]);
 		assert.equal(settings.name, "sandbox-exec");

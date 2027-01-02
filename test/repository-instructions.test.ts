@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { PROJECT_SKILLS } from "../extension/skills.ts";
 import { FAST_LABEL, NEEDS_OWNER_LABEL, REVIEW_LABEL, STOP_LABEL } from "../github/names.ts";
 import {
 	CONTEXT_FIELD,
@@ -50,6 +51,7 @@ test("the instruction file names no machine, person, account or project: each ca
 	assert.deepEqual(text.match(/@\w+/g), ["@limen"]);
 	const paths = new Set(text.match(/[\w.<>-]+\/[\w.<>/-]*/g));
 	assert.deepEqual([...paths].sort(), [
+		`${PROJECT_SKILLS}/`,
 		".github/limen-wake.mjs",
 		".github/limen.json",
 		"<owner/name>",
@@ -114,7 +116,7 @@ test("the instruction file names the field context, and its section Do not names
 	const field = text.split("\n").find((line) => line.startsWith(`- \`${CONTEXT_FIELD}\`: `)) ?? "";
 	assert.ok(field.includes(`\`${FIRST_FILE_OF_THE_PROJECT_TEXT}\``), field);
 	const doNot = text.slice(text.indexOf("## Do not"), text.indexOf("## See the state"));
-	for (const file of [RULE_FILE, FIRST_FILE_OF_THE_PROJECT_TEXT]) {
+	for (const file of [RULE_FILE, FIRST_FILE_OF_THE_PROJECT_TEXT, `${PROJECT_SKILLS}/`]) {
 		assert.ok(doNot.includes(`Code never merges a pull request that changes`) && doNot.includes(`\`${file}\``), file);
 	}
 	assert.ok(doNot.includes(`the field \`${CONTEXT_FIELD}\` lists`) && doNot.includes("a listed file"));

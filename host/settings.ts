@@ -49,6 +49,7 @@ type BuiltInDefaults = {
 export type EngineModel = { readonly provider: string; readonly model: string; readonly thinking: string };
 export type Settings = {
 	readonly configFile?: string;
+	readonly extensionGrants?: MachineConfig["extensionGrants"];
 	readonly machine: ThisMachine;
 	readonly tickMs: number;
 	readonly limits: Limits;
@@ -98,6 +99,7 @@ export function settingsOf(
 	const engines = profilesOf(config);
 	return {
 		...(config?.file ? { configFile: config.file } : {}),
+		...(config?.extensionGrants ? { extensionGrants: config.extensionGrants } : {}),
 		machine: {
 			machine: name,
 			places: flags.places ?? config?.places ?? placesOf(name, defaults.platform),
@@ -142,7 +144,7 @@ export function startLineOf(config: MachineConfig, settings: Settings): string {
 type Print = (line: string) => void;
 type Fields = Readonly<Record<string, unknown>>;
 
-const FIELDS_THAT_NEED_NO_RESTART: readonly string[] = ["file", "repositories", "references", "knowledge"];
+const FIELDS_THAT_NEED_NO_RESTART: readonly string[] = ["file", "repositories", "references", "knowledge", "skills"];
 const NO_CHANGE_WAITS = "config: the file holds no change that needs a restart any more.";
 
 const namedIn = (repositories: readonly string[], name: string) => repositories.find((each) => sameName(each, name));
@@ -216,14 +218,19 @@ export function sandboxForStart(
 	) {
 		throw new Error(`Cannot confirm the current configuration for ${repository}. Check the watch log.`);
 	}
-	const { references: _previous, knowledgeGrants: _grants, knowledge: _pins, ...base } = sandbox;
-	if (!current.references && !current.knowledge) {
-		return base;
+	const { references: _previous, knowledgeGrants: _grants, knowledge: _pins, skillGrant: _skills, ...base } = sandbox;
+	if (current.references || current.knowledge) {
+		checkReferenceBoundary(base, file);
 	}
-	checkReferenceBoundary(base, file);
+	const skillGrant = current.skills?.[repository.toLowerCase()];
 	const references = current.references?.[repository.toLowerCase()];
 	const knowledgeGrants = current.knowledge?.[repository.toLowerCase()];
-	return { ...base, ...(references ? { references } : {}), ...(knowledgeGrants ? { knowledgeGrants } : {}) };
+	return {
+		...base,
+		...(skillGrant ? { skillGrant } : {}),
+		...(references ? { references } : {}),
+		...(knowledgeGrants ? { knowledgeGrants } : {}),
+	};
 }
 
 function fieldsThatWaitFor(atStart: Fields, inFile: Fields): readonly string[] {

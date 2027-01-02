@@ -34,6 +34,7 @@ import { readSandboxSettings } from "../extension/sandbox-settings.ts";
 import { watchGeneration } from "../extension/watch-lock.ts";
 import { FIXED_PROMPT_FILE } from "../extension/work-folder.ts";
 import { WORK_INDEX } from "../extension/work-index.ts";
+import { ENGINE_DEFAULTS, engineEnvironment } from "../host/engine.ts";
 import { limenFoldersOf, limenPlacesOf } from "../host/limen-home.ts";
 import { takeWatchLock } from "../host/lock-file.ts";
 import {
@@ -154,6 +155,69 @@ function fakeEngine() {
 		contexts: seen.contexts,
 	};
 }
+
+test("guarded read opens selected skills, but not other dot paths or links to them on either platform", async () => {
+	for (const platform of ["darwin", "linux"]) {
+		const home = realpathSync(tempFolderOfATest("limen-skills-"));
+		const choice = sandboxChoiceOf({}, { platform, home });
+		const run = aRun(choice);
+		const copy = join(run.work, "skills", "a", "SKILL.md");
+		const base = join(run.work, "project-skills", "a", "SKILL.md");
+		const project = join(run.code, ".agents/skills/a/SKILL.md");
+		for (const path of [copy, base, project, ".git/config", ".agents/other", "a/.secret", "a/.hidden/x"]) {
+			const file = resolve(run.code, path);
+			mkdirSync(dirname(file), { recursive: true });
+			writeFileSync(file, "original");
+		}
+		symlinkSync(".git/config", join(run.code, "alias"));
+		symlinkSync("../notes.txt", join(run.code, ".agents", "alias"));
+		for (const selected of [false, true]) {
+			const engine = fakeEngine();
+			const sandbox = selected ? { ...choice, skills: ["limen", "checkout"] as const } : choice;
+			const loadSkills = ({ skillPaths, includeDefaults }: { skillPaths: string[]; includeDefaults: boolean }) => {
+				assert.equal(includeDefaults, false);
+				assert.deepEqual(skillPaths, [join(run.work, "skills"), join(run.code, ".agents/skills")]);
+				const collision = { name: "tides", winnerPath: copy, loserPath: project };
+				return { diagnostics: [{ collision }, { collision: { ...collision, name: "sea" } }] };
+			};
+			await wireSandbox(
+				engine.pi,
+				{ ...run.options, sandbox },
+				{
+					load: async () => ({ ...engine.factories, loadSkills }),
+					host: {},
+					ownerHome: home,
+					hasProgram,
+					linux: () => ({ folders: ["/usr"], links: [], files: [] }),
+				},
+			);
+			const read = engine.given.read;
+			assert.ok(read);
+			for (const path of [".git/config", ".agents/other", "a/.secret", "a/.hidden/x", "alias", ".agents/alias"]) {
+				await assert.rejects(read.readFile(join(run.code, path)), /hidden/);
+			}
+			if (!selected) {
+				await assert.rejects(read.readFile(project), /hidden/);
+				await assert.rejects(read.readFile(copy), /outside/);
+				continue;
+			}
+			writeFileSync(project, "new instructions");
+			assert.equal(String(await read.readFile(project)), "original");
+			unlinkSync(project);
+			symlinkSync(join(run.code, "notes.txt"), project);
+			assert.equal(String(await read.readFile(project)), "original");
+			assert.equal(String(await read.readFile(copy)), "original");
+			await assert.rejects(read.readFile(join(dirname(project), ".env")), /hidden/);
+			await assert.rejects(read.readFile(join(dirname(copy), ".env")), /hidden/);
+			await assert.rejects(read.readFile(join(run.work, "notes.txt")), /outside/);
+			assert.ok(engine.given.write);
+			await assert.rejects(engine.given.write.writeFile(copy, "replace"), /outside/);
+			const log = readFileSync(join(run.record, "log"), "utf8");
+			assert.match(log, /Skill collision.*tides/);
+			assert.match(log, /Skill collision.*sea/);
+		}
+	}
+});
 
 test("only unattended Mac runs with approval activate Meshy, without the key in the shell or record", async () => {
 	const home = realpathSync(tempFolderOfATest("limen-meshy-wire-"));
@@ -286,6 +350,30 @@ function chatMachine(platform: string) {
 }
 
 for (const platform of ["darwin", "linux"]) {
+	test(`${platform}: naming a Pi extension does not give the file or shell tools its path`, async () => {
+		const home = realpathSync(tempFolderOfATest("limen-extension-"));
+		const path = join(home, "audit.ts");
+		writeFileSync(path, "export default function audit() {}");
+		const run = aRun(sandboxChoiceOf({}, { platform, home }));
+		const folder = { ...run, root: run.base };
+		const choice = { ...ENGINE_DEFAULTS, binary: "pi", environment: {}, bridge: { path: undefined, providers: [] } };
+		const host = engineEnvironment(choice, { folder, name: "run", role: "builder", runExtensions: [path] });
+		const engine = fakeEngine();
+		await wireSandbox(engine.pi, run.options, {
+			load: async () => engine.factories,
+			host,
+			ownerHome: home,
+			hasProgram,
+			linux: () => ({ folders: ["/usr"], links: [], files: [] }),
+		});
+		const { read, write, shell } = engine.given;
+		assert.ok(read && write && shell);
+		await assert.rejects(read.readFile(path), /outside/);
+		await assert.rejects(write.writeFile(path, "changed"), /outside/);
+		const spawn = shell.spawnHook({ command: "env", cwd: run.code, env: host });
+		assert.ok(!JSON.stringify([host, spawn]).includes(path));
+	});
+
 	test(`${platform}: the operator can pause ordinary and experimental scouts without turning off other tools`, async () => {
 		const { trialFile, scoutFile, start, advice, offers } = chatMachine(platform);
 		const control = join(dirname(scoutFile), "scout-control.json");

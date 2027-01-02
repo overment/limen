@@ -80,6 +80,33 @@ test("a wrong configuration file names its field, and limen watch exits with 4 b
 	assert.deepEqual([notJson.calls, missing.calls], [[], []]);
 });
 
+test("extension grants require unique names, absolute paths, hashes, listed repositories and known roles", () => {
+	const path = join(tempFolderOfATest("limen-grants-"), "config.json");
+	const grant = { name: "audit", path: "/opt/audit", repositories: [ALPHA], sha256: "a".repeat(64) };
+	const invalid = [
+		{ name: "../audit" },
+		{ path: "audit" },
+		{ sha256: "f".repeat(63) },
+		{ repositories: [] },
+		{ repositories: ["north/alpha"] },
+		{ roles: [] },
+		{ roles: ["builder", "builder"] },
+		{ roles: ["landing"] },
+		{ roles: [""] },
+		{ other: true },
+	];
+	const cases = invalid.map((fields) => [{ ...grant, ...fields }]);
+	for (const extensionGrants of [null, {}, [grant, { ...grant, name: "Audit" }], ...cases]) {
+		writeFileSync(path, JSON.stringify({ repositories: [ALPHA], extensionGrants }));
+		assert.equal(typeof readMachineConfig({ path }), "string", JSON.stringify(extensionGrants));
+	}
+	writeFileSync(
+		path,
+		JSON.stringify({ repositories: [ALPHA], extensionGrants: [grant] }).replace('"audit"', '"audit","name":"other"'),
+	);
+	assert.match(String(readMachineConfig({ path })), /duplicate JSON/);
+});
+
 test("trace projects reject ambiguous or unlisted names and unsafe slugs without quoting the input", () => {
 	const path = join(tempFolderOfATest("trace-projects-"), "config.json");
 	const secret = "sk-1234567890abcdefghij";

@@ -53,6 +53,7 @@ export type FakePullRequest = {
 	labels: string[];
 	reviews: FakeReview[];
 	files: (string | FakeRename)[];
+	draft?: boolean;
 	mergeableState: string;
 	computesTo: string;
 	updated_at: string;

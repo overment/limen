@@ -343,6 +343,29 @@ for (const variable of ["LIMEN_CONFIG", "LIMEN_RUNS_DIR"]) {
 	});
 }
 
+test("only an uncertain interrupted start makes the live count a lower bound", async () => {
+	const { root, report } = fixture();
+	putRun(root, { ...RUN, pid: process.pid });
+	const { folder } = createRunFolder(root, runFolderName(REPOSITORY, "hidden-8-reviewer-1"));
+	const partial = createRunFolder(root, "hidden-9-builder-1").folder;
+	const file = join(partial.record, ".local.json.tmp");
+	writeFileSync(file, "");
+	const uncertain = await report(1);
+	assert.equal(uncertain.interrupted, 1);
+	assert.equal(uncertain.liveBuilders, 1);
+	assert.equal(uncertain.physicalHeadroom, null);
+	rmSync(file);
+	const complete = await report();
+	assert.equal(complete.interrupted, undefined);
+	assert.equal(complete.liveBuilders, 1);
+	assert.equal(complete.physicalHeadroom, 4);
+	assert.deepEqual(complete.liveRunCommits, ["unknown"]);
+	rmSync(folder.work, { recursive: true });
+	assert.equal((await report(1)).interrupted, 1);
+	symlinkSync(partial.work, folder.work);
+	assert.equal((await report(1)).physicalHeadroom, null);
+});
+
 test("invalid, missing, oversized or inconsistent run evidence makes counts and headroom unknown", async () => {
 	const { root, report, call } = fixture();
 	putRun(root, { ...RUN, pid: process.pid });

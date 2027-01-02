@@ -1,6 +1,8 @@
+import { type Role, roleNamed } from "../extension/roles.ts";
 import {
 	ABSOLUTE_PATH_WITH_ANY_SIGN,
 	absolutePathAt,
+	EXTENSION_NAME,
 	type Fields,
 	listAt,
 	NAME_IN_A_LABEL,
@@ -9,6 +11,44 @@ import {
 	textAt,
 	wrong,
 } from "./config-fields.ts";
+
+export type ExtensionGrant = {
+	readonly name: string;
+	readonly path: string;
+	readonly sha256: string;
+	readonly repositories: readonly string[];
+	readonly roles: readonly Role[];
+};
+
+export function extensionGrantsOf(value: unknown, repositories: readonly string[]): ExtensionGrant[] {
+	if (!Array.isArray(value)) {
+		throw wrong("extensionGrants", "must be a list");
+	}
+	const names = new Set<string>();
+	return value.map((item, index): ExtensionGrant => {
+		const field = `extensionGrants[${index}]`;
+		const grant = objectAt(item, field, ["name", "path", "sha256", "repositories", "roles"]);
+		const name = textAt(grant.name, `${field}.name`, EXTENSION_NAME);
+		if (names.has(name.toLowerCase())) {
+			throw wrong(`${field}.name`, `repeats ${name}`);
+		}
+		names.add(name.toLowerCase());
+		const selected = listAt(grant.repositories, `${field}.repositories`, /^/);
+		if (selected.some((repo) => !repositories.includes(repo))) {
+			throw wrong(`${field}.repositories`, 'must name full repositories exactly as listed in "repositories"');
+		}
+		return {
+			name,
+			path: absolutePathAt(grant.path, `${field}.path`),
+			sha256: textAt(grant.sha256, `${field}.sha256`, /^[a-f0-9]{64}$/),
+			repositories: selected,
+			roles:
+				"roles" in grant
+					? listAt(grant.roles, `${field}.roles`, NAME_IN_A_LABEL).map(roleNamed)
+					: ["builder", "reviewer"],
+		};
+	});
+}
 
 export type EngineDefaults = {
 	readonly provider?: string;
@@ -20,6 +60,11 @@ export type EngineDefaults = {
 };
 type NamedModel = { readonly provider: string; readonly model: string; readonly thinking: string };
 export type EngineProfiles = Readonly<Record<string, EngineDefaults & NamedModel>>;
+export type EngineConfig = {
+	readonly engine: EngineDefaults;
+	readonly engines?: EngineProfiles;
+	readonly extensionGrants?: readonly ExtensionGrant[];
+};
 
 const MODEL_FIELDS = ["provider", "model", "thinking"] as const;
 const BRIDGE_FIELD = "bridge";

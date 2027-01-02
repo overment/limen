@@ -156,7 +156,9 @@ function providerPackagesOf(engine: EngineToJudge) {
 	return pathsOfThePackages(engine).flatMap((path) => {
 		const found = packageAt(path);
 		const known = ofThisProvider.find(({ name }) => name === found?.name);
-		return found && known ? [{ known, tools: known.ownTools(found.version, engine.environment) }] : [];
+		return found && known
+			? [{ known, version: found.version, tools: known.ownTools(found.version, engine.environment) }]
+			: [];
 	});
 }
 
@@ -176,6 +178,21 @@ export function ownToolsOf(engine: EngineToJudge): OwnTools {
 			fix: 'Show what "A new provider" in docs/reference.md asks for before issues use it.',
 		}
 	);
+}
+
+export function requireLandingProvider(engine: EngineToJudge) {
+	const tools = ownToolsOf(engine);
+	if (tools.state !== "off") {
+		throw Error(`Landing needs a provider without tools: ${tools.why}`);
+	}
+	for (const { known, version } of providerPackagesOf(engine)) {
+		if (
+			known.name === PACKAGE_OF_THE_CLAUDE_BRIDGE &&
+			(!/^\d+\.\d+\.\d+$/.test(version) || isBefore(version, "5.5.0"))
+		) {
+			throw Error("Landing needs Claude bridge 5.5.0 or later to keep native tools off on a turn without tools");
+		}
+	}
 }
 
 export function refusedOwnToolsOf(engine: EngineToJudge): OwnToolsToTurnOff | undefined {

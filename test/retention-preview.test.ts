@@ -19,6 +19,7 @@ import { ENGINE_OUTPUT_FILE, LOCAL_RUN_FILE, OVER_FILE, RESULT_FILE } from "../e
 import { WATCH_LOCK_FILE } from "../extension/watch-lock.ts";
 import { KEEP_ENDED_MS } from "../host/cleanup.ts";
 import { readRunsFolder } from "../host/machine.ts";
+import { estimate, inFolder, inRunsRoot } from "../host/preview-tree.ts";
 import {
 	createRunFolder,
 	type LocalRunFacts,
@@ -28,7 +29,6 @@ import {
 	runFolderName,
 	writeLocalRun,
 } from "../host/run-folder.ts";
-import { estimate, inFolder, inRunsRoot } from "../machine/preview-tree.ts";
 import { retentionPreview } from "../machine/retention-preview.ts";
 import { DAY_MS } from "./runs-world.ts";
 import { tempFolderOfATest } from "./temp-folder.ts";

@@ -39,6 +39,7 @@ export type Host = {
 	readonly locks: LockPlace;
 	readonly localCopy: LocalCopy | undefined;
 	readonly engine: EngineChoice;
+	readonly extensionsForRun?: ReturnType<typeof import("./run-extensions.ts").extensionsForRun>;
 	readonly engines?: readonly EngineChoice[];
 	readonly templates: TemplateFiles;
 	readonly now: () => number;

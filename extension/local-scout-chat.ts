@@ -29,11 +29,11 @@ export type ScoutAnswer = {
 	readonly tokens: ScoutTokens;
 };
 
-const POOL_PORT = 8011;
+export const POOL_PORT = 8011;
 const MOST_HEADER_BYTES = 8192;
 const MOST_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MOST_TOOL_MESSAGE_BYTES = 256 * 1024;
-const MOST_OUTPUT_TOKENS = 131_072;
+export const MOST_OUTPUT_TOKENS = 131_072;
 const MOST_CALLS_IN_ONE_ANSWER = 32;
 
 const fieldsOf = (value: unknown): Record<string, unknown> =>
@@ -86,7 +86,7 @@ function answerOf(bytes: Buffer, key: string): ScoutAnswer | undefined {
 		const { message, finish_reason } = fieldsOf(choice);
 		const { role, content, tool_calls } = fieldsOf(message);
 		const calls = callsOf(tool_calls);
-		if (whole.error || role !== "assistant" || !calls) {
+		if (whole.error || role !== "assistant" || !calls || JSON.stringify(message).includes(key)) {
 			return undefined;
 		}
 		if (calls.length && Buffer.byteLength(JSON.stringify({ content, tool_calls })) > MOST_TOOL_MESSAGE_BYTES) {

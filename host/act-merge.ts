@@ -59,7 +59,9 @@ function pullRequestAtMerge(host: Host, action: ActionOf<"merge">) {
 	return now;
 }
 
-function whyNotNow(tick: TickState, action: ActionOf<"merge">): string | undefined {
+type MergeResult = { readonly line: string; readonly recomputing?: true };
+
+function whyNotNow(tick: TickState, action: ActionOf<"merge">): string | MergeResult | undefined {
 	const { host } = tick;
 	const pull = `#${action.pullRequest}`;
 	const now = pullRequestAtMerge(host, action);
@@ -85,7 +87,8 @@ function whyNotNow(tick: TickState, action: ActionOf<"merge">): string | undefin
 		return `the head of ${pull} moved from ${short(action.head)} to ${short(now.head)} after the decision, so it is not merged; the next tick decides again`;
 	}
 	if (now.mergeState !== STATE_THAT_GITHUB_MERGES) {
-		return `GitHub now reports ${pull} as ${now.mergeState}, so it is not merged; the next tick decides again`;
+		const line = `GitHub now reports ${pull} as ${now.mergeState}, so it is not merged; the next tick decides again`;
+		return now.mergeState === "unknown" ? { line, recomputing: true } : line;
 	}
 	const carried = tick.read.view.landing?.pullRequest?.carriedApproval;
 	if (carried) {
@@ -159,7 +162,7 @@ export function updateBranch({ host, read }: TickState, action: ActionOf<"update
 	}
 }
 
-type VerifiedLanding = {
+export type VerifiedLanding = {
 	readonly branch: string;
 	readonly base: string;
 	readonly tree: string;
@@ -218,16 +221,20 @@ export function confirmBatchMember(
 	verified.confirm();
 }
 
-export function merge(tick: TickState, action: ActionOf<"merge">, verified: VerifiedLanding): string {
+export function merge(tick: TickState, action: ActionOf<"merge">, verified: VerifiedLanding): MergeResult {
 	const { host } = tick;
 	if (host.targetBranch || host.taskOwnerId || tick.read.view.landing?.rule.merge === "owner") {
-		return `Only a person may merge #${action.pullRequest}.`;
+		return { line: `Only a person may merge #${action.pullRequest}.` };
 	}
 	const notNow = whyNotNow(tick, action);
 	if (notNow) {
-		return notNow;
+		return typeof notNow === "string" ? { line: notNow } : notNow;
 	}
 	confirmBatchMember(tick, action, verified);
+	return { line: mergeConfirmed(host, action, verified) };
+}
+
+function mergeConfirmed(host: Host, action: ActionOf<"merge">, verified: VerifiedLanding): string {
 	const failed = mergePullRequest(
 		host.gh,
 		host.repository,

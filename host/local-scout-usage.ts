@@ -22,6 +22,7 @@ type Core = Readonly<Record<(typeof COUNTS)[number], number> & Record<(typeof TE
 type Metrics = ScoutMetrics &
 	Batch & { readonly reason: ScoutEnd; readonly sourceBytes: number; readonly reportBytes: number };
 export type LocalScoutUsage = Core & {
+	readonly engine?: "custom" | "pi";
 	readonly variant?: "baseline" | "guided" | "unknown";
 	readonly metrics?: Metrics;
 };
@@ -113,6 +114,7 @@ function usageOf(line: string): readonly LocalScoutUsage[] {
 		const data = fields(value);
 		const { start, end, input, output, cacheRead, toolCalls, model, reasoningEffort, status, question, report } = value;
 		const metrics = metricsOf(data.metrics, value);
+		const engine = data.engine === undefined ? "custom" : data.engine;
 		return [
 			{
 				start,
@@ -126,6 +128,7 @@ function usageOf(line: string): readonly LocalScoutUsage[] {
 				status,
 				question,
 				report,
+				...(engine === "pi" || engine === "custom" ? { engine } : {}),
 				variant: variantOf(data),
 				...(metrics ? { metrics } : {}),
 			},

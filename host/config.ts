@@ -28,11 +28,12 @@ import {
 	wholeNumberAbove0,
 	wrong,
 } from "./config-fields.ts";
-import { type EngineDefaults, type EngineProfiles, engineAt, enginesAt, extensionListsOf } from "./engine-config.ts";
+import { type EngineConfig, engineAt, enginesAt, extensionGrantsOf, extensionListsOf } from "./engine-config.ts";
 import { messageOf } from "./error-facts.ts";
 import type { LimenPlaces } from "./limen-home.ts";
 import { checkReferenceBoundary, type Grants, grantsOf } from "./reference-grants.ts";
 import { hiddenFoldersOf, type MachineOfTheSandbox, type SandboxConfig, sandboxChoiceOf } from "./sandbox-choice.ts";
+import { type SkillGrant, skillGrants } from "./skills.ts";
 import { type TraceProjects, traceProjectsOf } from "./trace-projects.ts";
 
 function listedAt(named: readonly string[], field: string, listed: readonly string[]): readonly string[] {
@@ -63,23 +64,23 @@ function absolutePathsAt(value: unknown, field: string): string[] {
 }
 
 type ConfiguredLimits = Partial<Limits> & { readonly tickMs?: number; readonly mostRunsAtOneTime?: number };
-export type MachineConfig = SandboxConfig & {
-	readonly file: string;
-	readonly repositories: readonly string[];
-	readonly pushOnEvents?: readonly string[];
-	readonly taskOwnerIds?: Readonly<Record<string, number>>;
-	readonly targetBranches?: Readonly<Record<string, string>>;
-	readonly baseArtifacts?: ArtifactRecipes;
-	readonly mergeCheck?: MergeChecks;
-	readonly references?: Grants;
-	readonly knowledge?: Grants;
-	readonly traceProjects?: TraceProjects;
-	readonly machine?: string;
-	readonly places?: readonly string[];
-	readonly limits: ConfiguredLimits;
-	readonly engine: EngineDefaults;
-	readonly engines?: EngineProfiles;
-};
+export type MachineConfig = SandboxConfig &
+	EngineConfig & {
+		readonly file: string;
+		readonly repositories: readonly string[];
+		readonly pushOnEvents?: readonly string[];
+		readonly taskOwnerIds?: Readonly<Record<string, number>>;
+		readonly targetBranches?: Readonly<Record<string, string>>;
+		readonly baseArtifacts?: ArtifactRecipes;
+		readonly mergeCheck?: MergeChecks;
+		readonly references?: Grants;
+		readonly knowledge?: Grants;
+		readonly skills?: Readonly<Record<string, SkillGrant>>;
+		readonly traceProjects?: TraceProjects;
+		readonly machine?: string;
+		readonly places?: readonly string[];
+		readonly limits: ConfiguredLimits;
+	};
 type ConfigPath = { readonly path: string };
 type FieldOfFolders = "readOnlyFolders" | "writableFolders";
 
@@ -98,15 +99,6 @@ const MACH_SERVICES_FIELD = "machServices";
 const LOCAL_SOCKETS_FIELD = "localSockets";
 const COMMAND_VARIABLES_FIELD = "commandVariables";
 const RUNS_FOLDER_FIELD = "runsFolder";
-const SANDBOX_FIELDS = [
-	"sandbox",
-	"readOnlyFolders",
-	WRITABLE_FOLDERS_FIELD,
-	MACH_SERVICES_FIELD,
-	LOCAL_SOCKETS_FIELD,
-	COMMAND_VARIABLES_FIELD,
-	RUNS_FOLDER_FIELD,
-] as const;
 const TOP_FIELDS = [
 	"repositories",
 	"pushOnEvents",
@@ -118,11 +110,19 @@ const TOP_FIELDS = [
 	"limits",
 	"engine",
 	"engines",
+	"extensionGrants",
 	"references",
 	"knowledge",
+	"skills",
 	"traceProjects",
 	"mergeCheck",
-	...SANDBOX_FIELDS,
+	"sandbox",
+	"readOnlyFolders",
+	WRITABLE_FOLDERS_FIELD,
+	MACH_SERVICES_FIELD,
+	LOCAL_SOCKETS_FIELD,
+	COMMAND_VARIABLES_FIELD,
+	RUNS_FOLDER_FIELD,
 ] as const;
 export const REPOSITORY_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const ABSOLUTE_PATH = /^\/\S*$/;
@@ -341,24 +341,25 @@ function configFrom(file: string, content: unknown, machine: MachineOfTheSandbox
 		limits: partOf(limits, LIMIT_FIELDS, (value, name) => wholeNumberAbove0(value, `limits.${name}`)),
 		engine,
 		...(engines ? { engines } : {}),
+		...("extensionGrants" in top ? { extensionGrants: extensionGrantsOf(top.extensionGrants, repositories) } : {}),
 		...sandbox,
-		...("references" in top ? { references: grantsOf(top.references, repositories) } : {}),
-		...("knowledge" in top ? { knowledge: grantsOf(top.knowledge, repositories, "knowledge") } : {}),
+		...partOf(top, ["references", "knowledge"], (value, field) => grantsOf(value, repositories, field)),
+		...("skills" in top ? { skills: skillGrants(top.skills, repositories) } : {}),
 		...("traceProjects" in top ? { traceProjects: traceProjectsOf(top.traceProjects, repositories) } : {}),
 	};
 }
 
-export const configPathOf = (flag: string | undefined, places: LimenPlaces): ConfigPath => ({
-	path: flag || places.configFile,
-});
+export const configPathOf = (flag: string | undefined, { configFile }: LimenPlaces) => ({ path: flag || configFile });
 
 const FIELDS_THAT_MAP_NAMES = [
+	"skills",
 	"knowledge",
 	"traceProjects",
 	"references",
 	"taskOwnerIds",
 	"targetBranches",
 	"engines",
+	"extensionGrants",
 	"baseArtifacts",
 	"mergeCheck",
 ];
